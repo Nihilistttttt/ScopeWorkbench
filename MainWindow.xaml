@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:ctrl="clr-namespace:ScopeWorkbench.Controls"
         Title="ScopeWorkbench" Height="860" Width="1240"
-        MinHeight="760" MinWidth="1120"
+        MinHeight="800" MinWidth="1280"
         WindowState="Maximized"
         WindowStartupLocation="CenterScreen"
         FontFamily="Segoe UI, Microsoft YaHei UI"
@@ -13,6 +13,12 @@
         TextOptions.TextRenderingMode="ClearType"
         Background="#F6F8FB"
         PreviewKeyDown="Window_PreviewKeyDown">
+    <!--
+        AC1/SW 本次止血改动：默认最大化；MinWidth 1120→1280、MinHeight 760→800。
+        原因：1120 时光左栏只剩 644px，而通道行 8 个字段实测需要 810px 且没有横向滚动，
+        「探头/状态」两列必被裁掉。代码里没有"保存/恢复窗口尺寸"的逻辑（AppSettings/UiSettings
+        都不存 Width/Height），所以不需要额外的"上次最大化"分支来保护 Maximized 状态。
+    -->
     <Window.Resources>
         <!-- ============ Palette ============ -->
         <SolidColorBrush x:Key="SurfaceCard" Color="#FFFFFF"/>

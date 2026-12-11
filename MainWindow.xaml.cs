@@ -47,6 +47,11 @@ public partial class MainWindow : Window
     // 状态实时刷新：定期查 :TRIG:STAT?，避免界面停留在旧值（例如设备已 STOP 仍显示 TD）。
     private DispatcherTimer? _statusTimer;
     private bool _statusPolling;
+    // SW-07: 心跳判离线后置 true，用于"只提示一次"以及恢复时把状态文字换回来。
+    private bool _scopeOfflineNotified;
+    // P1-F1: 自动重连节流（每 5 s 最多试一次）与失败次数（用于日志节流）。
+    private DateTime _lastReconnectTry = DateTime.MinValue;
+    private int _reconnectFailCount;
     private bool _espOnline;
     private string _espHost = "";
     private bool _espHigh;
@@ -59,6 +64,12 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+
+        // P2-F3: 持久化层的告警（配置文件损坏已备份 / 读取失败 / 保存失败）以前只写 Debug，
+        // 用户完全看不到。这里接到运行日志。注意字段初始化阶段（AppSettings/UiSettings.Load）
+        // 早于本构造函数体，那些消息已由 JsonFileStore 排队，订阅这一刻会一次性补发出来。
+        JsonFileStore.Notice = message => Log("[存储] " + message);
+
         Loaded += MainWindow_Loaded;
         Loaded += (_, _) => ApplyUiSettings(_uiSettings);
         Closing += MainWindow_Closing;
@@ -97,7 +108,8 @@ public partial class MainWindow : Window
         DgResourceBox.Text = _settings.DgResource;
         EspIpBox.Text = _settings.EspHost;
         SaveDirBox.Text = _settings.SaveDirectory;
-        SelfCalWaitBox.Text = _settings.SelfCalWaitSeconds.ToString(CultureInfo.InvariantCulture);
+        // SW-14: 控件 SelfCalWaitBox 的单位是分钟（Units="min" BaseUnit="min"），字段口径也是分钟。
+        SelfCalWaitBox.Text = _settings.SelfCalTimeoutMinutes.ToString(CultureInfo.InvariantCulture);
         StartRemoteServer();
         UpdatePrefix();
         UpdatePendingCount();
@@ -120,15 +132,61 @@ public partial class MainWindow : Window
     }
 
     // 轮询示波器实时状态，刷新 RUN/STOP 按钮与状态 chip；失败静默（设备忙时跳过）。
+    //
+    // SW-03: 状态查询改用 TryQuery——长任务（如 MATH 收敛循环约 6 s）持锁时本轮直接跳过，不排队。
+    // SW-07: 每轮先 Ping（300 ms，查 :TRIG:STAT? 不吃错误队列）做心跳；连续 5 次失败（≈7.5s）IsConnected 变 false。
+    //
+    // P1-F1 修复：判离线后**不能**把轮询停掉，也不能只 Ping 不重连——清零 _failCount 只有
+    // "Ping 成功"或"重新连接"两条路，设备只要忙 7.5 s 答不上 300 ms 心跳就会永久卡在"未连接"，
+    // RequireScope() 对所有操作抛异常，用户必须手动点连接（比修前更糟）。
+    // 现在的离线分支：提示一次 → 每 5 s 节流尝试一次真·重连（同一个客户端实例、独占租约内换 socket）
+    // → 成功则恢复完整轮询；失败只记日志（日志本身也节流，避免每 5 s 刷屏）。
     private async Task PollScopeStatusAsync()
     {
-        if (_statusPolling || _selfCalRunning || _scope?.IsConnected != true)
+        if (_statusPolling || _selfCalRunning)
             return;
         _statusPolling = true;
         try
         {
-            var status = await Task.Run(() => _scope!.Query(":TRIG:STAT?", 1500));
-            if (string.IsNullOrWhiteSpace(status)) return;
+            var scope = _scope;
+            if (scope == null)
+                return; // 还没建会话：等用户连接
+
+            var wasConnected = scope.IsConnected;
+            await Task.Run(() => scope.Ping());
+
+            if (!scope.IsConnected)
+            {
+                if (wasConnected || !_scopeOfflineNotified)
+                {
+                    _scopeOfflineNotified = true;
+                    UpdateHeader(); // chip/圆点按 IsConnected 显示"示波器 未连接"
+                    TriggerStatusText.Text = "示波器未连接";
+                    TimebaseStatusText.Text = "示波器未连接";
+                    Log("示波器心跳连续失败（5 次），已判定为离线：暂停状态查询，每 5 秒自动重连一次");
+                }
+                await TryReconnectScopeAsync(scope);
+                return; // 离线期间不查状态
+            }
+
+            if (_scopeOfflineNotified)
+            {
+                // 心跳恢复：把之前改成"未连接"的两行状态文字换回来（下一段会用真实状态覆盖）。
+                _scopeOfflineNotified = false;
+                UpdateHeader();
+                Log("示波器心跳恢复，已回到在线状态并继续状态轮询");
+            }
+
+            string? status = null;
+            var got = await Task.Run(() =>
+            {
+                var ok = scope.TryQuery(":TRIG:STAT?", 1500, out var text);
+                status = text;
+                return ok;
+            });
+            if (!got || string.IsNullOrWhiteSpace(status))
+                return; // 锁被占用或设备忙：跳过本轮，界面保持上一次的状态
+
             UpdateRunStopUi(status);
             // 只有界面不在「等待触发/捕获中」的提示语时才覆盖，避免冲掉流程提示。
             var tip = TriggerStatusText.Text ?? "";
@@ -144,6 +202,66 @@ public partial class MainWindow : Window
         {
             _statusPolling = false;
         }
+    }
+
+    /// <summary>
+    /// P1-F1: 离线后的自动重连。每 5 s 最多一次；重连本身在 <see cref="ScopeClient.LockExclusive"/>
+    /// 租约内做，避免 Connect 内部的 Dispose 把别的线程正在跑的下发批次从中间掐断（会换掉 socket）。
+    /// 失败不抛异常（轮询不能因为重连失败而中断），只按节流记日志。
+    /// </summary>
+    private async Task TryReconnectScopeAsync(ScopeClient scope)
+    {
+        var now = DateTime.UtcNow;
+        if ((now - _lastReconnectTry).TotalSeconds < 5)
+            return; // 节流：5 s 内只试一次
+        _lastReconnectTry = now;
+
+        var host = !string.IsNullOrWhiteSpace(scope.Host) ? scope.Host
+                 : (!string.IsNullOrWhiteSpace(ScopeIpBox.Text) ? ScopeIpBox.Text.Trim() : _settings.ScopeHost);
+        if (string.IsNullOrWhiteSpace(host))
+        {
+            Log("示波器离线且没有可用 IP，无法自动重连");
+            return;
+        }
+
+        var error = await Task.Run(() =>
+        {
+            try
+            {
+                // 独占租约内换 socket：期间 TryQuery/Ping 自动跳过，不会读到半换的状态
+                using (scope.LockExclusive(TimeSpan.FromSeconds(2)))
+                    scope.Connect(host);
+                return null;
+            }
+            catch (Exception ex)
+            {
+                return ex.Message;
+            }
+        });
+
+        if (error == null)
+        {
+            _scopeOfflineNotified = false;
+            StartStatusPolling();
+            UpdateHeader();
+            TriggerStatusText.Text = $"示波器已重连: {host}";
+            TimebaseStatusText.Text = "已重连，等待状态…";
+            _reconnectFailCount = 0;
+            Log($"示波器已自动重连: {host}");
+            return;
+        }
+
+        _reconnectFailCount++;
+        // 日志节流：第 1 次和之后每 6 次（≈30 s）记一条，避免 5 s 一条把日志刷满。
+        if (_reconnectFailCount == 1 || _reconnectFailCount % 6 == 0)
+            Log($"示波器自动重连失败（第 {_reconnectFailCount} 次）: {error}");
+    }
+
+    // SW-07: 重新连接时保证状态轮询在跑（离线降级期间定时器本来就没停，这里只是幂等兜底）。
+    private void StartStatusPolling()
+    {
+        _scopeOfflineNotified = false; // 新连接视为在线，别把上一轮的"离线已提示"带过来
+        _statusTimer?.Start();
     }
 
     private void MainWindow_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
@@ -293,7 +411,7 @@ public partial class MainWindow : Window
     private ScopeClient RequireScope()
     {
         if (_scope?.IsConnected != true)
-            throw new InvalidOperationException("示波器未连接");
+            throw new InvalidOperationException("示波器未连接（正在自动重试，稍等几秒或点【自动连接】）");
         return _scope;
     }
 
@@ -442,6 +560,7 @@ public partial class MainWindow : Window
                     await ReadChannelsCoreAsync();
                     await ReadScopeStatusCoreAsync();
                     await ReadMathCoreAsync();
+                    StartStatusPolling(); // SW-07: 之前因心跳失败停掉的轮询，重新连上后要恢复
                     return;
                 }
                 catch
@@ -468,6 +587,7 @@ public partial class MainWindow : Window
             await ReadChannelsCoreAsync();
             await ReadScopeStatusCoreAsync();
             await ReadMathCoreAsync();
+            StartStatusPolling(); // SW-07: 扫描连上后同样恢复状态轮询
             // 连上后同步一次统计开关状态，避免界面显示「打开统计」而仪器其实开着（状态不同步）。
             try { await ReadStatisticsCoreAsync(); } catch { }
         }
@@ -570,6 +690,7 @@ public partial class MainWindow : Window
             await ReadChannelsCoreAsync();
             await ReadScopeStatusCoreAsync();
             await ReadMathCoreAsync();
+            StartStatusPolling(); // SW-07: 手动连接成功也要恢复（心跳判离线会停掉轮询）
         });
     }
 
@@ -595,6 +716,7 @@ public partial class MainWindow : Window
             await ReadChannelsCoreAsync();
             await ReadScopeStatusCoreAsync();
             await ReadMathCoreAsync();
+            StartStatusPolling(); // SW-07: 扫描后连接同样恢复状态轮询
         });
     }
 
@@ -1565,23 +1687,69 @@ public partial class MainWindow : Window
         SetChannelState(ch, ChState.Writing);
         try
         {
-            if (enabled.HasValue)
-                await Task.Run(() => scope.Write($":CHAN{ch}:DISP {(enabled.Value ? "ON" : "OFF")}"));
-            if (!string.IsNullOrWhiteSpace(bw))
-                await Task.Run(() => scope.Write($":CHAN{ch}:BWL {bw}"));
-            if (scale.HasValue && scale.Value > 0)
-                await Task.Run(() => scope.Write($":CHAN{ch}:SCAL {Inv(scale.Value)}"));
-            if (offset.HasValue)
-                await Task.Run(() => scope.Write($":CHAN{ch}:OFFS {Inv(offset.Value)}"));
-            if (!string.IsNullOrWhiteSpace(coupling))
-                await Task.Run(() => scope.Write($":CHAN{ch}:COUP {coupling}"));
-            if (!string.IsNullOrWhiteSpace(probe))
-                await Task.Run(() => scope.Write($":CHAN{ch}:PROB {probe.Replace("X", "")}"));
-            if (invert.HasValue)
-                await Task.Run(() => scope.Write($":CHAN{ch}:INV {(invert.Value ? "ON" : "OFF")}"));
+            // SW-08 / P1-F2: 排空 + 下发 + 写后校验放在**同一个独占租约**里。
+            // 只放同一个 Task.Run 不够：Write/Query 各自进出锁，轮询线程能插进来"弹走"错误码
+            // （QA 实测被插 28 次）。持租约期间 TryQuery/Ping 的 TryEnter(...,0) 必然失败 → 跳过，
+            // 错误队列只归本批所有。注意块内不能有 await（Monitor 有线程亲和性）。
+            // 租约 12s：覆盖 Query 最坏 8s（4s 读超时 + 4s 重试）。MATH 收敛循环本身不连续持锁
+            // （逐条命令往返 + Sleep 之间是释放的），正常等锁上限只有 Sleep 的 ~1.2s，
+            // 用 5s 会在"设备正在读超时"时误报"示波器忙（等锁超时）"。
+            string err = "";
+            await Task.Run(() =>
+            {
+                using (scope.LockExclusive(TimeSpan.FromSeconds(12)))
+                {
+                    // SW-08 补充：:SYST:ERR? 是共享队列，历史遗留错误（SCPI 控制台试错、上次失败没人读）
+                    // 会让每次下发都误报"失败"。所以先最多读 4 次把队列排空，读到 No error 即停。
+                    bool drained = false;
+                    for (int i = 0; i < 4; i++)
+                    {
+                        if (IsScpiNoError(scope.Query(":SYST:ERR?")))
+                        {
+                            drained = true;
+                            break;
+                        }
+                    }
+                    if (!drained)
+                        Log($"CH{ch} 下发前错误队列未清空（连读 4 次仍有历史错误），本次错误码可能是旧的");
+
+                    if (enabled.HasValue)
+                        scope.Write($":CHAN{ch}:DISP {(enabled.Value ? "ON" : "OFF")}");
+                    if (!string.IsNullOrWhiteSpace(bw))
+                        scope.Write($":CHAN{ch}:BWL {bw}");
+                    if (scale.HasValue && scale.Value > 0)
+                        scope.Write($":CHAN{ch}:SCAL {Inv(scale.Value)}");
+                    if (offset.HasValue)
+                        scope.Write($":CHAN{ch}:OFFS {Inv(offset.Value)}");
+                    if (!string.IsNullOrWhiteSpace(coupling))
+                        scope.Write($":CHAN{ch}:COUP {coupling}");
+                    if (!string.IsNullOrWhiteSpace(probe))
+                        scope.Write($":CHAN{ch}:PROB {probe.Replace("X", "")}");
+                    if (invert.HasValue)
+                        scope.Write($":CHAN{ch}:INV {(invert.Value ? "ON" : "OFF")}");
+
+                    // SW-08: 写完这 7 条命令后回读一次错误队列。设备对非法参数会返 -100/-113
+                    // （例如带宽/耦合 token 不被接受），以前不管结果一律置"已同步"，等于谎报成功。
+                    err = scope.Query(":SYST:ERR?");
+                }
+            });
+
             if (coupling != null) _coupling[ch] = coupling;
             if (probe != null) _probe[ch] = probe;
             if (invert.HasValue) _inverted[ch] = invert.Value;
+
+            if (!IsScpiNoError(err))
+            {
+                // 失败时明确"本行仍未应用"：置 pending + 刷新计数。
+                // （原来只写注释不动 _pending，若该通道此前是 false，chip 显示"失败"而
+                //  底部仍显示"表格已同步"，两处自相矛盾。）
+                _pending[ch] = true;
+                SetChannelState(ch, ChState.Fail, "失败 " + ScpiErrorCode(err));
+                UpdatePendingCount();
+                Log($"CH{ch} 下发后设备报错: {err}（已回读 :SYST:ERR?，未标记已同步）");
+                return;
+            }
+
             _pending[ch] = false;
             SetChannelState(ch, ChState.Ok);
             UpdatePendingCount();
@@ -1591,6 +1759,27 @@ public partial class MainWindow : Window
             SetChannelState(ch, ChState.Fail);
             throw;
         }
+    }
+
+    // SW-08: :SYST:ERR? 的正常回包是 `0,"No error"`。只认错误码为 0；
+    // 空回包（个别机型/超时前撕掉）也按"无错误"处理，避免每行都误报失败。
+    private static bool IsScpiNoError(string? raw)
+    {
+        var s = (raw ?? string.Empty).Trim();
+        if (s.Length == 0)
+            return true;
+        var comma = s.IndexOf(',');
+        var code = (comma > 0 ? s[..comma] : s).Trim().Trim('"');
+        return code == "0";
+    }
+
+    // 取错误队列回包里的错误码部分（`-113,"Undefined header"` → `-113`），用于界面显示「失败 -113」。
+    private static string ScpiErrorCode(string? raw)
+    {
+        var s = (raw ?? string.Empty).Trim();
+        var comma = s.IndexOf(',');
+        var code = (comma > 0 ? s[..comma] : s).Trim().Trim('"');
+        return string.IsNullOrWhiteSpace(code) ? "?" : code;
     }
 
     private async Task ReadChannelsCoreAsync()
@@ -3246,8 +3435,18 @@ public partial class MainWindow : Window
             await RunUiAsync(async () =>
             {
                 var scope = RequireScope();
-                // 实测校准约 17 分钟；这里允许用户配置上限（分钟）
-                var maxMinutes = Math.Max(5, int.TryParse(SelfCalWaitBox.Text, out var w) ? w : 30);
+                // SW-14: 控件里是分钟（Units="min"），这里按分钟取值，再显式换算成 TimeSpan；
+                // 别再出现"控件 30、字段 60、远程按秒"三套口径里的偏差。
+                // P2-F5: 用 NumberUnitBox.Value()（返回**基准单位**=分钟）而不是 int.TryParse(Text)：
+                // 用户把单位切到 s 输入 90 时 Text 是 "1.5"，整数解析会失败并静默回落到 30 分钟。
+                // 规则按定稿：ceil 后夹到 1..600；不再有 Math.Max(5,…) 硬下限（写 1 就是 1）。
+                var maxMinutes = (int)Math.Clamp(Math.Ceiling(SelfCalWaitBox.Value(_settings.SelfCalTimeoutMinutes)), 1, 600);
+                // SW-14: 把用户改过的分钟数回写并落盘，否则"改 45 分钟 → 执行一次 → 重开又是 30"。
+                if (_settings.SelfCalTimeoutMinutes != maxMinutes)
+                {
+                    _settings.SelfCalTimeoutMinutes = maxMinutes;
+                    _settings.Save();
+                }
                 var snapshot = await SnapshotAsync();
                 SelfCalStatusText.Text = "自校正中…";
                 Log("自校正: 发送面板按键 UTILITY → 系统 → 自校正 → 开始");
@@ -3268,7 +3467,9 @@ public partial class MainWindow : Window
                 });
                 Log($"自校正运行中，静默轮询等待（最长 {maxMinutes} 分钟）。期间请勿操作仪器。");
                 // 校准期间 TRIG:STAT? 超时、*IDN? 正常；TRIG:STAT 恢复响应 = 完成
-                var deadline = DateTime.UtcNow.AddMinutes(maxMinutes);
+                // SW-14: 显式 分钟 → TimeSpan，避免把分钟数当秒用（最坏等 60 分钟的那种错）。
+                var maxWait = TimeSpan.FromMinutes(maxMinutes);
+                var deadline = DateTime.UtcNow + maxWait;
                 bool done = false;
                 while (DateTime.UtcNow < deadline)
                 {
@@ -3336,13 +3537,18 @@ public partial class MainWindow : Window
             d["TRIG:LEV"] = scope.Query(":TRIG:EDGE:LEV?");
             d["ACQ:TYPE"] = scope.Query(":ACQ:TYPE?");
             d["ACQ:MDEP"] = scope.Query(":ACQ:MDEP?");
-            d["MATH1:DISP"] = scope.Query(":MATH1:DISP?");
-            d["MATH1:OPER"] = scope.Query(":MATH1:OPER?");
-            d["MATH1:SOUR1"] = scope.Query(":MATH1:SOUR1?");
-            d["MATH1:SOUR2"] = scope.Query(":MATH1:SOUR2?");
-            d["MATH1:SCAL"] = scope.Query(":MATH1:SCAL?");
-            d["MATH1:OFFS"] = scope.Query(":MATH1:OFFS?");
-            d["MATH1:INV"] = scope.Query(":MATH1:INVert?");
+            // SW-13: MATH1..MATH4 全部入快照。原来只存 MATH1，自校正后 MATH2–MATH4 的
+            // 运算/信源/挡位/偏移无处恢复，界面却仍宣称"设置已恢复"。
+            for (int n = 1; n <= 4; n++)
+            {
+                d[$"MATH{n}:DISP"] = scope.Query($":MATH{n}:DISP?");
+                d[$"MATH{n}:OPER"] = scope.Query($":MATH{n}:OPER?");
+                d[$"MATH{n}:SOUR1"] = scope.Query($":MATH{n}:SOUR1?");
+                d[$"MATH{n}:SOUR2"] = scope.Query($":MATH{n}:SOUR2?");
+                d[$"MATH{n}:SCAL"] = scope.Query($":MATH{n}:SCAL?");
+                d[$"MATH{n}:OFFS"] = scope.Query($":MATH{n}:OFFS?");
+                d[$"MATH{n}:INV"] = scope.Query($":MATH{n}:INVert?");
+            }
             if (_dg?.IsOpen == true)
             {
                 var g = _dg.ReadAll();
@@ -3360,56 +3566,73 @@ public partial class MainWindow : Window
     {
         var scope = RequireScope();
         _restoringSettings = true;
-        await Task.Run(() =>
-        {
-            for (int ch = 1; ch <= 4; ch++)
-            {
-                scope.Write($":CHAN{ch}:DISP {d[$"CH{ch}:DISP"]}");
-                scope.Write($":CHAN{ch}:SCAL {d[$"CH{ch}:SCAL"]}");
-                scope.Write($":CHAN{ch}:OFFS {d[$"CH{ch}:OFFS"]}");
-                scope.Write($":CHAN{ch}:BWL {d[$"CH{ch}:BWL"]}");
-                scope.Write($":CHAN{ch}:COUP {d[$"CH{ch}:COUP"]}");
-                scope.Write($":CHAN{ch}:PROB {d[$"CH{ch}:PROB"]}");
-                scope.Write($":CHAN{ch}:INV {d[$"CH{ch}:INV"]}");
-            }
-            scope.Write(":TIM:SCAL " + d["TIM:SCAL"]);
-            scope.Write(":TIM:OFFS " + d["TIM:OFFS"]);
-            scope.Write(":TRIG:EDGE:SOUR " + d["TRIG:SOUR"]);
-            scope.Write(":TRIG:EDGE:SLOPE " + d["TRIG:SLOPE"]);
-            scope.Write(":TRIG:EDGE:LEV " + d["TRIG:LEV"]);
-            scope.Write(":RUN");
-            scope.Write(":ACQ:TYPE " + (d["ACQ:TYPE"] == "NORM" ? "NORMal" : d["ACQ:TYPE"] == "HRES" ? "HRESolution" : d["ACQ:TYPE"] == "AVER" ? "AVERages" : "PEAK"));
-            scope.Write(":ACQ:MDEP " + d["ACQ:MDEP"]);
-        });
-
-        // MATH 恢复走统一的收敛循环（OPER 后示波器会异步重设挡位/偏移，只 Sleep 不够可靠）。
-        if (d.TryGetValue("MATH1:OPER", out var mOper) && !string.IsNullOrWhiteSpace(mOper))
-        {
-            bool mEn = d.TryGetValue("MATH1:DISP", out var mDisp) && (mDisp.Trim() == "1" || mDisp.Trim().Equals("ON", StringComparison.OrdinalIgnoreCase));
-            string mA = d.TryGetValue("MATH1:SOUR1", out var s1) ? s1 : "CHAN1";
-            string mB = d.TryGetValue("MATH1:SOUR2", out var s2) ? s2 : "CHAN2";
-            double mScale = d.TryGetValue("MATH1:SCAL", out var sc) && TryNum(sc, out var gs) ? gs : 0;
-            double mOffs = d.TryGetValue("MATH1:OFFS", out var of) && TryNum(of, out var go) ? go : 0;
-            bool mInv = d.TryGetValue("MATH1:INV", out var miv) && (miv.Trim() == "1" || miv.Trim().Equals("ON", StringComparison.OrdinalIgnoreCase));
-            if (mScale > 0)
-                await ApplyMathCoreAsync(1, mEn, mOper, mA, mB, mScale, mOffs, mInv);
-        }
-        if (_dg?.IsOpen == true && d.ContainsKey("DG:FREQ"))
+        // SW-15: 下面有多个 await（通道批量写 → MATH 收敛循环 → DG → 三次回读），
+        // 任何一步抛异常都不能让 _restoringSettings 永久为 true（否则文件名前缀再也不刷新）。
+        try
         {
             await Task.Run(() =>
             {
-                var freq = TryNum(d["DG:FREQ"], out var f) ? f : 10;
-                var vpp = TryNum(d["DG:VPP"], out var v) ? v : 1;
-                var offs = TryNum(d["DG:OFFS"], out var o) ? o : 0;
-                var phas = TryNum(d["DG:PHAS"], out var p) ? p : 0;
-                _dg.SetSine(freq, vpp, offs, phas);
-                _dg.SetOutput(d["DG:OUT"] == "ON");
+                for (int ch = 1; ch <= 4; ch++)
+                {
+                    scope.Write($":CHAN{ch}:DISP {d[$"CH{ch}:DISP"]}");
+                    scope.Write($":CHAN{ch}:SCAL {d[$"CH{ch}:SCAL"]}");
+                    scope.Write($":CHAN{ch}:OFFS {d[$"CH{ch}:OFFS"]}");
+                    scope.Write($":CHAN{ch}:BWL {d[$"CH{ch}:BWL"]}");
+                    scope.Write($":CHAN{ch}:COUP {d[$"CH{ch}:COUP"]}");
+                    scope.Write($":CHAN{ch}:PROB {d[$"CH{ch}:PROB"]}");
+                    scope.Write($":CHAN{ch}:INV {d[$"CH{ch}:INV"]}");
+                }
+                scope.Write(":TIM:SCAL " + d["TIM:SCAL"]);
+                scope.Write(":TIM:OFFS " + d["TIM:OFFS"]);
+                scope.Write(":TRIG:EDGE:SOUR " + d["TRIG:SOUR"]);
+                scope.Write(":TRIG:EDGE:SLOPE " + d["TRIG:SLOPE"]);
+                scope.Write(":TRIG:EDGE:LEV " + d["TRIG:LEV"]);
+                scope.Write(":RUN");
+                scope.Write(":ACQ:TYPE " + (d["ACQ:TYPE"] == "NORM" ? "NORMal" : d["ACQ:TYPE"] == "HRES" ? "HRESolution" : d["ACQ:TYPE"] == "AVER" ? "AVERages" : "PEAK"));
+                scope.Write(":ACQ:MDEP " + d["ACQ:MDEP"]);
             });
+
+            // MATH 恢复走统一的收敛循环（OPER 后示波器会异步重设挡位/偏移，只 Sleep 不够可靠）。
+            // SW-13: 逐 n = 1..4 恢复；绝不用裸写 :MATHn:SCAL 的方式（会被异步重设冲掉）。
+            for (int n = 1; n <= 4; n++)
+            {
+                if (!d.TryGetValue($"MATH{n}:OPER", out var mOper) || string.IsNullOrWhiteSpace(mOper))
+                    continue;
+                bool mEn = d.TryGetValue($"MATH{n}:DISP", out var mDisp) &&
+                           (mDisp.Trim() == "1" || mDisp.Trim().Equals("ON", StringComparison.OrdinalIgnoreCase));
+                string mA = d.TryGetValue($"MATH{n}:SOUR1", out var s1) ? s1 : "CHAN1";
+                string mB = d.TryGetValue($"MATH{n}:SOUR2", out var s2) ? s2 : "CHAN2";
+                double mScale = d.TryGetValue($"MATH{n}:SCAL", out var sc) && TryNum(sc, out var gs) ? gs : 0;
+                double mOffs = d.TryGetValue($"MATH{n}:OFFS", out var of) && TryNum(of, out var go) ? go : 0;
+                bool mInv = d.TryGetValue($"MATH{n}:INV", out var miv) &&
+                            (miv.Trim() == "1" || miv.Trim().Equals("ON", StringComparison.OrdinalIgnoreCase));
+                // scale 解析不出来（设备 9.9E37 哨兵）时传 0：收敛循环会跳过 SCAL 只恢复偏移，
+                // 至少不会把 Math 行留在"运算/信源都没回来"的状态。
+                await ApplyMathCoreAsync(n, mEn, mOper, mA, mB, mScale, mOffs, mInv);
+            }
+
+            if (_dg?.IsOpen == true && d.ContainsKey("DG:FREQ"))
+            {
+                await Task.Run(() =>
+                {
+                    var freq = TryNum(d["DG:FREQ"], out var f) ? f : 10;
+                    var vpp = TryNum(d["DG:VPP"], out var v) ? v : 1;
+                    var offs = TryNum(d["DG:OFFS"], out var o) ? o : 0;
+                    var phas = TryNum(d["DG:PHAS"], out var p) ? p : 0;
+                    _dg.SetSine(freq, vpp, offs, phas);
+                    _dg.SetOutput(d["DG:OUT"] == "ON");
+                });
+            }
+
+            await ReadChannelsCoreAsync();
+            await ReadScopeStatusCoreAsync();
+            await ReadMathCoreAsync();
         }
-        _restoringSettings = false;
-        await ReadChannelsCoreAsync();
-        await ReadScopeStatusCoreAsync();
-        await ReadMathCoreAsync();
+        finally
+        {
+            // SW-15: 无论成功还是异常，都必须复位；否则后续所有"文件名前缀刷新"都被静默抑制。
+            _restoringSettings = false;
+        }
     }
 
     // ---------------- Remote ----------------
@@ -3592,7 +3815,8 @@ public partial class MainWindow : Window
             case "self_cal":
             {
                 if (SelfCalAllowCheck.IsChecked != true) throw new InvalidOperationException("自校正未允许");
-                await SelfCalCoreAsync(cmd["wait_seconds"]?.GetValue<int>() ?? 60);
+                // SW-14: 远程协议仍按"秒"传（mobile.html 不动），默认值取分钟字段并显式换算成秒。
+                await SelfCalCoreAsync(cmd["wait_seconds"]?.GetValue<int>() ?? (_settings.SelfCalTimeoutMinutes * 60));
                 break;
             }
             default:
@@ -3638,6 +3862,9 @@ public partial class MainWindow : Window
     private async Task SelfCalCoreAsync(int waitSeconds)
     {
         var scope = RequireScope();
+        // SW-14: 这里形参是"秒"（远程命令的口径），界面/持久化用"分钟"；
+        // 用 TimeSpan.FromSeconds 显式换算，别再让同一个超时存在三种语义。
+        var wait = TimeSpan.FromSeconds(Math.Max(10, waitSeconds));
         var snapshot = await SnapshotAsync();
         await Task.Run(() =>
         {
@@ -3647,7 +3874,7 @@ public partial class MainWindow : Window
             scope.Write(":SYST:KEY:PRESs F7"); Thread.Sleep(500);
             scope.Write(":SYST:KEY:PRESs F1");
         });
-        await Task.Delay(TimeSpan.FromSeconds(Math.Max(10, waitSeconds)));
+        await Task.Delay(wait);
         await Task.Run(() => { scope.Write(":SYST:KEY:PRESs F2"); Thread.Sleep(300); scope.Write(":SYST:KEY:PRESs BACK"); });
         await RestoreAsync(snapshot);
         System.Media.SystemSounds.Asterisk.Play();

@@ -1,5 +1,7 @@
-﻿using System.IO;
+﻿using System.Diagnostics;
+using System.IO;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace ScopeWorkbench.Services;
 
@@ -10,7 +12,27 @@ public sealed class AppSettings
     public string EspHost { get; set; } = "192.168.137.129";
     public string SaveDirectory { get; set; } =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "ScopeWorkbench");
-    public int SelfCalWaitSeconds { get; set; } = 60;
+
+    /// <summary>
+    /// 自校正最长等待（分钟）。SW-14：单位只认分钟——与界面控件
+    /// <c>SelfCalWaitBox</c>（<c>Units="min" BaseUnit="min"</c>）一致；需要秒/TimeSpan 时在调用点显式换算。
+    /// 实测一次自校正约 17 分钟，默认 30 分钟留出余量。
+    /// </summary>
+    public int SelfCalTimeoutMinutes { get; set; } = 30;
+
+    /// <summary>
+    /// SW-14: 旧版字段（秒）的兼容读写口。标记 <see cref="JsonIgnoreAttribute"/>，
+    /// 因此新文件只写 <see cref="SelfCalTimeoutMinutes"/>，不会再出现"同一超时两种单位"。
+    /// 读到旧 settings.json 里的 <c>SelfCalWaitSeconds</c> 时由 <see cref="Load"/> 手动迁移；
+    /// 若仍有旧调用方按秒读写，这里按"向上取整、最小 1 分钟"换算（60 秒 → 1 分钟，30 分钟 → 1800 秒）。
+    /// </summary>
+    [JsonIgnore]
+    public int SelfCalWaitSeconds
+    {
+        get => SelfCalTimeoutMinutes * 60;
+        set => SelfCalTimeoutMinutes = Math.Max(1, (int)Math.Ceiling(value / 60.0));
+    }
+
     public int RemotePort { get; set; } = 8765;
 
     private static string FilePath => Path.Combine(
@@ -19,29 +41,89 @@ public sealed class AppSettings
 
     public static AppSettings Load()
     {
+        // SW-06: 原子读 + 损坏备份（JsonFileStore 会把坏文件改名成 settings.json.bad-* 再回退 null）。
+        var loaded = JsonFileStore.Load<AppSettings>(FilePath);
+        if (loaded == null)
+        {
+            // 首次启动或文件损坏：用默认值（默认 30 分钟）。
+            var fresh = new AppSettings();
+            fresh.SelfCalTimeoutMinutes = Math.Max(1, fresh.SelfCalTimeoutMinutes);
+            return fresh;
+        }
+
+        // P2-F4: 迁移判定要看"原始键名"（旧键带 JsonIgnore，反序列化进不了对象），
+        // 所以这里读一次原文并把字符串交给迁移方法，迁移内部不再二次读盘。
+        var rawJson = TryReadRawJson();
+        var migrated = MigrateLegacyTimeout(loaded, rawJson);
+        if (loaded.SelfCalTimeoutMinutes < 1)
+            loaded.SelfCalTimeoutMinutes = 30; // 手改过的文件写了 0/负数时兜底
+
+        // SW-14: 迁移必须落盘。实测过：只改内存时文件永远停在旧键（写一个只有
+        // "SelfCalWaitSeconds": 600 的文件，启动后磁盘原样未变），下次启动还得再迁移一遍。
+        // Save 写的是**已加载并已迁移的这个实例**，不会拿磁盘旧内容覆盖刚算出来的分钟值。
+        if (migrated)
+            loaded.Save();
+
+        return loaded;
+    }
+
+    /// <summary>读一次原始 JSON 文本（迁移判键用）；读不到就返回 null，迁移会安全跳过。</summary>
+    private static string? TryReadRawJson()
+    {
         try
         {
-            if (File.Exists(FilePath))
+            return File.Exists(FilePath) ? File.ReadAllText(FilePath) : null;
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine("[AppSettings] 读取原始 JSON 失败，跳过旧字段迁移: " + ex.Message);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// SW-14: 旧文件只有 <c>SelfCalWaitSeconds</c>（秒）。用调用方读到的原始 <paramref name="json"/>
+    /// 判断是否还需要迁移（JsonFileStore 只返回对象、拿不到键名），有旧键就按秒换算成分钟（向上取整，最小 1）。
+    /// P2-F4: 本方法**不再自己读盘**，避免"注释说不读、代码又读一次"。
+    /// </summary>
+    /// <param name="settings">已反序列化的设置对象（原地修改）。</param>
+    /// <param name="json">原始 JSON 文本（null/空表示读不到，直接跳过迁移）。</param>
+    /// <returns>true 表示确实发生了迁移，调用方需要立刻落盘。</returns>
+    private static bool MigrateLegacyTimeout(AppSettings settings, string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+            return false;
+
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                return false;
+
+            // 已经有新字段就以新字段为准，不再看旧字段。
+            if (doc.RootElement.TryGetProperty(nameof(SelfCalTimeoutMinutes), out _))
+                return false;
+
+            if (doc.RootElement.TryGetProperty("SelfCalWaitSeconds", out var legacy) &&
+                legacy.ValueKind == JsonValueKind.Number &&
+                legacy.TryGetInt32(out var seconds))
             {
-                var json = File.ReadAllText(FilePath);
-                return JsonSerializer.Deserialize<AppSettings>(json) ?? new AppSettings();
+                // 走兼容 setter：秒 → 分钟（向上取整，最小 1）。
+                settings.SelfCalWaitSeconds = seconds;
+                Debug.WriteLine($"[AppSettings] SW-14 迁移旧超时字段: {seconds} 秒 → {settings.SelfCalTimeoutMinutes} 分钟");
+                return true;
             }
         }
-        catch
+        catch (Exception ex)
         {
+            Debug.WriteLine("[AppSettings] 旧超时字段迁移跳过: " + ex.Message);
         }
-        return new AppSettings();
+        return false;
     }
 
     public void Save()
     {
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
-            File.WriteAllText(FilePath, JsonSerializer.Serialize(this, StorageJson.Options));
-        }
-        catch
-        {
-        }
+        // SW-06: 原子写（tmp → File.Replace → .bak）；失败只留调试痕迹，不打断"关窗保存"流程。
+        JsonFileStore.Save(FilePath, this);
     }
 }

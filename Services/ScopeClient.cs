@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using System.Net.Sockets;
 using System.Text;
@@ -13,8 +14,22 @@ public sealed class ScopeClient : IDisposable
     // SINGLE 监视线程与 UI 操作共用 socket，所有 IO 必须串行
     private readonly object _sync = new object();
 
+    // SW-07: 心跳计。Ping 成功清零，失败累加；累计 5 次才判离线（1.5 s 轮询 ≈ 7.5 s 容忍），
+    // 阈值取 5 是因为长采集/单次触发时设备可能几秒答不上状态查询，3 次（≈4.5 s）太容易假离线。
+    private int _failCount;
+    // 最近一次成功 IO 的时间（UTC），供调试/后续判据使用。
+    private DateTime _lastIoOkUtc = DateTime.MinValue;
+
     public string Host { get; private set; } = "";
-    public bool IsConnected => _client?.Connected == true && _stream != null;
+    /// <summary>
+    /// SW-07: 原来只看 TcpClient.Connected（拔线后内核仍报 true）→ 界面长期"假在线"，
+    /// 之后每次操作都要卡满 4 s 超时。现在加上心跳失败阈值：连续 5 次 Ping 失败即视为离线
+    /// （≈7.5 s，给长采集留余量；阈值和 Ping 超时是配套的，改一个要一起看）。
+    /// </summary>
+    public bool IsConnected => _client?.Connected == true && _stream != null && _failCount < 5;
+
+    /// <summary>最近一次成功 IO 的 UTC 时间（诊断用；从未成功过则为 <see cref="DateTime.MinValue"/>）。</summary>
+    public DateTime LastIoOkUtc => _lastIoOkUtc;
 
     public void Connect(string host, int port = 5555, int timeoutMs = 4000)
     {
@@ -28,6 +43,7 @@ public sealed class ScopeClient : IDisposable
         _stream.ReadTimeout = timeoutMs;
         _stream.WriteTimeout = timeoutMs;
         _pending = -1;
+        _failCount = 0; // SW-07: 新连接的失败计数从零开始
         var idn = Query("*IDN?");
         if (string.IsNullOrWhiteSpace(idn))
             throw new IOException("示波器未返回 *IDN?");
@@ -62,10 +78,155 @@ public sealed class ScopeClient : IDisposable
         }
     }
 
+    /// <summary>
+    /// SW-03 / P1-F2: 独占 socket 的租约，用于"排空错误队列 → 下发 → 写后校验"这种**不能被打断**的序列。
+    ///
+    /// 为什么需要它（QA 实测复现）：<see cref="Write"/> / <see cref="Query"/> 各自进出锁，
+    /// 7 条下发命令之间锁是释放的（QA 在同条件实测被插队 28 次）；轮询线程此时若发
+    /// <c>:SYST:ERR?</c> 之类会"弹队列"的命令，就会把设备刚入队的 -113 吃掉，
+    /// 随后写后校验读到 <c>0,"No error"</c> → 界面又谎报"已同步"。
+    /// 持有本租约期间：<see cref="TryQuery"/> 与 <see cref="Ping"/> 的 <c>Monitor.TryEnter(...,0)</c>
+    /// 必然失败 → 自动跳过本轮；只有租约持有者能碰 socket 与错误队列。
+    ///
+    /// 约束：<see cref="Monitor"/> 是**线程亲和**的，所以 <c>using</c> 块内**不能有 await**
+    /// （await 后可能换线程，Dispose 里的 Monitor.Exit 会抛 SynchronizationLockException）。
+    /// 同线程内继续调 <see cref="Write"/>/<see cref="Query"/> 是安全的（可重入）。
+    /// </summary>
+    /// <param name="timeout">等锁上限；拿不到抛 <see cref="TimeoutException"/>，调用方自行降级。</param>
+    public IDisposable LockExclusive(TimeSpan timeout)
+    {
+        if (timeout < TimeSpan.Zero)
+            timeout = TimeSpan.Zero;
+        if (!Monitor.TryEnter(_sync, timeout))
+            throw new TimeoutException("示波器忙（等锁超时）");
+        return new ExclusiveLease(_sync);
+    }
+
+    /// <summary>独占租约：Dispose 时释放 <see cref="Monitor"/>（必须与 Enter 同线程）。</summary>
+    private sealed class ExclusiveLease : IDisposable
+    {
+        private object? _gate;
+
+        public ExclusiveLease(object gate) => _gate = gate;
+
+        public void Dispose()
+        {
+            var gate = _gate;
+            if (gate == null)
+                return;
+            _gate = null;
+            Monitor.Exit(gate);
+        }
+    }
+
+    /// <summary>记录一次成功 IO：刷新时间戳并清零心跳失败计数（SW-07 自愈用）。</summary>
+    private void MarkIoOk()
+    {
+        _lastIoOkUtc = DateTime.UtcNow;
+        _failCount = 0;
+    }
+
     private string QueryCore(string command, int timeoutMs)
     {
         Write(command);
-        return ReadLine(timeoutMs);
+        var reply = ReadLine(timeoutMs);
+        // SW-07: 只有"写+读都完成"才算设备活着。**不能**在 Write 里清零——Ping 自己就是
+        // Write→Read，若写成功就把计数清零，读超时后只加到 1，阈值永远到不了（自测踩到过）。
+        MarkIoOk();
+        return reply;
+    }
+
+    /// <summary>
+    /// SW-03: 非排队版查询。拿不到 IO 锁（有长任务正在下发/回读，例如 MATH 收敛循环要占约 6 s）
+    /// 立刻返回 false，让调用方跳过本轮，而不是排 4 s 队把状态轮询拖成"隔几十秒才动一次"。
+    /// </summary>
+    /// <param name="command">带 ? 的查询命令。</param>
+    /// <param name="timeoutMs">读超时（毫秒）。</param>
+    /// <param name="result">成功时的回包；失败为 null。</param>
+    /// <returns>true=拿到锁并成功读到回包；false=锁被占用或 IO 失败。</returns>
+    public bool TryQuery(string command, int timeoutMs, out string? result)
+    {
+        result = null;
+        if (_stream == null)
+            return false;
+
+        if (!Monitor.TryEnter(_sync, 0))
+            return false; // 有长任务在跑：不排队，直接放弃本轮
+
+        try
+        {
+            if (_stream == null)
+                return false;
+            PreDrain();
+            try
+            {
+                result = QueryCore(command, timeoutMs);
+            }
+            catch (IOException)
+            {
+                // 与 Query 一致：读超时后迟到的回包会污染下一次读取，清残字节再重试一次。
+                DrainStale();
+                result = QueryCore(command, timeoutMs);
+            }
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"[ScopeClient] TryQuery('{command}') 失败: {ex.Message}");
+            result = null;
+            return false;
+        }
+        finally
+        {
+            Monitor.Exit(_sync);
+        }
+    }
+
+    /// <summary>
+    /// SW-07 / P1-F2: 心跳。用 300 ms 短超时查 <c>:TRIG:STAT?</c>：成功则刷新 <see cref="_lastIoOkUtc"/>
+    /// 并把失败计数清零；失败累计一次（累计 5 次 <see cref="IsConnected"/> 变 false）。
+    ///
+    /// <para>为什么查 <c>:TRIG:STAT?</c> 而不是 <c>:SYST:ERR?</c>（P1-F2）：错误队列是**有状态**的，
+    /// 一旦被心跳读走，正在等它做"写后校验"的那一批命令就再也看不到自己的 -113，界面就会谎报成功。
+    /// <c>:TRIG:STAT?</c> 纯粹读状态、无副作用，而且本来就是轮询要查的东西。</para>
+    ///
+    /// <para>300 ms 而不是 200 ms：长采集时设备可能几十~几百毫秒才答得上，200 ms 会误判；
+    /// 代价是真正掉线时的判定延迟从 ≈4.5 s 变成 ≈7.5 s，可接受。
+    /// 锁被本地长任务（或 <see cref="LockExclusive"/> 租约）占用时不计失败——那是"本地忙"，不是"设备掉线"。</para>
+    /// </summary>
+    /// <returns>回包（通常是 TRIG:STAT 的值如 <c>WAIT</c>/<c>TRIG'D</c>）；失败或跳过时返回空串。</returns>
+    public string Ping()
+    {
+        if (_stream == null)
+        {
+            _failCount++;
+            return "";
+        }
+
+        if (!Monitor.TryEnter(_sync, 0))
+            return ""; // 本地正忙，本轮跳过，不计失败
+
+        try
+        {
+            try
+            {
+                PreDrain();
+                var reply = QueryCore(":TRIG:STAT?", 300);
+                _lastIoOkUtc = DateTime.UtcNow;
+                _failCount = 0;
+                return reply;
+            }
+            catch (Exception ex)
+            {
+                _failCount++;
+                Debug.WriteLine($"[ScopeClient] Ping 失败（连续第 {_failCount} 次）: {ex.Message}");
+                return "";
+            }
+        }
+        finally
+        {
+            Monitor.Exit(_sync);
+        }
     }
 
     private void DrainStale()
@@ -145,6 +306,7 @@ public sealed class ScopeClient : IDisposable
             {
                 _stream!.ReadTimeout = 4000;
             }
+            MarkIoOk(); // SW-07: 二进制块读完整 → 链路正常
             return data;
         }
     }
@@ -206,5 +368,6 @@ public sealed class ScopeClient : IDisposable
         _stream = null;
         _client = null;
         _pending = -1;
+        _failCount = 0; // SW-07: 断开后计数归零，下次 Connect 不会一上来就被判离线
     }
 }

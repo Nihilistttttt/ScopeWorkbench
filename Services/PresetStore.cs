@@ -79,33 +79,15 @@ public static class PresetStore
 
     public static List<PresetProfile> Load()
     {
-        try
-        {
-            if (File.Exists(FilePath))
-            {
-                var list = JsonSerializer.Deserialize<List<PresetProfile>>(File.ReadAllText(FilePath));
-                if (list != null) return list;
-            }
-        }
-        catch
-        {
-            // 文件损坏时回退为空列表，不阻断界面。
-        }
-        return new List<PresetProfile>();
+        // SW-06: 原子读——文件不存在→空列表；JSON 损坏→先改名成 presets.json.bad-yyyyMMddHHmmss
+        // 留证再回退空列表，绝不"静默当成没有方案"（那是整套方案永久丢失的入口）。
+        return JsonFileStore.Load<List<PresetProfile>>(FilePath) ?? new List<PresetProfile>();
     }
 
     public static void Save(List<PresetProfile> presets)
     {
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
-            File.WriteAllText(FilePath,
-                JsonSerializer.Serialize(presets, StorageJson.Options));
-        }
-        catch
-        {
-            // 保存失败静默，避免打断操作。
-        }
+        // SW-06: 原子写（tmp → File.Replace → .bak），避免半截 JSON 覆盖整套方案。
+        JsonFileStore.Save(FilePath, presets);
     }
 }
 

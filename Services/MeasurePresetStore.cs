@@ -1,5 +1,4 @@
 ﻿using System.IO;
-using System.Text.Json;
 
 namespace ScopeWorkbench.Services;
 
@@ -19,32 +18,13 @@ public static class MeasurePresetStore
 
     public static List<MeasureSet> Load()
     {
-        try
-        {
-            if (File.Exists(FilePath))
-            {
-                var list = JsonSerializer.Deserialize<List<MeasureSet>>(File.ReadAllText(FilePath));
-                if (list != null) return list;
-            }
-        }
-        catch
-        {
-            // 文件损坏时回退为空。
-        }
-        return new List<MeasureSet>();
+        // SW-06: 原子读；文件损坏时由 JsonFileStore 归档成 .bad-* 留证，再回退空列表。
+        return JsonFileStore.Load<List<MeasureSet>>(FilePath) ?? new List<MeasureSet>();
     }
 
     public static void Save(List<MeasureSet> sets)
     {
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
-            File.WriteAllText(FilePath,
-                JsonSerializer.Serialize(sets, StorageJson.Options));
-        }
-        catch
-        {
-            // 保存失败静默。
-        }
+        // SW-06: 原子写（tmp → File.Replace → .bak），避免半截 JSON 覆盖测量方案。
+        JsonFileStore.Save(FilePath, sets);
     }
 }

@@ -1,6 +1,5 @@
 ﻿using System;
 using System.IO;
-using System.Text.Json;
 
 namespace ScopeWorkbench.Services;
 
@@ -33,25 +32,13 @@ public sealed class UiSettings
 
     public static UiSettings Load()
     {
-        try
-        {
-            if (File.Exists(FilePath))
-            {
-                var s = JsonSerializer.Deserialize<UiSettings>(File.ReadAllText(FilePath));
-                if (s != null) return s;
-            }
-        }
-        catch { }
-        return new UiSettings();
+        // SW-06: 原子读；损坏文件由 JsonFileStore 归档成 ui-settings.json.bad-* 后回退默认值。
+        return JsonFileStore.Load<UiSettings>(FilePath) ?? new UiSettings();
     }
 
     public void Save()
     {
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
-            File.WriteAllText(FilePath, JsonSerializer.Serialize(this, StorageJson.Options));
-        }
-        catch { }
+        // SW-06: 原子写；避免半截 JSON 让下次启动把所有界面微调参数（含通道行宽）全部回默认。
+        JsonFileStore.Save(FilePath, this);
     }
 }
