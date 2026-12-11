@@ -1,0 +1,3655 @@
+﻿using System.Globalization;
+using System.IO;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Threading;
+using ScopeWorkbench.Controls;
+using ScopeWorkbench.Services;
+
+namespace ScopeWorkbench;
+
+public partial class MainWindow : Window
+{
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct RECT { public int Left, Top, Right, Bottom; }
+
+    private ScopeClient? _scope;
+    private DgController? _dg;
+    private RemoteServer? _remote;
+    private AppSettings _settings = AppSettings.Load();
+    private CancellationTokenSource? _singleWatchCts;
+    private bool _restoringSettings;
+
+
+    private readonly string[] _coupling = { "", "DC", "DC", "DC", "DC" };    private readonly string[] _probe = { "", "1X", "1X", "1X", "1X" };
+    private readonly bool[] _inverted = new bool[5];
+    private readonly bool[] _pending = new bool[5];
+    private bool _suppressChannelDirty;
+
+    private bool _dgOutputOn;
+    private bool _dgLinking;
+    private List<PresetProfile> _presets = new();
+    private List<MeasureSet> _measureSets = new();
+    private UiSettings _uiSettings = UiSettings.Load();
+    private readonly List<MeasureRowUi> _measureRows = new();
+    private readonly List<ChanRow> _chanRows = new();
+
+    // 状态实时刷新：定期查 :TRIG:STAT?，避免界面停留在旧值（例如设备已 STOP 仍显示 TD）。
+    private DispatcherTimer? _statusTimer;
+    private bool _statusPolling;
+    private bool _espOnline;
+    private string _espHost = "";
+    private bool _espHigh;
+
+    private enum ChState { NotRead, Pending, Writing, Ok, Fail }
+
+    private static readonly Color IdleDot = Color.FromRgb(0x5A, 0x6B, 0x84);
+    private static readonly Color OnlineDot = Color.FromRgb(0x15, 0x80, 0x3D);
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        Loaded += MainWindow_Loaded;
+        Loaded += (_, _) => ApplyUiSettings(_uiSettings);
+        Closing += MainWindow_Closing;
+
+        BuildDefaultRows();
+
+        // DG：Vpp/偏置 与 高/低电平双向联动，任意一侧改动都同步另一侧。
+        GenVppBox.TextChanged += (_, _) => DgLinkFromVppOffset();
+        GenOffsetBox.TextChanged += (_, _) => DgLinkFromVppOffset();
+        GenHighBox.TextChanged += (_, _) => DgLinkFromHighLow();
+        GenLowBox.TextChanged += (_, _) => DgLinkFromHighLow();
+        GenVppBox.UnitChanged += (_, _) => DgLinkFromVppOffset();
+        GenOffsetBox.UnitChanged += (_, _) => DgLinkFromVppOffset();
+        GenHighBox.UnitChanged += (_, _) => DgLinkFromHighLow();
+        GenLowBox.UnitChanged += (_, _) => DgLinkFromHighLow();
+
+        // 时基频率 / ESP 频率都可选跟随信号源频率。
+        GenFreqBox.TextChanged += (_, _) => { SyncFollowFreq(); SyncEspFollowFreq(); };
+        FollowDgFreqCheck.Checked += (_, _) => { SyncFollowFreq(); Fire(ApplyFollowAsync); };
+        EspFollowFreqCheck.Checked += (_, _) => SyncEspFollowFreq();
+        EspFreqBox.TextChanged += (_, _) => UpdateEspIntervalPreview();
+        EspCycleBox.TextChanged += (_, _) => UpdateEspIntervalPreview();
+        EspIntervalBox.TextChanged += (_, _) => UpdateEspIntervalPreview();
+        BatchFollow.Checked += (_, _) => Fire(ApplyFollowAsync);
+        BatchFollow.Unchecked += (_, _) => { };
+
+        // Keep the log box from dragging the page scroll position to the bottom.
+        LogBox.AddHandler(FrameworkElement.RequestBringIntoViewEvent,
+            new RequestBringIntoViewEventHandler((_, ev) => ev.Handled = true), true);
+    }
+
+    private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
+    {
+        _settings = AppSettings.Load();
+        ScopeIpBox.Text = _settings.ScopeHost;
+        DgResourceBox.Text = _settings.DgResource;
+        EspIpBox.Text = _settings.EspHost;
+        SaveDirBox.Text = _settings.SaveDirectory;
+        SelfCalWaitBox.Text = _settings.SelfCalWaitSeconds.ToString(CultureInfo.InvariantCulture);
+        StartRemoteServer();
+        UpdatePrefix();
+        UpdatePendingCount();
+        UpdateChannelSummaries();
+        UpdateEspLevelUi();
+        UpdateEspIntervalPreview();
+        _presets = PresetStore.Load();
+        RefreshPresetCombo();
+        _measureSets = MeasurePresetStore.Load();
+        RefreshMeasurePresetCombo();
+        AddMeasureItemRow(new MeasurePreset { Item = "VPP", Source = "CHAN4" });
+        MainScroll.ScrollToTop();
+
+        // 状态实时刷新：1.5s 查一次 :TRIG:STAT?，仅在示波器连接时生效。
+        _statusTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) };
+        _statusTimer.Tick += async (_, _) => await PollScopeStatusAsync();
+        _statusTimer.Start();
+
+        await Task.CompletedTask;
+    }
+
+    // 轮询示波器实时状态，刷新 RUN/STOP 按钮与状态 chip；失败静默（设备忙时跳过）。
+    private async Task PollScopeStatusAsync()
+    {
+        if (_statusPolling || _selfCalRunning || _scope?.IsConnected != true)
+            return;
+        _statusPolling = true;
+        try
+        {
+            var status = await Task.Run(() => _scope!.Query(":TRIG:STAT?", 1500));
+            if (string.IsNullOrWhiteSpace(status)) return;
+            UpdateRunStopUi(status);
+            // 只有界面不在「等待触发/捕获中」的提示语时才覆盖，避免冲掉流程提示。
+            var tip = TriggerStatusText.Text ?? "";
+            if (!tip.Contains("WAIT") && !tip.Contains("捕获中") && !tip.Contains("开始发送"))
+                TriggerStatusText.Text = $"触发状态: {status}";
+            TimebaseStatusText.Text = $"状态 {status} / {ComboText(AcqModeBox)}";
+        }
+        catch
+        {
+            // 单次监视/自校正期间短超时是正常的，静默跳过。
+        }
+        finally
+        {
+            _statusPolling = false;
+        }
+    }
+
+    private void MainWindow_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
+    {
+        _statusTimer?.Stop();
+        _singleWatchCts?.Cancel();
+        _remote?.Dispose();
+
+        // 关窗时默认关闭信号源输出，避免无人值守时继续往被测板灌信号。
+        try
+        {
+            if (_dg?.IsOpen == true)
+            {
+                _dg.SetOutput(false);
+                _dgOutputOn = false;
+            }
+        }
+        catch
+        {
+            // 设备已断开时忽略；不能让关闭流程被异常打断。
+        }
+
+        _dg?.Dispose();
+        _scope?.Dispose();
+        _settings.Save();
+    }
+
+    private void Log(string message)
+    {
+        var line = $"[{DateTime.Now:HH:mm:ss}] {message}";
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(() => Log(message));
+            return;
+        }
+        LogBox.AppendText(line + Environment.NewLine);
+        LogBox.ScrollToEnd();
+    }
+
+    private static string ComboText(ComboBox box)
+    {
+        return (box.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? box.Text ?? "";
+    }
+
+    private static void SetComboText(ComboBox box, string value)
+    {
+        foreach (var item in box.Items)
+        {
+            if (item is ComboBoxItem cbi &&
+                string.Equals(cbi.Content?.ToString(), value, StringComparison.OrdinalIgnoreCase))
+            {
+                box.SelectedItem = cbi;
+                return;
+            }
+        }
+    }
+
+    private static double D(TextBox box, double fallback = 0)
+    {
+        return double.TryParse(box.Text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : fallback;
+    }
+
+    // 数值+单位控件：Text 始终是基准单位的值，直接复用同一解析规则。
+    private static double D(NumberUnitBox box, double fallback = 0)
+    {
+        return double.TryParse(box.Text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : fallback;
+    }
+
+    private static void SetBase(NumberUnitBox box, double value) => box.SetBaseValue(value);
+
+    private static bool TryNum(string? raw, out double value)
+    {
+        return double.TryParse((raw ?? string.Empty).Trim().Trim('"'), NumberStyles.Float,
+            CultureInfo.InvariantCulture, out value) && Math.Abs(value) < 9e36;
+    }
+
+    // 设备可能回读 CHAN1 / CH1 / "CHAN1"，统一取通道号。
+    private static string MathSourceChan(string raw)
+    {
+        foreach (var c in raw ?? string.Empty)
+            if (c >= '1' && c <= '4') return "CHAN" + c;
+        return "CHAN1";
+    }
+
+    // 触发源必须用长格式 CHAN1..CHAN4：实测 :TRIG:EDGE:SOUR CH1 返回 -100 Command err，
+    // 源不会改变（所以界面上选了 CH1 但示波器没反应）。这里统一把 CHn / CHANn / 数字都归一成 CHANn。
+    private static string ChanName(string raw)
+    {
+        foreach (var c in (raw ?? string.Empty).Trim())
+            if (c >= '1' && c <= '4') return "CHAN" + c;
+        return "CHAN1";
+    }
+
+    private static string MathSourceCombo(string raw)
+    {
+        foreach (var c in raw ?? string.Empty)
+            if (c >= '1' && c <= '4') return "CH" + c;
+        return "CH1";
+    }
+
+    // UI 用 + − × ÷ 符号，SCPI 用 ADD/SUBT/MULT/DIV；两种写法都能解析。
+    private static string MathOp(string raw)
+    {
+        var s = (raw ?? string.Empty).Trim().ToUpperInvariant();
+        if (s.Contains("+") || s.Contains("ADD")) return "ADD";
+        if (s.Contains("−") || s.Contains("-") || s.Contains("SUB")) return "SUBT";
+        if (s.Contains("×") || s.Contains("*") || s.Contains("MUL")) return "MULT";
+        if (s.Contains("÷") || s.Contains("/") || s.Contains("DIV")) return "DIV";
+        return "ADD";
+    }
+
+    private static string MathSymbol(string scpi) => MathOp(scpi) switch
+    {
+        "SUBT" => "−",
+        "MULT" => "×",
+        "DIV" => "÷",
+        _ => "+"
+    };
+
+    private static string Inv(double value) => value.ToString("G12", CultureInfo.InvariantCulture);
+
+    // 仪器回读多为 "2.0E-1" 这类科学计数法，界面显示改成普通小数
+    private static string FmtNum(string raw)
+    {
+        raw = raw.Trim();
+        if (double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var v))
+        {
+            if (Math.Abs(v) > 9e36)
+                return "无效值";
+            var abs = Math.Abs(v);
+            if (abs >= 0.001 && abs < 100000)
+                return v.ToString("0.######", CultureInfo.InvariantCulture);
+            return v.ToString("G6", CultureInfo.InvariantCulture);
+        }
+        return raw;
+    }
+
+    private static string FmtSeconds(double s)
+    {
+        var abs = Math.Abs(s);
+        if (abs >= 1) return s.ToString("0.###", CultureInfo.InvariantCulture) + " s";
+        if (abs >= 1e-3) return (s * 1e3).ToString("0.###", CultureInfo.InvariantCulture) + " ms";
+        if (abs >= 1e-6) return (s * 1e6).ToString("0.###", CultureInfo.InvariantCulture) + " us";
+        return (s * 1e9).ToString("0.###", CultureInfo.InvariantCulture) + " ns";
+    }
+
+    private ScopeClient RequireScope()
+    {
+        if (_scope?.IsConnected != true)
+            throw new InvalidOperationException("示波器未连接");
+        return _scope;
+    }
+
+    private DgController RequireDg()
+    {
+        if (_dg?.IsOpen != true)
+            throw new InvalidOperationException("信号发生器未连接");
+        return _dg;
+    }
+
+    private async Task RunUiAsync(Func<Task> action, string? success = null)
+    {
+        try
+        {
+            await action();
+            if (success != null)
+                Log(success);
+        }
+        catch (Exception ex)
+        {
+            Log("错误: " + ex.Message);
+            MessageBox.Show(this, ex.Message, "ScopeWorkbench", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    // 即发即忘的异步调用统一走这里：异常就地捕获并记日志，不往上冒。
+    // 直接写 `_ = XxxAsync()` 时，内部 Task.Run 抛出的 socket 超时没人接收，
+    // 会以 TaskScheduler.UnobservedTaskException 的形式落进 crash.log（12-11 日志里那 8 条就是这个）。
+    private void Fire(Func<Task> action, string? context = null)
+        => _ = FireCoreAsync(action, context);
+
+    private async Task FireCoreAsync(Func<Task> action, string? context)
+    {
+        try
+        {
+            await action();
+        }
+        catch (Exception ex)
+        {
+            Log($"后台任务失败{(context == null ? "" : "（" + context + "）")}: {ex.Message}");
+        }
+    }
+
+    private void UpdateHeader()
+    {
+        bool scopeOn = _scope?.IsConnected == true;
+        bool dgOn = _dg?.IsOpen == true;
+        ScopeDot.Fill = new SolidColorBrush(scopeOn ? OnlineDot : IdleDot);
+        DgDot.Fill = new SolidColorBrush(dgOn ? OnlineDot : IdleDot);
+        HeaderScopeText.Text = scopeOn ? "示波器在线" : "示波器 未连接";
+        HeaderDgText.Text = dgOn ? "信号源在线" : "信号源 未连接";
+        RemoteHeaderText.Text = _remote?.IsRunning == true ? "手机服务在线" : "手机服务 未启动";
+        if (EspDot != null)
+            EspDot.Fill = new SolidColorBrush(_espOnline ? OnlineDot : IdleDot);
+        if (HeaderEspText != null)
+        {
+            HeaderEspText.Text = _espOnline ? "ESP 在线" : "ESP 未连接";
+            HeaderEspText.ToolTip = _espOnline ? "已连接 " + _espHost : "未连接（可选设备，接上后点自动连接或在设备详情里扫描）";
+        }
+        ConnectMainButton.Content = scopeOn ? "重新自动连接" : "自动连接";
+        HeaderScopeText.ToolTip = scopeOn ? "已连接 " + _scope!.Host : "未连接；点右侧按钮连接";
+        HeaderDgText.ToolTip = dgOn ? "已连接 " + DgResourceBox.Text.Trim() : "未连接";
+        RemoteHeaderText.ToolTip = RemoteUrlText.Text;
+
+        ScopeRowDot.Fill = new SolidColorBrush(scopeOn ? OnlineDot : IdleDot);
+        DgRowDot.Fill = new SolidColorBrush(dgOn ? OnlineDot : IdleDot);
+        ScopeRowText.Text = scopeOn ? _scope!.Host : (string.IsNullOrWhiteSpace(ScopeIpBox.Text) ? "未连接" : ScopeIpBox.Text.Trim());
+        DgRowText.Text = dgOn ? ShortVisa(DgResourceBox.Text) :
+            (string.IsNullOrWhiteSpace(DgResourceBox.Text) ? "未连接" : ShortVisa(DgResourceBox.Text));
+        ScopeRowText.ToolTip = ScopeRowText.Text;
+        DgRowText.ToolTip = DgResourceBox.Text;
+
+        // 展开态：两个设备都连上后才收起细节；未连接时保持展开，按钮始终在第一行
+        DeviceDetailPanel.Visibility = (scopeOn && dgOn) ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private static string ShortVisa(string? visa)
+    {
+        var v = (visa ?? string.Empty).Trim();
+        if (v.Length <= 22) return string.IsNullOrEmpty(v) ? "未连接" : v;
+        return v.Substring(0, 20) + "…";
+    }
+
+    // ---------------- Device ----------------
+
+    // ---------- 自动连接：示波器 + 信号源 + ESP ----------
+
+    private async void AutoConnect_Click(object sender, RoutedEventArgs e)
+    {
+        ConnectMainButton.IsEnabled = false;
+        try
+        {
+            Log("自动连接：开始扫描仪器…");
+            await AutoConnectAllAsync();
+        }
+        catch (Exception ex)
+        {
+            Log("自动连接异常: " + ex.Message);
+        }
+        finally
+        {
+            ConnectMainButton.IsEnabled = true;
+            UpdateHeader();
+        }
+    }
+
+    private async Task AutoConnectAllAsync()
+    {
+        // 三件事并行，各自失败不影响其它。
+        var scopeTask = AutoConnectScopeAsync();
+        var dgTask = AutoConnectDgAsync();
+        var espTask = AutoScanEspAsync();
+        await Task.WhenAll(scopeTask, dgTask, espTask);
+    }
+
+    private async Task AutoConnectScopeAsync()
+    {
+        try
+        {
+            if (_scope?.IsConnected == true)
+            {
+                Log("示波器已连接，跳过");
+                return;
+            }
+            var candidates = new List<string>();
+            var configured = ScopeIpBox.Text.Trim();
+            if (!string.IsNullOrWhiteSpace(configured)) candidates.Add(configured);
+            // APIPA 常见地址优先试，避免一上来就全网段 6 万地址扫描。
+            foreach (var ip in new[] { "169.254.196.3", "169.254.10.201", "169.254.94.201", "169.254.130.253" })
+                if (!candidates.Contains(ip)) candidates.Add(ip);
+
+            foreach (var ip in candidates)
+            {
+                try
+                {
+                    var client = new ScopeClient();
+                    await Task.Run(() => client.Connect(ip, 5555, 1200));
+                    var idn = await Task.Run(() => client.Query("*IDN?"));
+                    _scope?.Dispose();
+                    _scope = client;
+                    ScopeIpBox.Text = ip;
+                    ScopeInfoText.Text = idn;
+                    _settings.ScopeHost = ip;
+                    _settings.Save();
+                    Log("示波器已连接: " + idn);
+                    await ReadChannelsCoreAsync();
+                    await ReadScopeStatusCoreAsync();
+                    await ReadMathCoreAsync();
+                    return;
+                }
+                catch
+                {
+                    // 试下一个候选地址
+                }
+            }
+
+            Log("候选地址均失败，开始扫描 APIPA 网段（可能需十几秒）…");
+            var list = await Task.Run(() => DeviceDiscovery.FindScopesAsync(new Progress<string>(Log)));
+            if (list.Count == 0)
+            {
+                Log("未发现示波器，请确认网线连接或在设置里填 IP");
+                return;
+            }
+            _scope?.Dispose();
+            _scope = new ScopeClient();
+            await Task.Run(() => _scope.Connect(list[0].Host));
+            ScopeIpBox.Text = list[0].Host;
+            ScopeInfoText.Text = list[0].Idn;
+            _settings.ScopeHost = list[0].Host;
+            _settings.Save();
+            Log("示波器已连接: " + list[0].Idn);
+            await ReadChannelsCoreAsync();
+            await ReadScopeStatusCoreAsync();
+            await ReadMathCoreAsync();
+            // 连上后同步一次统计开关状态，避免界面显示「打开统计」而仪器其实开着（状态不同步）。
+            try { await ReadStatisticsCoreAsync(); } catch { }
+        }
+        catch (Exception ex)
+        {
+            Log("示波器自动连接失败: " + ex.Message);
+        }
+    }
+
+    private async Task AutoConnectDgAsync()
+    {
+        try
+        {
+            if (_dg?.IsOpen == true)
+            {
+                Log("信号源已连接，跳过");
+                return;
+            }
+            var resources = new List<string>();
+            var configured = DgResourceBox.Text.Trim();
+            if (!string.IsNullOrWhiteSpace(configured)) resources.Add(configured);
+            var found = await Task.Run(() => DgController.FindDgResources());
+            foreach (var r in found)
+                if (!resources.Contains(r)) resources.Add(r);
+            if (!resources.Contains(DgController.DefaultResource)) resources.Add(DgController.DefaultResource);
+
+            foreach (var res in resources)
+            {
+                try
+                {
+                    var dg = new DgController();
+                    await Task.Run(() => dg.Open(res));
+                    _dg?.Dispose();
+                    _dg = dg;
+                    DgResourceBox.Text = _dg.Resource;
+                    DgInfoText.Text = _dg.Idn;
+                    _settings.DgResource = _dg.Resource;
+                    _settings.Save();
+                    Log("信号源已连接: " + _dg.Idn);
+                    await ReadDgStatusCoreAsync();
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    // 记录每个资源的失败原因（驱动占用/未绑定常见），否则只剩一句“未找到”没法排查。
+                    Log($"信号源尝试失败 [{ShortVisa(res)}]: {ex.Message}");
+                }
+            }
+            Log("信号源未连接：所有候选资源均打开失败，请检查 USB 线与 VISA 驱动绑定");
+        }
+        catch (Exception ex)
+        {
+            Log("信号源自动连接失败: " + ex.Message);
+        }
+    }
+
+    private async Task AutoScanEspAsync()
+    {
+        try
+        {
+            var hot = DeviceDiscovery.GetHotspotAddress();
+            if (hot == null)
+            {
+                Log("ESP 扫描跳过：未检测到 192.168.137.x 热点网段");
+                return;
+            }
+            Log("扫描 ESP8266（192.168.137.0/24:8080）…");
+            var list = await Task.Run(() => DeviceDiscovery.FindEspAsync(new Progress<string>(Log)));
+            if (list.Count == 0)
+            {
+                Log("未发现 ESP8266（可选设备，不影响主流程）");
+                return;
+            }
+            EspIpBox.Text = list[0];
+            _settings.EspHost = list[0];
+            _settings.Save();
+            MarkEspOnline(list[0]);
+            Log($"发现 ESP8266: {list[0]}");
+        }
+        catch (Exception ex)
+        {
+            Log("ESP 扫描失败: " + ex.Message);
+        }
+    }
+
+    private async void ConnectScope_Click(object sender, RoutedEventArgs e)
+    {
+        await RunUiAsync(async () =>
+        {
+            var ip = ScopeIpBox.Text.Trim();
+            _scope?.Dispose();
+            _scope = new ScopeClient();
+            await Task.Run(() => _scope.Connect(ip));
+            var idn = await Task.Run(() => _scope.Query("*IDN?"));
+            ScopeInfoText.Text = idn;
+            _settings.ScopeHost = ip;
+            _settings.Save();
+            UpdateHeader();
+            Log("示波器已连接: " + idn);
+            await ReadChannelsCoreAsync();
+            await ReadScopeStatusCoreAsync();
+            await ReadMathCoreAsync();
+        });
+    }
+
+    private async void DiscoverScopes_Click(object sender, RoutedEventArgs e)
+    {
+        await RunUiAsync(async () =>
+        {
+            Log("开始扫描示波器，APIPA 网段较大，可能需要十几秒…");
+            var progress = new Progress<string>(Log);
+            var list = await Task.Run(() => DeviceDiscovery.FindScopesAsync(progress));
+            if (list.Count == 0)
+            {
+                Log("未发现示波器");
+                return;
+            }
+            ScopeIpBox.Text = list[0].Host;
+            ScopeInfoText.Text = string.Join(Environment.NewLine, list.Select(x => $"{x.Host}  {x.Idn}"));
+            Log($"发现 {list.Count} 台示波器，已填入 {list[0].Host}");
+            _scope?.Dispose();
+            _scope = new ScopeClient();
+            await Task.Run(() => _scope.Connect(list[0].Host));
+            UpdateHeader();
+            await ReadChannelsCoreAsync();
+            await ReadScopeStatusCoreAsync();
+            await ReadMathCoreAsync();
+        });
+    }
+
+    private async void ReadScopeStatus_Click(object sender, RoutedEventArgs e)
+    {
+        await RunUiAsync(ReadScopeStatusCoreAsync);
+    }
+
+    private async Task ReadScopeStatusCoreAsync()
+    {
+        var scope = RequireScope();
+        var status = await Task.Run(() => scope.Query(":TRIG:STAT?"));
+        var tb = await Task.Run(() => scope.Query(":TIM:SCAL?"));
+        var sweep = await Task.Run(() => scope.Query(":TRIG:SWE?"));
+        TimebaseBox.SetBaseValue(TryNum(tb, out var sec) ? sec : 0);
+        TimebaseStatusText.Text = $"状态 {status} / {sweep}";
+        TriggerStatusText.Text = $"触发状态: {status}";
+        UpdateRunStopUi(status);
+        ScopeInfoText.Text = $"已连接 {scope.Host}";
+        Log($"示波器状态: {status}, 时基 {tb} s/div, {sweep}");
+    }
+
+    private async void ConnectDg_Click(object sender, RoutedEventArgs e)
+    {
+        await RunUiAsync(async () =>
+        {
+            _dg?.Dispose();
+            _dg = new DgController();
+            var dgResource = DgResourceBox.Text.Trim();
+            await Task.Run(() => _dg.Open(dgResource));
+            DgResourceBox.Text = _dg.Resource;
+            DgInfoText.Text = _dg.Idn;
+            _settings.DgResource = _dg.Resource;
+            _settings.Save();
+            UpdateHeader();
+            Log("信号源已连接: " + _dg.Idn);
+            await ReadDgStatusCoreAsync();
+        });
+    }
+
+    private async void DiscoverDg_Click(object sender, RoutedEventArgs e)
+    {
+        await RunUiAsync(async () =>
+        {
+            var list = await Task.Run(() => DgController.FindDgResources());
+            if (list.Count == 0)
+            {
+                Log("VISA 未找到 USB 仪器；将使用默认资源");
+                DgResourceBox.Text = DgController.DefaultResource;
+                return;
+            }
+            DgResourceBox.Text = list[0];
+            Log("发现 VISA 资源: " + string.Join(", ", list));
+        });
+    }
+
+    private async void ReadDgStatus_Click(object sender, RoutedEventArgs e)
+    {
+        await RunUiAsync(ReadDgStatusCoreAsync);
+    }
+
+    private void ApplyDgOutputState(bool outputOn)
+    {
+        _dgOutputOn = outputOn;
+        GenOutputButton.Content = outputOn ? "关闭输出" : "开启输出";
+        try
+        {
+            GenOutputButton.Style = (Style)FindResource(outputOn ? "DangerOutlineButton" : "GoodOutlineButton");
+        }
+        catch
+        {
+            // 资源缺失时保留当前样式，避免影响设备操作。
+        }
+    }
+
+    private async Task ReadDgStatusCoreAsync()
+    {
+        var dg = RequireDg();
+        var s = await Task.Run(() => dg.ReadAll());
+        _dgLinking = true;
+        try
+        {
+            SetBase(GenFreqBox, s.freq);
+            SetBase(GenVppBox, s.vpp);
+            SetBase(GenOffsetBox, s.offset);
+            SetBase(GenPhaseBox, s.phase);
+            SetBase(GenHighBox, s.high);
+            SetBase(GenLowBox, s.low);
+        }
+        finally { _dgLinking = false; }
+        ApplyDgOutputState(s.output);
+        GenStatusText.Text = $"F={s.freq:G6} Hz, Vpp={s.vpp:G6}, Offset={s.offset:G6}, Phase={s.phase:G6}°, Output={(s.output ? "ON" : "OFF")}";
+        SyncFollowFreq();
+        UpdatePrefix();
+    }
+
+    private async void DiscoverEsp_Click(object sender, RoutedEventArgs e)
+    {
+        await RunUiAsync(async () =>
+        {
+            Log("扫描电脑热点网段 192.168.137.0/24 的 ESP…");
+            var list = await Task.Run(() => DeviceDiscovery.FindEspAsync(new Progress<string>(Log)));
+            if (list.Count == 0)
+            {
+                Log("未发现 ESP 控制端口 8080");
+                return;
+            }
+            EspIpBox.Text = list[0];
+            EspInfoText.Text = "找到: " + string.Join(", ", list);
+            _settings.EspHost = list[0];
+            _settings.Save();
+            MarkEspOnline(list[0]);
+            Log("ESP 已找到: " + string.Join(", ", list));
+        });
+    }
+
+    private async void TestEsp_Click(object sender, RoutedEventArgs e)
+    {
+        await RunUiAsync(async () =>
+        {
+            var host = EspIpBox.Text.Trim();
+            var esp = new EspClient(host);
+            var reply = await Task.Run(() => esp.Command("MODE ?"));
+            EspInfoText.Text = reply;
+            MarkEspOnline(host);
+            Log("ESP: " + reply);
+        });
+    }
+
+    private void MarkEspOnline(string host)
+    {
+        _espOnline = !string.IsNullOrWhiteSpace(host);
+        _espHost = host ?? "";
+        UpdateHeader();
+    }
+
+    // 时基频率跟随信号源：勾选后 FreqBox 始终等于 DG 频率（物理值，非显示单位）。
+    private void SyncFollowFreq()
+    {
+        if (FollowDgFreqCheck == null || FreqBox == null) return;
+        if (FollowDgFreqCheck.IsChecked != true) return;
+        var freq = D(GenFreqBox, 0);
+        if (freq > 0) FreqBox.SetBaseValue(freq);
+    }
+
+    // ESP 频率可选跟随信号源频率。
+    private void SyncEspFollowFreq()
+    {
+        if (EspFollowFreqCheck?.IsChecked != true || EspFreqBox == null) return;
+        var freq = D(GenFreqBox, 0);
+        if (freq > 0) EspFreqBox.SetBaseValue(freq);
+    }
+
+    private const double EspMinIntervalMs = 0.005;         // ESP.ino: MIN_INTERVAL_US = 5
+    private const double EspMaxIntervalMs = 3_600_000;     // ESP.ino: MAX_INTERVAL_US = 1 h
+
+    // 间隔覆盖（ms）；留空返回 NaN，表示用「频率 × 周期」计算。
+    private double ParseEspIntervalOverrideMs()
+    {
+        var raw = (EspIntervalBox?.Text ?? "").Trim();
+        if (raw.Length == 0) return double.NaN;
+        return double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var v) && v > 0
+            ? v
+            : double.NaN;
+    }
+
+    // 复刻 ESP.ino：intervalUs = cycles * 1e6 / frequency；直接间隔模式等价于 freq = 1000/ms、cycles=1。
+    private string BuildEspPulseCommand(out double intervalMs)
+    {
+        var overrideMs = ParseEspIntervalOverrideMs();
+        if (!double.IsNaN(overrideMs))
+        {
+            if (overrideMs < EspMinIntervalMs || overrideMs > EspMaxIntervalMs)
+                throw new InvalidOperationException($"间隔超出 ESP 支持范围（{EspMinIntervalMs} ms ~ {EspMaxIntervalMs / 3600000:0} h）");
+            intervalMs = overrideMs;
+            var f = 1000.0 / overrideMs;
+            return "P " + f.ToString("0.#########", CultureInfo.InvariantCulture) + " 1";
+        }
+
+        var freq = D(EspFreqBox, 0);
+        var cycles = D(EspCycleBox, 1);
+        if (freq <= 0 || cycles < 1)
+            throw new InvalidOperationException("ESP 频率必须大于 0，周期数至少为 1");
+        intervalMs = cycles * 1000.0 / freq;
+        if (intervalMs < EspMinIntervalMs || intervalMs > EspMaxIntervalMs)
+            throw new InvalidOperationException($"等效间隔 {intervalMs:G6} ms 超出 ESP 支持范围（5 ms ~ 1 h）");
+        return "P " + freq.ToString("0.#########", CultureInfo.InvariantCulture) + " " + (int)cycles;
+    }
+
+    private void UpdateEspIntervalPreview()
+    {
+        if (EspIntervalPreview == null) return;
+        try
+        {
+            BuildEspPulseCommand(out var ms);
+            EspIntervalPreview.Text = ms >= 1000 ? (ms / 1000.0).ToString("0.###", CultureInfo.InvariantCulture) + " s"
+                                                 : ms.ToString("0.###", CultureInfo.InvariantCulture) + " ms";
+        }
+        catch (Exception ex)
+        {
+            EspIntervalPreview.Text = "无效：" + ex.Message;
+        }
+    }
+
+    private bool _espUiSyncing;
+
+    private void UpdateEspLevelUi()
+    {
+        if (EspOutputToggle != null)
+        {
+            // 程序回写 IsChecked 时会触发 Checked/Unchecked，必须挡住否则会自己发命令。
+            _espUiSyncing = true;
+            try { EspOutputToggle.IsChecked = _espHigh; }
+            finally { _espUiSyncing = false; }
+            EspOutputToggle.Content = _espHigh ? "输出高电平" : "输出低电平";
+        }
+        if (EspLevelText != null) EspLevelText.Text = _espHigh ? "GPIO0 = HIGH" : "GPIO0 = LOW";
+        if (EspLevelDot != null) EspLevelDot.Fill = new SolidColorBrush(_espHigh ? OnlineDot : IdleDot);
+    }
+
+    // 与安卓端 requestToggle 一致：开=发 "1"(HIGH)，关=发 "2"(LOW)；失败回滚开关。
+    // 用 Checked/Unchecked 而不是 Click：鼠标、键盘空格、UIA TogglePattern 都能触发；
+    // 只绑 Click 时，自动化/键盘切换会改掉开关外观但不会真的下发命令。
+    private async void EspOutputToggled(object sender, RoutedEventArgs e)
+    {
+        if (_espUiSyncing) return;
+        bool target = EspOutputToggle.IsChecked == true;
+        try
+        {
+            var esp = new EspClient(EspIpBox.Text.Trim());
+            var reply = await Task.Run(() => esp.Command(target ? "1" : "2"));
+            _espHigh = reply.Contains("HIGH", StringComparison.OrdinalIgnoreCase);
+            UpdateEspLevelUi();
+            MarkEspOnline(EspIpBox.Text.Trim());
+            EspInfoText.Text = reply;
+            Log($"ESP 电平 → {reply}");
+        }
+        catch (Exception ex)
+        {
+            _espUiSyncing = true;
+            try { EspOutputToggle.IsChecked = !target; }
+            finally { _espUiSyncing = false; }
+            Log("ESP 电平切换失败: " + ex.Message);
+            MessageBox.Show(this, ex.Message, "ESP8266", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private async void EspBurst_Click(object sender, RoutedEventArgs e)
+    {
+        await RunUiAsync(async () =>
+        {
+            var cmd = BuildEspPulseCommand(out var ms);
+            var esp = new EspClient(EspIpBox.Text.Trim());
+            // 等 PULSE DONE，超时按脉冲时长放宽（与安卓端 doneTimeout 同思路）。
+            var reply = await Task.Run(() => esp.Command(cmd, waitForPulse: true));
+            _espHigh = reply.TrimEnd().EndsWith("HIGH", StringComparison.OrdinalIgnoreCase);
+            UpdateEspLevelUi();
+            MarkEspOnline(EspIpBox.Text.Trim());
+            EspInfoText.Text = reply;
+            Log($"ESP 连按 {cmd}（{ms:G6} ms）: {reply}");
+        });
+    }
+
+    // ---------------- 界面参数微调 ----------------
+
+    private void OpenUiSettings_Click(object sender, RoutedEventArgs e)
+    {
+        var w = new UiSettingsWindow(_uiSettings, s => ApplyUiSettings(s)) { Owner = this };
+        w.ShowDialog();
+    }
+
+    private void ApplyUiSettings(UiSettings s)
+    {
+        _uiSettings = s ?? new UiSettings();
+        _uiSettings.Save();
+        UiHelpers.ApplyTo(this, _uiSettings);
+    }
+
+    // ---------------- Channels / timebase / acquisition ----------------
+
+    // 通道表中一行：CH 行或 MATH 行（动态生成、可增删）。
+    private sealed class ChanRow
+    {
+        public bool IsMath;
+        public int Index;
+        public CheckBox En = null!;
+        public ComboBox Bw = null!;          // CH
+        public NumberUnitBox Scale = null!;
+        public NumberUnitBox Offset = null!;
+        public ComboBox Coup = null!;         // CH
+        public ComboBox Probe = null!;        // CH
+        public CheckBox Inv = null!;          // CH / MATH 反相
+
+        public ComboBox Oper = null!;         // MATH
+        public ComboBox SrcA = null!;         // MATH
+        public ComboBox SrcB = null!;         // MATH
+        public Border Chip = null!;
+        public System.Windows.Shapes.Ellipse Dot = null!;
+        public TextBlock Status = null!;
+        public FrameworkElement Panel = null!;
+    }
+
+    private static readonly string[] ChColors = { "", "#E0A31F", "#22A5B8", "#8B5CF6", "#3B82F6" };
+    private static readonly string[] ChTextColors = { "", "#8A6100", "#0E7490", "#6D28D9", "#1D4ED8" };
+
+    private bool _followApplying;
+
+    // 根据源幅度选“整数 mV 挡位”，让波形约占 6 格，既不削顶也不过小。
+    // 不用 1-2-5 的粗序列；≥10mV 以 10mV 为步进向上取整（如 120/130/140/170mV），极小信号用 1mV 步进。
+    private static double NiceScaleForVpp(double vpp)
+    {
+        double desiredMv = Math.Max(1e-6, vpp) / 6.0 * 1000.0;
+        double step = desiredMv < 10 ? 1.0 : 10.0;
+        double roundedMv = Math.Ceiling(desiredMv / step) * step;
+        if (roundedMv < 1) roundedMv = 1;
+        return Math.Round(roundedMv / 1000.0, 9);
+    }
+
+    // 跟随源：垂直挡位按信号源 Vpp 自动选挡并下发；时基跟随则按信号源频率重算并下发。
+    // 仅在信号源参数实际变化后调用（应用信号源 / 应用方案），无需用户再点“下发”。
+    private async Task ApplyFollowAsync()
+    {
+        if (_followApplying) return;
+        if (_scope?.IsConnected != true) return;
+        // 自校正期间任何多余 SCPI 都会打乱校准流程，跟随源必须让路。
+        if (_selfCalRunning) { Log("自校正进行中，已跳过「跟随源」下发"); return; }
+
+        double vpp = D(GenVppBox, 1);
+        double freq = D(GenFreqBox, 10);
+
+        bool followOn = BatchFollow.IsChecked == true;
+        var chRows = new List<ChanRow>();
+        var mathRows = new List<ChanRow>();
+        if (followOn)
+        {
+            foreach (var r in _chanRows)
+            {
+                if (r.En.IsChecked != true) continue;
+                if (r.IsMath) mathRows.Add(r); else chRows.Add(r);
+            }
+        }
+
+        if (chRows.Count > 0 || mathRows.Count > 0)
+        {
+            _followApplying = true;
+            try
+            {
+                double scale = NiceScaleForVpp(vpp);
+                foreach (var r in chRows)
+                {
+                    r.Scale.SetBaseValue(scale);
+                    await ApplyChannelCoreAsync(r.Index, r.En.IsChecked == true, ComboText(r.Bw), scale, D(r.Offset, 0),
+                        ComboText(r.Coup), ComboText(r.Probe), r.Inv.IsChecked == true);
+                }
+                // 数字通道垂直挡位同样随源幅度变化；MATH 必须走带延时的方法
+                // （OPER/SOUR 后示波器异步自动重设，等 1.2s 再写 SCAL/OFFS，否则会被覆盖）。
+                foreach (var r in mathRows)
+                {
+                    r.Scale.SetBaseValue(scale);
+                    await ApplyMathRowAsync(r);
+                }
+                Log($"跟随源：源 {vpp:G6} Vpp → 挡位 {scale:G4} V/div（CH {chRows.Count} / MATH {mathRows.Count}）");
+            }
+            finally
+            {
+                _followApplying = false;
+            }
+        }
+
+        if (FollowDgFreqCheck.IsChecked == true && freq > 0)
+        {
+            double periods = D(PeriodsBox, 5);
+            if (periods > 0)
+            {
+                double seconds = periods / freq / 10.0;
+                await SetTimebaseCoreAsync(seconds);
+                TimebaseResultText.Text = $"{periods} 周期 @ {freq:G6} Hz → 时基 {seconds:G6} s/div（跟随源）";
+                Log($"时基跟随：{freq:G6} Hz, {periods} 周期 → {seconds:G6} s/div");
+            }
+        }
+    }
+
+    private void BuildDefaultRows()
+    {
+        for (int ch = 1; ch <= 4; ch++) BuildChRow(ch);
+        BuildMathRow(1);
+        UpdateChannelSummaries();
+        UpdatePendingCount();
+    }
+
+    private static TextBlock RowLabel(string t) => new()
+    {
+        Text = t,
+        FontSize = 12,
+        Foreground = new SolidColorBrush(Color.FromRgb(0x5A, 0x6B, 0x84)),
+        VerticalAlignment = VerticalAlignment.Center,
+        Margin = new Thickness(0, 0, 4, 0)
+    };
+
+    private static NumberUnitBox MakeNum(string text) => new()
+    {
+        Units = "V,mV,uV", BaseUnit = "V", Unit = "V", Text = text,
+        NumberWidth = UiTokens.D("N_NumberW", 64),
+        UnitWidth = UiTokens.D("N_UnitW", 52),
+        FieldHeight = UiTokens.D("H_FieldSm", 30),
+        HorizontalAlignment = HorizontalAlignment.Left,
+        VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0)
+    };
+
+    private static ComboBox MakeCombo(params string[] items)
+    {
+        var cb = new ComboBox
+        {
+            Height = UiTokens.D("H_FieldSm", 30), HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0)
+        };
+        foreach (var it in items) cb.Items.Add(new ComboBoxItem { Content = it });
+        cb.SelectedIndex = 0;
+        UiHelpers.AutoSizeCombo(cb);
+        return cb;
+    }
+
+    // 参数组：左侧标签 + 右侧控件（控件按自身内容/最长项宽度，不拉伸）。
+    // 让控件在自己的星号列里横向拉伸：清掉固定宽度，用 MaxWidth 兜住，避免又回到「输入框太宽」。
+    private static void StretchCtl(FrameworkElement c, double maxWidth)
+    {
+        c.HorizontalAlignment = HorizontalAlignment.Stretch;
+        c.ClearValue(FrameworkElement.WidthProperty);
+        c.MinWidth = 84;
+        c.MaxWidth = maxWidth;
+    }
+
+    private static Grid MakeField(string label, FrameworkElement ctl)
+    {
+        var g = new Grid { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var lb = RowLabel(label);
+        lb.Margin = new Thickness(0, 0, 6, 0);
+        Grid.SetColumn(lb, 0);
+        g.Children.Add(lb);
+        ctl.HorizontalAlignment = HorizontalAlignment.Left;
+        ctl.VerticalAlignment = VerticalAlignment.Center;
+        ctl.Margin = new Thickness(0);
+        Grid.SetColumn(ctl, 1);
+        g.Children.Add(ctl);
+        return g;
+    }
+
+    private static FrameworkElement MakeName(string text, string colorHex, string textHex)
+    {
+        // 名称统一固定宽度，文本水平居中；颜色条贴最左作通道标识。
+        var g = new Grid { Width = 72, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
+        g.Children.Add(new Border
+        {
+            Width = 3, Height = 18, CornerRadius = new CornerRadius(2),
+            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center,
+            Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(colorHex))
+        });
+        g.Children.Add(new TextBlock
+        {
+            Text = text, FontSize = 13, FontWeight = FontWeights.SemiBold,
+            HorizontalAlignment = HorizontalAlignment.Center, TextAlignment = TextAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString(textHex))
+        });
+        return g;
+    }
+
+    private static (Border chip, System.Windows.Shapes.Ellipse dot, TextBlock text) MakeChip()
+    {
+        var dot = new System.Windows.Shapes.Ellipse
+        {
+            Width = 6, Height = 6, VerticalAlignment = VerticalAlignment.Center,
+            Fill = new SolidColorBrush(Color.FromRgb(0x94, 0xA3, 0xB8))
+        };
+        var tx = new TextBlock { Text = "未读取", FontSize = 12, Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        var sp = new StackPanel { Orientation = Orientation.Horizontal };
+        sp.Children.Add(dot);
+        sp.Children.Add(tx);
+        var chip = new Border
+        {
+            Child = sp,
+            CornerRadius = new CornerRadius(9),
+            Padding = new Thickness(8, 2, 8, 2),
+            Background = new SolidColorBrush(Color.FromRgb(0xF1, 0xF5, 0xF9)),
+            BorderThickness = new Thickness(0),
+            VerticalAlignment = VerticalAlignment.Center,
+            ToolTip = "未读取"
+        };
+        return (chip, dot, tx);
+    }
+
+    private void BuildChRow(int ch)
+    {
+        var grid = new Grid { Margin = new Thickness(0, 3, 0, 3) };
+        // 2/3=垂直/偏移、5/6/7=带宽/耦合/探头 用星号列，控件拉伸填充，行内容铺满整行宽度，
+        // 其余列按内容自适应，最后一列放状态/删除按钮并靠右。
+        var starCols = new[] { 2, 3, 5, 6, 7, 9 };
+        for (int i = 0; i < 10; i++)
+        {
+            bool star = Array.IndexOf(starCols, i) >= 0;
+            grid.ColumnDefinitions.Add(new ColumnDefinition
+            {
+                Width = star ? new GridLength(1, GridUnitType.Star) : GridLength.Auto
+            });
+        }
+
+        var name = MakeName("CH" + ch, ChColors[ch], ChTextColors[ch]);
+        Grid.SetColumn(name, 0); grid.Children.Add(name);
+
+        var en = new CheckBox { IsChecked = true, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0), ToolTip = "显示该通道" };
+        Grid.SetColumn(en, 1); grid.Children.Add(en);
+
+        var sc = MakeNum("0.2");
+        StretchCtl(sc, UiTokens.D("W_RowNumber", 132));
+        var fSc = MakeField("垂直", sc); Grid.SetColumn(fSc, 2); grid.Children.Add(fSc);
+
+        var of = MakeNum("0");
+        StretchCtl(of, UiTokens.D("W_RowNumber", 132));
+        var fOf = MakeField("偏移", of); Grid.SetColumn(fOf, 3); grid.Children.Add(fOf);
+
+        var inv = new CheckBox { Content = "反相", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
+        Grid.SetColumn(inv, 4); grid.Children.Add(inv);
+
+        var bw = MakeCombo("OFF", "20M", "100M", "200M"); bw.SelectedIndex = 2;
+        StretchCtl(bw, UiTokens.D("W_RowCombo", 118));
+        var fBw = MakeField("带宽", bw); Grid.SetColumn(fBw, 5); grid.Children.Add(fBw);
+
+        var coup = MakeCombo("DC", "AC", "GND");
+        StretchCtl(coup, UiTokens.D("W_ComboMd", 104));
+        var fCoup = MakeField("耦合", coup); Grid.SetColumn(fCoup, 6); grid.Children.Add(fCoup);
+
+        var probe = MakeCombo("1X", "10X", "100X");
+        StretchCtl(probe, UiTokens.D("W_ComboMd", 104));
+        var fProbe = MakeField("探头", probe); Grid.SetColumn(fProbe, 7); grid.Children.Add(fProbe);
+
+        var (chip, dot, status) = MakeChip();
+        // CH 行没有删除按钮，状态芯片放到最后一列靠右，避免行尾留一大片空白。
+        Grid.SetColumn(chip, 9); chip.HorizontalAlignment = HorizontalAlignment.Right; grid.Children.Add(chip);
+
+        var row = new ChanRow
+        {
+            IsMath = false, Index = ch, En = en, Bw = bw, Scale = sc, Offset = of,
+            Coup = coup, Probe = probe, Inv = inv, Chip = chip, Dot = dot, Status = status, Panel = grid
+        };
+        _chanRows.Add(row);
+
+        int cap = ch;
+        sc.TextChanged += (_, _) => MarkChannelPending(cap);
+        of.TextChanged += (_, _) => MarkChannelPending(cap);
+        bw.SelectionChanged += (_, _) => MarkChannelPending(cap);
+        coup.SelectionChanged += (_, _) => MarkChannelPending(cap);
+        probe.SelectionChanged += (_, _) => MarkChannelPending(cap);
+        inv.Checked += (_, _) => MarkChannelPending(cap);
+        inv.Unchecked += (_, _) => MarkChannelPending(cap);
+        en.Checked += (_, _) => { if (!_suppressChannelDirty) UpdateChannelSummaries(); };
+        en.Unchecked += (_, _) => { if (!_suppressChannelDirty) UpdateChannelSummaries(); };
+
+        ChannelRowsPanel.Children.Add(grid);
+    }
+
+    private void BuildMathRow(int n)
+    {
+        var grid = new Grid { Margin = new Thickness(0, 3, 0, 3) };
+        // 2/3=垂直/偏移、5/6/7=带宽/耦合/探头 用星号列，控件拉伸填充，行内容铺满整行宽度，
+        // 其余列按内容自适应，最后一列放状态/删除按钮并靠右。
+        var starCols = new[] { 2, 3, 5, 6, 7, 9 };
+        for (int i = 0; i < 10; i++)
+        {
+            bool star = Array.IndexOf(starCols, i) >= 0;
+            grid.ColumnDefinitions.Add(new ColumnDefinition
+            {
+                Width = star ? new GridLength(1, GridUnitType.Star) : GridLength.Auto
+            });
+        }
+
+        var name = MakeName("MATH" + n, "#0EA5E9", "#0369A1");
+        Grid.SetColumn(name, 0); grid.Children.Add(name);
+
+        var en = new CheckBox { IsChecked = true, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0), ToolTip = "显示该数学通道" };
+        Grid.SetColumn(en, 1); grid.Children.Add(en);
+
+        var sc = MakeNum("0.2");
+        StretchCtl(sc, UiTokens.D("W_RowNumber", 132));
+        var fSc = MakeField("垂直", sc); Grid.SetColumn(fSc, 2); grid.Children.Add(fSc);
+
+        var of = MakeNum("0");
+        StretchCtl(of, UiTokens.D("W_RowNumber", 132));
+        var fOf = MakeField("偏移", of); Grid.SetColumn(fOf, 3); grid.Children.Add(fOf);
+
+        var inv = new CheckBox { Content = "反相", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0), ToolTip = "运算结果反相（对 FFT 无效）" };
+        Grid.SetColumn(inv, 4); grid.Children.Add(inv);
+
+        var sa = MakeCombo("CH1", "CH2", "CH3", "CH4"); sa.SelectedIndex = 0;
+        var fA = MakeField("源A", sa); Grid.SetColumn(fA, 5); grid.Children.Add(fA);
+
+        var op = MakeCombo("+", "−", "×", "÷"); op.MinWidth = 48;
+        var fOp = MakeField("运算", op); Grid.SetColumn(fOp, 6); grid.Children.Add(fOp);
+
+        var sb = MakeCombo("CH1", "CH2", "CH3", "CH4"); sb.SelectedIndex = 1;
+        var fB = MakeField("源B", sb); Grid.SetColumn(fB, 7); grid.Children.Add(fB);
+
+        var (chip, dot, status) = MakeChip();
+        Grid.SetColumn(chip, 8); grid.Children.Add(chip);
+
+        var del = new Button
+        {
+            Content = "✕", Width = 30, MinWidth = 30, Padding = new Thickness(0), Margin = new Thickness(8, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center, ToolTip = "删除该数学通道"
+        };
+        Grid.SetColumn(del, 9); del.HorizontalAlignment = HorizontalAlignment.Right; del.Margin = new Thickness(8, 0, 2, 0); grid.Children.Add(del);
+
+        var row = new ChanRow
+        {
+            IsMath = true, Index = n, En = en, Oper = op, SrcA = sa, SrcB = sb,
+            Scale = sc, Offset = of, Inv = inv, Chip = chip, Dot = dot, Status = status, Panel = grid
+        };
+        _chanRows.Add(row);
+        del.Click += (_, _) => { ChannelRowsPanel.Children.Remove(grid); _chanRows.Remove(row); };
+        en.Checked += (_, _) => { status.Text = "待应用"; };
+        en.Unchecked += (_, _) => { status.Text = "待应用"; };
+        inv.Checked += (_, _) => { status.Text = "待应用"; };
+        inv.Unchecked += (_, _) => { status.Text = "待应用"; };
+        op.SelectionChanged += (_, _) => { status.Text = "待应用"; };
+        sa.SelectionChanged += (_, _) => { status.Text = "待应用"; };
+        sb.SelectionChanged += (_, _) => { status.Text = "待应用"; };
+        sc.TextChanged += (_, _) => { status.Text = "待应用"; };
+        of.TextChanged += (_, _) => { status.Text = "待应用"; };
+
+        ChannelRowsPanel.Children.Add(grid);
+    }
+
+    private ChanRow? FindChRow(int ch)
+    {
+        foreach (var r in _chanRows) if (!r.IsMath && r.Index == ch) return r;
+        return null;
+    }
+
+    private ChanRow? FindMathRow(int n)
+    {
+        foreach (var r in _chanRows) if (r.IsMath && r.Index == n) return r;
+        return null;
+    }
+
+    private void AddMathRow_Click(object sender, RoutedEventArgs e)
+    {
+        int n = -1;
+        for (int i = 1; i <= 4; i++)
+        {
+            bool used = false;
+            foreach (var r in _chanRows) if (r.IsMath && r.Index == i) { used = true; break; }
+            if (!used) { n = i; break; }
+        }
+        if (n < 0) { MessageBox.Show(this, "MATH1–MATH4 已全部添加。"); return; }
+        BuildMathRow(n);
+        Log($"已添加 MATH{n} 行（默认 CH1−CH2，点「应用改动」下发到示波器）");
+    }
+
+    // MATH 下发核心（所有路径共用：应用改动 / 覆盖并应用 / 跟随源 / 恢复方案）。
+    //
+    // 已知坑（12-10 实机复现）：写 :MATHn:OPERator / SOURce 后，示波器会在约 1 秒后
+    // 异步自动重设该 MATH 的垂直挡位和偏移。只"等 1.2 s 再写"是赌时序：实际使用中
+    // 这次重设偶尔会更晚落地（RUN 状态下、信号幅度变化、DISP 刚打开时），表现就是
+    // 「刚设好 0.2 V/div，过一会儿自己变成 0.17」。
+    //
+    // 现在改成收敛循环：写 SCAL/OFFS → 静置 → 回读，**连续两次回读都与目标一致**
+    // 才认为异步重设已经过去；不一致就重写重读，最多占用约 6 s。
+    // 返回 true 表示已收敛；false 表示仍在被覆盖（调用方会提示用户）。
+    private async Task<bool> ApplyMathCoreAsync(int n, bool en, string op, string a, string b,
+        double scale, double offset, bool invert)
+    {
+        var scope = RequireScope();
+        return await Task.Run(() =>
+        {
+            bool NearS(string rb) => scale <= 0 || (TryNum(rb, out var g) && Math.Abs(g - scale) <= Math.Max(1e-4, Math.Abs(scale) * 0.005));
+            bool NearO(string rb) => TryNum(rb, out var g) && Math.Abs(g - offset) <= Math.Max(2e-4, Math.Abs(offset) * 0.02);
+
+            scope.Write($":MATH{n}:DISP " + (en ? "ON" : "OFF"));
+            if (en)
+            {
+                scope.Write($":MATH{n}:OPERator " + op);
+                scope.Write($":MATH{n}:SOURce1 " + a);
+                scope.Write($":MATH{n}:SOURce2 " + b);
+                System.Threading.Thread.Sleep(1200);   // 先让第一轮自动重设过去
+            }
+
+            int streak = 0;
+            long deadline = Environment.TickCount64 + 6000;
+            while (Environment.TickCount64 < deadline)
+            {
+                if (scale > 0) scope.Write($":MATH{n}:SCALe " + Inv(scale));
+                scope.Write($":MATH{n}:OFFSet " + Inv(offset));
+                System.Threading.Thread.Sleep(700);
+                var rbS = scope.Query($":MATH{n}:SCAL?");
+                var rbO = scope.Query($":MATH{n}:OFFS?");
+                streak = (NearS(rbS) && NearO(rbO)) ? streak + 1 : 0;
+                if (streak >= 2) break;   // 连续两次一致 → 视为稳定
+            }
+
+            // 反相放在最后（对 FFT 无效）。写完再确认一次，被冲掉就补写一遍。
+            scope.Write($":MATH{n}:INVert " + (invert ? "ON" : "OFF"));
+            System.Threading.Thread.Sleep(300);
+            if (!(NearS(scope.Query($":MATH{n}:SCAL?")) && NearO(scope.Query($":MATH{n}:OFFS?"))))
+            {
+                if (scale > 0) scope.Write($":MATH{n}:SCALe " + Inv(scale));
+                scope.Write($":MATH{n}:OFFSet " + Inv(offset));
+                streak = 1;
+            }
+            return streak >= 2;
+        });
+    }
+
+    private async Task ApplyMathRowAsync(ChanRow r)
+    {
+        bool en = r.En.IsChecked == true;
+        string op = MathOp(ComboText(r.Oper));
+        string a = MathSourceChan(ComboText(r.SrcA));
+        string b = MathSourceChan(ComboText(r.SrcB));
+        double scale = D(r.Scale, 0.2);
+        double offset = D(r.Offset, 0);
+        bool invert = r.Inv.IsChecked == true;
+        r.Status.Text = "写入中";
+        int n = r.Index;
+        bool ok = await ApplyMathCoreAsync(n, en, op, a, b, scale, offset, invert);
+        r.Status.Text = ok ? "已同步" : "挡位被覆盖";
+        if (!ok)
+            Log($"MATH{n} 的挡位/偏移仍被示波器自动重设覆盖（已重写 6 s），请待波形稳定后再点一次「应用改动」");
+    }
+
+    private async Task ReadMathRowAsync(ChanRow r)
+    {
+        var scope = RequireScope();
+        int n = r.Index;
+        var disp = await Task.Run(() => scope.Query($":MATH{n}:DISP?"));
+        var oper = await Task.Run(() => scope.Query($":MATH{n}:OPER?"));
+        var s1 = await Task.Run(() => scope.Query($":MATH{n}:SOUR1?"));
+        var s2 = await Task.Run(() => scope.Query($":MATH{n}:SOUR2?"));
+        var scal = await Task.Run(() => scope.Query($":MATH{n}:SCAL?"));
+        var offs = await Task.Run(() => scope.Query($":MATH{n}:OFFS?"));
+        var inv = await Task.Run(() => scope.Query($":MATH{n}:INVert?"));
+        r.En.IsChecked = disp.Trim() == "1" || disp.Trim().Equals("ON", StringComparison.OrdinalIgnoreCase);
+        SetComboText(r.Oper, MathSymbol(oper));
+        SetComboText(r.SrcA, MathSourceCombo(s1));
+        SetComboText(r.SrcB, MathSourceCombo(s2));
+        r.Inv.IsChecked = inv.Trim() == "1" || inv.Trim().Equals("ON", StringComparison.OrdinalIgnoreCase);
+        r.Scale.SetBaseValue(TryNum(scal, out var mv) ? mv : 0);
+        r.Offset.SetBaseValue(TryNum(offs, out var mo) ? mo : 0);
+        r.Status.Text = r.En.IsChecked == true ? "已同步" : "已关闭";
+    }
+
+
+    private (CheckBox en, ComboBox bw, NumberUnitBox scale, NumberUnitBox offset, ComboBox coup, ComboBox probe, CheckBox inv, TextBlock status) ChannelControls(int ch)
+    {
+        var r = FindChRow(ch) ?? throw new InvalidOperationException("CH" + ch + " 行不存在");
+        return (r.En, r.Bw, r.Scale, r.Offset, r.Coup, r.Probe, r.Inv, r.Status);
+    }
+
+    private async void ApplyAllChannels_Click(object sender, RoutedEventArgs e)
+    {
+        await RunUiAsync(async () =>
+        {
+            foreach (var r in _chanRows)
+            {
+                if (!r.IsMath)
+                {
+                    await ApplyChannelCoreAsync(r.Index, r.En.IsChecked == true, ComboText(r.Bw),
+                        D(r.Scale, 0.2), D(r.Offset, 0), ComboText(r.Coup), ComboText(r.Probe), r.Inv.IsChecked == true);
+                }
+            }
+            foreach (var r in _chanRows)
+            {
+                if (r.IsMath) await ApplyMathRowAsync(r);
+            }
+            await ReadChannelsCoreAsync();
+            UpdatePrefix();
+        }, "表格改动已应用（CH + MATH）");
+    }
+
+    private async void ReadChannels_Click(object sender, RoutedEventArgs e)
+    {
+        await RunUiAsync(ReadChannelsCoreAsync);
+    }
+
+    // 覆盖到四通道 = 覆盖表格 + 直接下发 + 回读，一步到位（仅作用于 CH1-4）。
+    // 覆盖并应用 = 把批量值写到所有“显示开”的通道（含 MATH），并立即下发 + 回读。
+    private async void OverwriteChannels_Click(object sender, RoutedEventArgs e)
+    {
+        await RunUiAsync(async () =>
+        {
+            var bw = ComboText(BatchBw);
+            var coup = ComboText(BatchCoupling);
+            var probe = ComboText(BatchProbe);
+            var inv = BatchInvert.IsChecked == true;
+
+            var targets = new List<ChanRow>();
+            foreach (var r in _chanRows) if (r.En.IsChecked == true) targets.Add(r);
+            if (targets.Count == 0) { MessageBox.Show(this, "没有打开的通道（请先勾选“显示”）。"); return; }
+
+            _suppressChannelDirty = true;
+            try
+            {
+                foreach (var r in targets)
+                {
+                    r.Scale.CopyValueFrom(BatchScale);
+                    r.Offset.CopyValueFrom(BatchOffset);
+                    r.Inv.IsChecked = inv;
+                    if (!r.IsMath)
+                    {
+                        SetComboText(r.Bw, bw);
+                        SetComboText(r.Coup, coup);
+                        SetComboText(r.Probe, probe);
+                    }
+                }
+            }
+            finally
+            {
+                _suppressChannelDirty = false;
+            }
+
+            int nCh = 0, nM = 0;
+            foreach (var r in targets)
+            {
+                if (r.IsMath) { await ApplyMathRowAsync(r); nM++; }
+                else
+                {
+                    await ApplyChannelCoreAsync(r.Index, r.En.IsChecked == true, ComboText(r.Bw),
+                        D(r.Scale, 0.2), D(r.Offset, 0), ComboText(r.Coup), ComboText(r.Probe), r.Inv.IsChecked == true);
+                    nCh++;
+                }
+            }
+            await ReadChannelsCoreAsync();
+            UpdatePrefix();
+            Log($"覆盖并应用：CH {nCh} 个 / MATH {nM} 个（仅“显示开”的通道）");
+        }, "覆盖并应用（开着的通道）");
+    }
+
+    private (Border chip, System.Windows.Shapes.Ellipse dot, TextBlock text) ChipControls(int ch)
+    {
+        var r = FindChRow(ch) ?? throw new InvalidOperationException("CH" + ch + " 行不存在");
+        return (r.Chip, r.Dot, r.Status);
+    }
+
+    // 五态 chip：文字 + 点形态双通道，不只靠颜色
+    private void SetChannelState(int ch, ChState state, string? text = null)
+    {
+        var (chip, dot, tb) = ChipControls(ch);
+        dot.BeginAnimation(UIElement.OpacityProperty, null);
+        dot.Opacity = 1;
+
+        Color bg, fg, ring;
+        bool hollow;
+        switch (state)
+        {
+            case ChState.Pending:
+                bg = Color.FromRgb(0xFE, 0xF3, 0xC7); fg = Color.FromRgb(0x92, 0x40, 0x0E);
+                ring = Color.FromRgb(0xB4, 0x53, 0x09); hollow = true; break;
+            case ChState.Writing:
+                bg = Color.FromRgb(0xEF, 0xF6, 0xFF); fg = Color.FromRgb(0x1D, 0x4E, 0xD8);
+                ring = Color.FromRgb(0x25, 0x63, 0xEB); hollow = false; break;
+            case ChState.Ok:
+                bg = Color.FromRgb(0xDC, 0xFC, 0xE7); fg = Color.FromRgb(0x16, 0x65, 0x34);
+                ring = Color.FromRgb(0x15, 0x80, 0x3D); hollow = false; break;
+            case ChState.Fail:
+                bg = Color.FromRgb(0xFE, 0xE2, 0xE2); fg = Color.FromRgb(0x99, 0x1B, 0x1B);
+                ring = Color.FromRgb(0xB9, 0x1C, 0x1C); hollow = false; break;
+            default:
+                bg = Color.FromRgb(0xF1, 0xF5, 0xF9); fg = Color.FromRgb(0x5A, 0x6B, 0x84);
+                ring = Color.FromRgb(0x84, 0x90, 0xA0); hollow = true; break;
+        }
+
+        chip.Background = new SolidColorBrush(bg);
+        tb.Foreground = new SolidColorBrush(fg);
+        tb.Text = (state == ChState.Fail ? "⚠ " : string.Empty) + (text ?? state switch
+        {
+            ChState.Pending => "待应用",
+            ChState.Writing => "写入中",
+            ChState.Ok => "已同步",
+            ChState.Fail => "失败",
+            _ => "未读取"
+        });
+
+        if (hollow)
+        {
+            dot.Fill = Brushes.Transparent;
+            dot.Stroke = new SolidColorBrush(ring);
+            dot.StrokeThickness = 1.4;
+        }
+        else
+        {
+            dot.Fill = new SolidColorBrush(ring);
+            dot.Stroke = null;
+        }
+
+        if (state == ChState.Writing)
+        {
+            dot.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(1, 0.2,
+                TimeSpan.FromMilliseconds(600))
+            {
+                AutoReverse = true,
+                RepeatBehavior = RepeatBehavior.Forever
+            });
+        }
+    }
+
+    private void MarkChannelPending(int ch)
+    {
+        if (_suppressChannelDirty) return;
+        _pending[ch] = true;
+        SetChannelState(ch, ChState.Pending);
+        UpdatePendingCount();
+    }
+
+    private void UpdatePendingCount()
+    {
+        int n = 0;
+        for (int ch = 1; ch <= 4; ch++)
+            if (_pending[ch]) n++;
+        PendingCountText.Text = n == 0 ? "表格已同步" : $"{n} 项待应用";
+    }
+
+    private void ClearPending()
+    {
+        for (int ch = 1; ch <= 4; ch++)
+            _pending[ch] = false;
+        UpdatePendingCount();
+    }
+
+    // （单通道详情弹窗已移除；耦合/探头/反相 已内联到通道表每行）
+
+    private void Window_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key == System.Windows.Input.Key.Escape && DeviceDetailPopup.IsOpen)
+        {
+            DeviceDetailPopup.IsOpen = false;
+            e.Handled = true;
+        }
+    }
+
+    private void MainScroll_ScrollChanged(object sender, ScrollChangedEventArgs e)
+    {
+        if (e.VerticalChange == 0)
+            return;
+
+        if (DeviceDetailPopup.IsOpen)
+            DeviceDetailPopup.IsOpen = false;
+    }
+
+    private void UpdateChannelSummaries()
+    {
+        foreach (var r in _chanRows)
+        {
+            if (r.IsMath) continue;
+            var scaleText = TryNum(r.Scale.Text, out var scaleV) ? FmtNum(Inv(scaleV)) : "无效";
+            var offsetText = TryNum(r.Offset.Text, out var offsetV) ? FmtNum(Inv(offsetV)) : "无效";
+            var text =
+                $"CH{r.Index} · 显示 {(r.En.IsChecked == true ? "开" : "关")} · {ComboText(r.Bw)} · {scaleText} V/div · 偏移 {offsetText} V\n" +
+                $"{ComboText(r.Coup)} 耦合 · 探头 {ComboText(r.Probe)} · {(r.Inv.IsChecked == true ? "反相" : "未反相")}";
+            r.Chip.ToolTip = text;
+            System.Windows.Automation.AutomationProperties.SetHelpText(r.Chip, text);
+        }
+    }
+
+    private async Task ApplyChannelCoreAsync(int ch, bool? enabled, string? bw, double? scale, double? offset,
+        string? coupling = null, string? probe = null, bool? invert = null)
+    {
+        var scope = RequireScope();
+        SetChannelState(ch, ChState.Writing);
+        try
+        {
+            if (enabled.HasValue)
+                await Task.Run(() => scope.Write($":CHAN{ch}:DISP {(enabled.Value ? "ON" : "OFF")}"));
+            if (!string.IsNullOrWhiteSpace(bw))
+                await Task.Run(() => scope.Write($":CHAN{ch}:BWL {bw}"));
+            if (scale.HasValue && scale.Value > 0)
+                await Task.Run(() => scope.Write($":CHAN{ch}:SCAL {Inv(scale.Value)}"));
+            if (offset.HasValue)
+                await Task.Run(() => scope.Write($":CHAN{ch}:OFFS {Inv(offset.Value)}"));
+            if (!string.IsNullOrWhiteSpace(coupling))
+                await Task.Run(() => scope.Write($":CHAN{ch}:COUP {coupling}"));
+            if (!string.IsNullOrWhiteSpace(probe))
+                await Task.Run(() => scope.Write($":CHAN{ch}:PROB {probe.Replace("X", "")}"));
+            if (invert.HasValue)
+                await Task.Run(() => scope.Write($":CHAN{ch}:INV {(invert.Value ? "ON" : "OFF")}"));
+            if (coupling != null) _coupling[ch] = coupling;
+            if (probe != null) _probe[ch] = probe;
+            if (invert.HasValue) _inverted[ch] = invert.Value;
+            _pending[ch] = false;
+            SetChannelState(ch, ChState.Ok);
+            UpdatePendingCount();
+        }
+        catch
+        {
+            SetChannelState(ch, ChState.Fail);
+            throw;
+        }
+    }
+
+    private async Task ReadChannelsCoreAsync()
+    {
+        var scope = RequireScope();
+        _suppressChannelDirty = true;
+        try
+        {
+            for (int ch = 1; ch <= 4; ch++)
+            {
+                var r = FindChRow(ch);
+                if (r == null) continue;
+                var en = await Task.Run(() => scope.Query($":CHAN{ch}:DISP?"));
+                var bw = await Task.Run(() => scope.Query($":CHAN{ch}:BWL?"));
+                var sc = await Task.Run(() => scope.Query($":CHAN{ch}:SCAL?"));
+                var of = await Task.Run(() => scope.Query($":CHAN{ch}:OFFS?"));
+                var cp = await Task.Run(() => scope.Query($":CHAN{ch}:COUP?"));
+                var pr = await Task.Run(() => scope.Query($":CHAN{ch}:PROB?"));
+                var iv = await Task.Run(() => scope.Query($":CHAN{ch}:INV?"));
+                r.En.IsChecked = en.Trim() == "1";
+                SetComboText(r.Bw, bw.Trim());
+                r.Scale.Text = FmtNum(sc);
+                r.Offset.Text = FmtNum(of);
+                SetComboText(r.Coup, CouplingCombo(cp));
+                SetComboText(r.Probe, ProbeCombo(pr));
+                r.Inv.IsChecked = iv.Trim() == "1" || iv.Trim().Equals("ON", StringComparison.OrdinalIgnoreCase);
+                _coupling[ch] = CouplingCombo(cp);
+                _probe[ch] = ProbeCombo(pr);
+                _inverted[ch] = r.Inv.IsChecked == true;
+                SetChannelState(ch, ChState.Ok, en.Trim() == "1" ? "已同步" : "已关闭");
+            }
+        }
+        finally
+        {
+            _suppressChannelDirty = false;
+        }
+        ClearPending();
+
+        var mathRows = new List<ChanRow>();
+        foreach (var r in _chanRows) if (r.IsMath) mathRows.Add(r);
+        foreach (var r in mathRows)
+        {
+            try { await ReadMathRowAsync(r); }
+            catch (Exception ex) { r.Status.Text = "读取失败"; Log($"MATH{r.Index} 读取失败: {ex.Message}"); }
+        }
+
+        UpdateChannelSummaries();
+        UpdatePrefix();
+    }
+
+    // 设备回读（耦合 DC/AC/GND；探头 1/10/100）→ 下拉显示项。
+    private static string CouplingCombo(string raw)
+    {
+        var s = (raw ?? "").Trim().ToUpperInvariant();
+        if (s.Contains("GND")) return "GND";
+        if (s.Contains("AC")) return "AC";
+        return "DC";
+    }
+
+    private static string ProbeCombo(string raw)
+    {
+        var s = (raw ?? "").Trim().ToUpperInvariant().TrimEnd('X');
+        if (s == "100") return "100X";
+        if (s == "10") return "10X";
+        return "1X";
+    }
+
+    // 自动匹配：算完直接下发到示波器，不再只是填输入框。
+    private async void AutoTimebase_Click(object sender, RoutedEventArgs e)
+    {
+        var freq = D(FreqBox, 10);
+        var periods = D(PeriodsBox, 5);
+        if (freq <= 0 || periods <= 0)
+        {
+            MessageBox.Show(this, "频率和周期数必须大于 0");
+            return;
+        }
+        var seconds = periods / freq / 10.0;
+        TimebaseBox.SetBaseValue(seconds);
+        TimebaseResultText.Text = $"{periods} 周期 = {periods / freq * 1000:G6} ms，时基 {seconds:G6} s/div";
+        Log($"自动时基: {freq} Hz, {periods} 周期 -> {seconds:G6} s/div");
+        try
+        {
+            await SetTimebaseCoreAsync(seconds);
+        }
+        catch (Exception ex)
+        {
+            Log("自动时基下发失败: " + ex.Message);
+            MessageBox.Show(this, ex.Message, "ScopeWorkbench", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private async void SetTimebase_Click(object sender, RoutedEventArgs e)
+    {
+        await RunUiAsync(async () => await SetTimebaseCoreAsync(D(TimebaseBox, 0.05)));
+    }
+
+    private async Task SetTimebaseCoreAsync(double seconds)
+    {
+        var scope = RequireScope();
+        await Task.Run(() => scope.Write(":TIM:SCAL " + Inv(seconds)));
+        var readback = await Task.Run(() => scope.Query(":TIM:SCAL?"));
+        TimebaseBox.SetBaseValue(double.TryParse(readback, NumberStyles.Float, CultureInfo.InvariantCulture, out var tbSec0) ? tbSec0 : 0);
+        TimebaseStatusText.Text = FmtSeconds(double.TryParse(readback, NumberStyles.Float, CultureInfo.InvariantCulture, out var tbSec) ? tbSec : 0) + "/div";
+        UpdatePrefix();
+        Log("时基设置为 " + FmtNum(readback) + " s/div");
+    }
+
+    private async void NudgeTimebaseMinus_Click(object sender, RoutedEventArgs e)
+    {
+        await RunUiAsync(async () => await NudgeTimebaseCoreAsync(-1));
+    }
+
+    private async void NudgeTimebasePlus_Click(object sender, RoutedEventArgs e)
+    {
+        await RunUiAsync(async () => await NudgeTimebaseCoreAsync(1));
+    }
+
+    private async Task NudgeTimebaseCoreAsync(int direction)
+    {
+        var scope = RequireScope();
+        await Task.Run(() =>
+        {
+            scope.Write(":TIM:VERN ON");
+            // Verified: INCRease reduces the timebase on this firmware.
+            scope.Write(direction > 0 ? ":SYST:KEY:DECRease HSCale,1" : ":SYST:KEY:INCRease HSCale,1");
+            scope.Write(":TIM:VERN OFF");
+        });
+        var readback = await Task.Run(() => scope.Query(":TIM:SCAL?"));
+        TimebaseBox.SetBaseValue(TryNum(readback, out var tbVal) ? tbVal : 0);
+        TimebaseStatusText.Text = readback + " s/div";
+        UpdatePrefix();
+    }
+
+    private async void ApplyAcquisition_Click(object sender, RoutedEventArgs e)
+    {
+        int avg = TryNum(AcqAvgBox.Text, out var a) ? (int)Math.Round(a) : 8;
+        await RunUiAsync(async () =>
+        {
+            await ApplyAcquisitionCoreAsync(ComboText(AcqModeBox), ComboText(MemoryDepthBox), ClampAvg(avg));
+            await ReadAcquisitionCoreAsync();
+        }, "采样设置已下发");
+    }
+
+    // 平均次数只取 2 的幂（:ACQuire:AVERages 范围 3~1048576，手册 2-4），越界时就近取合法值。
+    private static int ClampAvg(int n)
+    {
+        int[] allowed = { 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072, 262144, 524288, 1048576 };
+        int best = allowed[0];
+        foreach (var v in allowed) if (Math.Abs(v - n) < Math.Abs(best - n)) best = v;
+        return best;
+    }
+
+    private async void ReadAcquisition_Click(object sender, RoutedEventArgs e) => await RunUiAsync(ReadAcquisitionCoreAsync);
+
+    private async Task ReadAcquisitionCoreAsync()
+    {
+        var scope = RequireScope();
+        var r = await Task.Run(() => new[]
+        {
+            scope.Query(":ACQuire:SRATe?", 5000),
+            scope.Query(":ACQuire:MDEPth?", 5000),
+            scope.Query(":ACQuire:AVERages?", 5000)
+        });
+        AcqInfoText.Text = $"采样率 {SiNum(r[0], "Sa/s")}    实际深度 {SiNum(r[1], "pts")}    平均 {FmtNum(r[2])}";
+        if (TryNum(r[2], out var avg)) AcqAvgBox.Text = ((int)Math.Round(avg)).ToString();
+    }
+
+    // 把 2E+09 这种读数换成 2 GSa/s 这类工程写法。
+    private static string SiNum(string raw, string unit)
+    {
+        if (!TryNum(raw, out var v)) return raw;
+        double a = Math.Abs(v);
+        if (a >= 1e9) return (v / 1e9).ToString("0.###", CultureInfo.InvariantCulture) + " G" + unit;
+        if (a >= 1e6) return (v / 1e6).ToString("0.###", CultureInfo.InvariantCulture) + " M" + unit;
+        if (a >= 1e3) return (v / 1e3).ToString("0.###", CultureInfo.InvariantCulture) + " k" + unit;
+        return FmtNum(raw) + " " + unit;
+    }
+
+    private async Task ApplyAcquisitionCoreAsync(string mode, string depth, int averages = 0)
+    {
+        var scope = RequireScope();
+        var before = await Task.Run(() => scope.Query(":TRIG:STAT?"));
+        await Task.Run(() => scope.Write(":RUN"));
+        await Task.Delay(100);
+        var fullMode = mode switch
+        {
+            "NORM" => "NORMal",
+            "HRES" => "HRESolution",
+            "PEAK" => "PEAK",
+            "AVER" => "AVERages",
+            _ => "NORMal"
+        };
+        await Task.Run(() => scope.Write(":ACQ:TYPE " + fullMode));
+        await Task.Delay(100);
+        if (averages > 0 && fullMode == "AVERages")
+        {
+            await Task.Run(() => scope.Write(":ACQ:AVER " + averages));
+            await Task.Delay(100);
+        }
+        await Task.Run(() => scope.Write(":ACQ:MDEP " + depth));
+        await Task.Delay(100);
+        var type = await Task.Run(() => scope.Query(":ACQ:TYPE?"));
+        var md = await Task.Run(() => scope.Query(":ACQ:MDEP?"));
+        if (before.Equals("STOP", StringComparison.OrdinalIgnoreCase))
+            await Task.Run(() => scope.Write(":STOP"));
+        AcqStatusText.Text = $"{type} / {md}";
+        Log($"采样设置: {type}, 深度 {md}");
+    }
+
+    // ---------------- Trigger / single ----------------
+
+    private async void ApplyTrigger_Click(object sender, RoutedEventArgs e)
+    {
+        await RunUiAsync(async () => await ApplyTriggerCoreAsync(
+            ComboText(TrigSourceBox), ComboText(TrigEdgeBox), D(TrigLevelBox, 0)));
+    }
+
+    private async Task ApplyTriggerCoreAsync(string source, string edge, double level)
+    {
+        var scope = RequireScope();
+        var chan = ChanName(source);
+        await Task.Run(() =>
+        {
+            // 示波器只接受 CHANn，CHn 会被 -100 拒绝；电平必须在触发源通道上才有效。
+            scope.Write(":TRIG:EDGE:SOUR " + chan);
+            scope.Write(":TRIG:EDGE:SLOPE " + (edge == "NEG" ? "NEGative" : "POSitive"));
+            scope.Write(":TRIG:EDGE:LEV " + Inv(level));
+        });
+        var read = await Task.Run(() => $"{scope.Query(":TRIG:EDGE:SOUR?")}, {scope.Query(":TRIG:EDGE:SLOPE?")}, {scope.Query(":TRIG:EDGE:LEV?")} V");
+        TriggerStatusText.Text = read;
+        Log("触发设置: " + read);
+        if (!read.StartsWith(chan, StringComparison.OrdinalIgnoreCase))
+            Log($"警告：触发源回读与设置不一致（设置 {chan}，回读 {read}）");
+    }
+
+    private async void Single_Click(object sender, RoutedEventArgs e)
+    {
+        await RunUiAsync(async () =>
+        {
+            // 用界面所选的触发源，不再写死 CH4。
+            var status = await ArmSingleCoreAsync(ComboText(TrigSourceBox), ComboText(TrigEdgeBox), D(TrigLevelBox, 0));
+            TriggerStatusText.Text = status == "WAIT"
+                ? "已布防 WAIT，等待触发"
+                : $"单次已完成（{status}）；若信号持续存在会立刻触发并 STOP";
+            StartSingleWatcher();
+        });
+    }
+
+    // RUN/STOP 单键切换：按当前 :TRIG:STAT? 取反。STOP 状态下发 :RUN，其余（RUN/TD/WAIT/AUTO）下发 :STOP。
+    private async void RunStop_Click(object sender, RoutedEventArgs e)
+    {
+        await RunUiAsync(async () =>
+        {
+            var scope = RequireScope();
+            var before = await Task.Run(() => scope.Query(":TRIG:STAT?"));
+            bool isStopped = before.Equals("STOP", StringComparison.OrdinalIgnoreCase);
+            await Task.Run(() => scope.Write(isStopped ? ":RUN" : ":STOP"));
+            await Task.Delay(300);
+            var after = await Task.Run(() => scope.Query(":TRIG:STAT?"));
+            UpdateRunStopUi(after);
+            TriggerStatusText.Text = $"触发状态: {after}";
+            TimebaseStatusText.Text = $"状态 {after} / {ComboText(AcqModeBox)}";
+            Log($"采集状态: {before} → {after}");
+        });
+    }
+
+    private void UpdateRunStopUi(string? status)
+    {
+        if (RunStopButton == null) return;
+        bool stopped = string.Equals(status, "STOP", StringComparison.OrdinalIgnoreCase);
+        RunStopButton.Content = stopped ? "RUN 采集" : "STOP 采集";
+        RunStopButton.Style = (Style)FindResource(stopped ? "GoodOutlineButton" : "DangerOutlineButton");
+        if (RunStopHint != null) RunStopHint.Text = "当前：" + (string.IsNullOrWhiteSpace(status) ? "—" : status);
+    }
+
+    private async Task<string> ArmSingleCoreAsync(string source, string edge, double level)
+    {
+        var scope = RequireScope();
+        await ApplyTriggerCoreAsync(source, edge, level);
+        await Task.Run(() => scope.Write(":SINGle"));
+        var status = "";
+        var end = DateTime.UtcNow.AddSeconds(10);
+        while (DateTime.UtcNow < end)
+        {
+            status = await Task.Run(() => scope.Query(":TRIG:STAT?"));
+            // WAIT=已布防等待触发；TD/STOP=布防后信号立刻满足条件，单次已完成。
+            // 提前返回，避免信号持续存在时白等 10 秒后被误判为失败。
+            if (status is "WAIT" or "TD" or "STOP")
+                return status;
+            await Task.Delay(150);
+        }
+        return status;
+    }
+
+    private void StartSingleWatcher()
+    {
+        if (_selfCalRunning)
+        {
+            Log("自校正运行中，暂不启动 SINGLE 监视");
+            return;
+        }
+        _singleWatchCts?.Cancel();
+        _singleWatchCts = new CancellationTokenSource();
+        var token = _singleWatchCts.Token;
+        _ = Task.Run(async () =>
+        {
+            var end = DateTime.UtcNow.AddSeconds(60);
+            while (!token.IsCancellationRequested && DateTime.UtcNow < end)
+            {
+                try
+                {
+                    var status = _scope?.Query(":TRIG:STAT?") ?? "";
+                    if (status == "STOP")
+                    {
+                        _scope?.Write(":TRIG:EDGE:SOUR CHAN3");
+                        await Dispatcher.InvokeAsync(() =>
+                        {
+                            SetComboText(TrigSourceBox, "CH3");
+                            TriggerStatusText.Text = "已 STOP，触发源已恢复 CH3";
+                        });
+                        Log("单次采集 STOP，触发源恢复 CH3");
+                        return;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    await Dispatcher.InvokeAsync(() => Log("单次监视失败: " + ex.Message));
+                    return;
+                }
+                await Task.Delay(200, token);
+            }
+        }, token);
+    }
+
+    private async void ResetCapture_Click(object sender, RoutedEventArgs e)
+    {
+        await RunUiAsync(async () =>
+        {
+            // ESP 端一次 P 命令就完成「翻转-保持-翻回」一个脉冲，不需要外部循环。
+            var pulseCmd = BuildEspPulseCommand(out var pulseMs);
+            var status = await ArmSingleCoreAsync("CH4", ComboText(TrigEdgeBox), D(TrigLevelBox, 0));
+            if (status != "WAIT")
+                throw new InvalidOperationException(
+                    $"单次未进入 WAIT（当前 {status}）。触发源 CH4 上已有信号越过触发电平，" +
+                    "请先把触发电平调到信号基线之外，或断开 CH4 后再连按复位捕获。");
+            TriggerStatusText.Text = "WAIT，开始发送复位脉冲";
+            var esp = new EspClient(EspIpBox.Text.Trim());
+            var reply = await Task.Run(() => esp.Command(pulseCmd, waitForPulse: true));
+            _espHigh = reply.TrimEnd().EndsWith("HIGH", StringComparison.OrdinalIgnoreCase);
+            UpdateEspLevelUi();
+            EspInfoText.Text = reply;
+            Log($"复位脉冲 {pulseCmd}（{pulseMs:G6} ms）: {reply}");
+            var end = DateTime.UtcNow.AddSeconds(15);
+            string final = "";
+            while (DateTime.UtcNow < end)
+            {
+                final = await Task.Run(() => RequireScope().Query(":TRIG:STAT?"));
+                if (final == "STOP") break;
+                await Task.Delay(200);
+            }
+            await Task.Run(() => RequireScope().Write(":TRIG:EDGE:SOUR CHAN3"));
+            SetComboText(TrigSourceBox, "CH3");
+            TriggerStatusText.Text = $"捕获结束: {final}，源已恢复 CH3";
+            Log($"复位捕获完成: {final}，源恢复 CH3");
+            if (AutoSaveResetCheck.IsChecked == true)
+            {
+                var prefix = BuildPrefix();
+                SavePrefixBox.Text = prefix;
+                await SaveToPrefixCoreAsync(prefix, true);
+            }
+        });
+    }
+
+    // ---------------- Generator ----------------
+
+    // 联动只改数值、保留目标框当前单位，避免两边单位来回跳导致读数和下发对不上。
+    private static void LinkSet(NumberUnitBox box, double baseValue)
+        => box.SetBaseValue(baseValue, silent: true, preferredUnit: box.Unit);
+
+    // Vpp/偏置 → 高/低电平：high = off + vpp/2, low = off - vpp/2
+    private void DgLinkFromVppOffset()
+    {
+        if (_dgLinking) return;
+        _dgLinking = true;
+        try
+        {
+            var vpp = Math.Min(DgController.MaxVpp, Math.Max(0, D(GenVppBox, 1)));
+            var off = D(GenOffsetBox, 0);
+            LinkSet(GenHighBox, off + vpp / 2.0);
+            LinkSet(GenLowBox, off - vpp / 2.0);
+        }
+        finally { _dgLinking = false; }
+    }
+
+    // 高/低电平 → Vpp/偏置：vpp = high - low, off = (high + low)/2
+    private void DgLinkFromHighLow()
+    {
+        if (_dgLinking) return;
+        _dgLinking = true;
+        try
+        {
+            var high = D(GenHighBox, 0.5);
+            var low = D(GenLowBox, -0.5);
+            LinkSet(GenVppBox, Math.Min(DgController.MaxVpp, Math.Max(0, high - low)));
+            LinkSet(GenOffsetBox, (high + low) / 2.0);
+        }
+        finally { _dgLinking = false; }
+    }
+
+    private async void ApplyGenerator_Click(object sender, RoutedEventArgs e)
+    {
+        await RunUiAsync(async () =>
+        {
+            var dg = RequireDg();
+            var freq = D(GenFreqBox, 10);
+            var phase = D(GenPhaseBox, 0);
+            // 两组输入已双向联动且始终一致，统一用 Vpp/偏置下发（含频率、相位）。
+            var vpp = D(GenVppBox, 1);
+            var offset = D(GenOffsetBox, 0);
+            if (vpp <= 0 || vpp > DgController.MaxVpp)
+                throw new InvalidOperationException($"Vpp 必须在 0.001 ~ {DgController.MaxVpp} V 之间（当前 {vpp:G6}）");
+            await Task.Run(() => dg.SetSine(freq, vpp, offset, phase));
+            await ReadDgStatusCoreAsync();
+            Log("信号源设置已应用（输出状态不变）");
+            await ApplyFollowAsync();
+        });
+    }
+
+    // 单一切换按钮：关闭时开启、开启时关闭；状态由回读统一刷新。
+    private async void GenOutputButton_Click(object sender, RoutedEventArgs e)
+    {
+        bool turnOn = !_dgOutputOn;
+        await RunUiAsync(async () =>
+        {
+            await Task.Run(() => RequireDg().SetOutput(turnOn));
+            await ReadDgStatusCoreAsync();
+        }, "信号源输出 " + (turnOn ? "ON" : "OFF"));
+    }
+
+    // ---------------- 方案组 Presets ----------------
+
+    private void RefreshPresetCombo(string? select = null)
+    {
+        var keep = select ?? ComboText(PresetSelectBox);
+        PresetSelectBox.Items.Clear();
+        foreach (var p in _presets)
+            PresetSelectBox.Items.Add(new ComboBoxItem { Content = p.Name });
+        PresetCountText.Text = $"{_presets.Count} 套";
+        if (!string.IsNullOrEmpty(keep))
+        {
+            foreach (ComboBoxItem it in PresetSelectBox.Items)
+            {
+                if (string.Equals(it.Content?.ToString(), keep, StringComparison.OrdinalIgnoreCase))
+                {
+                    PresetSelectBox.SelectedItem = it;
+                    break;
+                }
+            }
+        }
+        if (PresetSelectBox.SelectedIndex < 0 && PresetSelectBox.Items.Count > 0)
+            PresetSelectBox.SelectedIndex = 0;
+    }
+
+    private PresetProfile? SelectedPreset()
+    {
+        var idx = PresetSelectBox.SelectedIndex;
+        return idx >= 0 && idx < _presets.Count ? _presets[idx] : null;
+    }
+
+    private static List<MeasurePreset> CloneMeasures(List<MeasurePreset> src)
+    {
+        var list = new List<MeasurePreset>();
+        foreach (var m in src)
+            list.Add(new MeasurePreset { Item = m.Item, Source = m.Source, SourceB = m.SourceB });
+        return list;
+    }
+
+    private PresetProfile CaptureCurrentAsPreset(string name)
+    {
+        var p = new PresetProfile { Name = name };
+        for (int ch = 1; ch <= 4; ch++)
+        {
+            var c = ChannelControls(ch);
+            p.Channels.Add(new ChannelPreset
+            {
+                Enabled = c.en.IsChecked == true,
+                Bandwidth = ComboText(c.bw),
+                Scale = D(c.scale, 0.2),
+                Offset = D(c.offset, 0),
+                Coupling = ComboText(c.coup),
+                Probe = ComboText(c.probe),
+                Invert = c.inv.IsChecked == true
+            });
+        }
+        p.Timebase = D(TimebaseBox, 0.05);
+        p.AcqMode = ComboText(AcqModeBox);
+        p.MemoryDepth = ComboText(MemoryDepthBox);
+        p.TrigSource = ComboText(TrigSourceBox);
+        p.TrigEdge = ComboText(TrigEdgeBox);
+        p.TrigLevel = D(TrigLevelBox, 0);
+        // 数学通道（MATH1–MATH4）也是方案的一部分：之前漏了，导致「存了方案却恢复不出 CH1−CH2」。
+        foreach (var r in _chanRows)
+        {
+            if (!r.IsMath) continue;
+            p.MathRows.Add(new MathPreset
+            {
+                Index = r.Index,
+                Enabled = r.En.IsChecked == true,
+                Oper = MathOp(ComboText(r.Oper)),
+                SourceA = MathSourceChan(ComboText(r.SrcA)),
+                SourceB = MathSourceChan(ComboText(r.SrcB)),
+                Scale = D(r.Scale, 0.2),
+                Offset = D(r.Offset, 0),
+                Invert = r.Inv.IsChecked == true
+            });
+        }
+        p.HasDg = true;
+        p.DgFreq = D(GenFreqBox, 10);
+        p.DgPhase = D(GenPhaseBox, 0);
+        p.DgVpp = D(GenVppBox, 1);
+        p.DgOffset = D(GenOffsetBox, 0);
+
+        // 界面只有单项测量，测量项沿用已选方案（如无则为空）。
+        var sel = SelectedPreset();
+        if (sel != null) p.Measures = CloneMeasures(sel.Measures);
+        return p;
+    }
+
+    private string UniquePresetName(string baseName)
+    {
+        int i = _presets.Count + 1;
+        string n;
+        do
+        {
+            n = baseName + i;
+            i++;
+        }
+        while (ContainsName(n));
+        return n;
+    }
+
+    private bool ContainsName(string name)
+    {
+        foreach (var p in _presets)
+            if (string.Equals(p.Name, name, StringComparison.Ordinal)) return true;
+        return false;
+    }
+
+    private void NewPreset_Click(object sender, RoutedEventArgs e)
+    {
+        var p = CaptureCurrentAsPreset(UniquePresetName("方案"));
+        var dlg = new PresetEditorWindow(p) { Owner = this };
+        if (dlg.ShowDialog() == true && dlg.Result != null)
+        {
+            _presets.Add(dlg.Result);
+            PresetStore.Save(_presets);
+            RefreshPresetCombo(dlg.Result.Name);
+            Log($"新建方案组「{dlg.Result.Name}」（测量项 {dlg.Result.Measures.Count} 个）");
+        }
+    }
+
+    private void SavePresetCurrent_Click(object sender, RoutedEventArgs e)
+    {
+        var sel = SelectedPreset();
+        if (sel == null)
+        {
+            MessageBox.Show(this, "还没有方案，请先点「新建」创建一套。");
+            return;
+        }
+        var tip = $"用当前界面参数覆盖方案「{sel.Name}」（测量项保留原有 {sel.Measures.Count} 项）？";
+        if (MessageBox.Show(this, tip, "确认覆盖", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK)
+            return;
+        var updated = CaptureCurrentAsPreset(sel.Name);
+        _presets[_presets.IndexOf(sel)] = updated;
+        PresetStore.Save(_presets);
+        RefreshPresetCombo(updated.Name);
+        Log($"已用当前界面覆盖方案「{updated.Name}」");
+    }
+
+    private void EditPreset_Click(object sender, RoutedEventArgs e)
+    {
+        var sel = SelectedPreset();
+        if (sel == null) { MessageBox.Show(this, "请先选择一套方案。"); return; }
+        var dlg = new PresetEditorWindow(sel.Clone()) { Owner = this };
+        if (dlg.ShowDialog() == true && dlg.Result != null)
+        {
+            _presets[_presets.IndexOf(sel)] = dlg.Result;
+            PresetStore.Save(_presets);
+            RefreshPresetCombo(dlg.Result.Name);
+            Log($"已编辑方案「{dlg.Result.Name}」");
+        }
+    }
+
+    private void DeletePreset_Click(object sender, RoutedEventArgs e)
+    {
+        var sel = SelectedPreset();
+        if (sel == null) { MessageBox.Show(this, "请先选择一套方案。"); return; }
+        if (MessageBox.Show(this, $"删除方案「{sel.Name}」？", "确认删除",
+                MessageBoxButton.OKCancel, MessageBoxImage.Warning) != MessageBoxResult.OK)
+            return;
+        _presets.Remove(sel);
+        PresetStore.Save(_presets);
+        RefreshPresetCombo();
+        Log($"已删除方案「{sel.Name}」");
+    }
+
+    private async void ApplyPreset_Click(object sender, RoutedEventArgs e)
+    {
+        var sel = SelectedPreset();
+        if (sel == null) { MessageBox.Show(this, "请先选择一套方案。"); return; }
+        await RunUiAsync(async () => await ApplyPresetCoreAsync(sel), $"方案「{sel.Name}」已应用");
+    }
+
+    private async Task ApplyPresetCoreAsync(PresetProfile p)
+    {
+        var scope = RequireScope();
+        // 通道：先设 UI，再下发。
+        var chans = p.NormalizedChannels();
+        for (int ch = 1; ch <= 4; ch++)
+        {
+            var cp = chans[ch - 1];
+            var c = ChannelControls(ch);
+            c.en.IsChecked = cp.Enabled;
+            SetComboText(c.bw, cp.Bandwidth);
+            c.scale.SetBaseValue(cp.Scale);
+            c.offset.SetBaseValue(cp.Offset);
+            SetComboText(c.coup, cp.Coupling);
+            SetComboText(c.probe, cp.Probe);
+            c.inv.IsChecked = cp.Invert;
+            await ApplyChannelCoreAsync(ch, cp.Enabled, cp.Bandwidth, cp.Scale, cp.Offset,
+                cp.Coupling, cp.Probe, cp.Invert);
+        }
+        // 数学通道：先保证界面有对应的 MATH 行，再按方案的运算/信源/挡位下发。
+        foreach (var mp in p.MathRows ?? new List<MathPreset>())
+        {
+            var row = FindMathRow(mp.Index);
+            if (row == null) { BuildMathRow(mp.Index); row = FindMathRow(mp.Index); }
+            if (row == null) continue;
+            row.En.IsChecked = mp.Enabled;
+            SetComboText(row.Oper, MathSymbol(mp.Oper));
+            SetComboText(row.SrcA, MathSourceCombo(mp.SourceA));
+            SetComboText(row.SrcB, MathSourceCombo(mp.SourceB));
+            row.Scale.SetBaseValue(mp.Scale);
+            row.Offset.SetBaseValue(mp.Offset);
+            row.Inv.IsChecked = mp.Invert;
+            await ApplyMathRowAsync(row);
+        }
+        // 时基 / 采样 / 触发
+        await SetTimebaseCoreAsync(p.Timebase);
+        SetComboText(AcqModeBox, p.AcqMode);
+        SetComboText(MemoryDepthBox, p.MemoryDepth);
+        await ApplyAcquisitionCoreAsync(p.AcqMode, p.MemoryDepth);
+        SetComboText(TrigSourceBox, p.TrigSource);
+        SetComboText(TrigEdgeBox, p.TrigEdge);
+        TrigLevelBox.SetBaseValue(p.TrigLevel);
+        await ApplyTriggerCoreAsync(p.TrigSource, p.TrigEdge, p.TrigLevel);
+        // 信号发生器（仅设波形，不改输出开关，守住安全）
+        if (p.HasDg && _dg?.IsOpen == true)
+        {
+            var vpp = Math.Min(DgController.MaxVpp, Math.Max(0.001, p.DgVpp));
+            GenFreqBox.SetBaseValue(p.DgFreq);
+            GenPhaseBox.SetBaseValue(p.DgPhase);
+            GenVppBox.SetBaseValue(vpp);
+            GenOffsetBox.SetBaseValue(p.DgOffset);
+            DgLinkFromVppOffset();
+            var freq = p.DgFreq;
+            var phase = p.DgPhase;
+            var offs = p.DgOffset;
+            await Task.Run(() => _dg!.SetSine(freq, vpp, offs, phase));
+            await ReadDgStatusCoreAsync();
+            await ApplyFollowAsync();
+        }
+        // 测量项（≤10）
+        await ApplyPresetMeasuresAsync(p);
+        UpdatePrefix();
+    }
+
+    private async Task ApplyPresetMeasuresAsync(PresetProfile p)
+    {
+        var scope = RequireScope();
+        await Task.Run(() => scope.Write(":MEAS:CLEar ALL"));
+        // 与界面顺序一致：仪器槽位从右往左，倒着写才能让屏幕左→右等于界面 上→下。
+        int n = 0;
+        for (int i = p.Measures.Count - 1; i >= 0 && n < 10; i--)
+        {
+            var m = p.Measures[i];
+            var srcA = MeasSource(m.Source);
+            var cmd = MeasureCatalog.IsDual(m.Item)
+                ? $":MEASure:ITEM {m.Item},{srcA},{MeasSource(string.IsNullOrWhiteSpace(m.SourceB) ? "CH2" : m.SourceB)}"
+                : $":MEASure:ITEM {m.Item},{srcA}";
+            var local = cmd;
+            await Task.Run(() => scope.Write(local));
+            n++;
+        }
+        if (p.Measures.Count > 0)
+            Log($"已按方案打开 {n} 个测量项");
+    }
+
+    private static string MeasSource(string? src)
+    {
+        var s = (src ?? "").Trim();
+        if (s.StartsWith("MATH", StringComparison.OrdinalIgnoreCase)) return "MATH1";
+        return ChanName(s);
+    }
+
+    // ---------------- Save ----------------
+
+    private void BrowseSaveDir_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new Microsoft.Win32.OpenFolderDialog
+        {
+            InitialDirectory = SaveDirBox.Text,
+            Title = "选择波形保存目录"
+        };
+        if (dialog.ShowDialog(this) == true)
+        {
+            SaveDirBox.Text = dialog.FolderName;
+            _settings.SaveDirectory = dialog.FolderName;
+            _settings.Save();
+        }
+    }
+
+    private void RefreshPrefix_Click(object sender, RoutedEventArgs e)
+    {
+        UpdatePrefix();
+    }
+
+    private string BuildPrefix()
+    {
+        var freq = GenFreqBox.Text.Trim();
+        var vpp = GenVppBox.Text.Trim();
+        var off = GenOffsetBox.Text.Trim();
+        var phase = GenPhaseBox.Text.Trim();
+        var tb = string.IsNullOrWhiteSpace(TimebaseBox.Text) ? "NA" : TimebaseBox.Text.Trim();
+        var ch1Row = FindChRow(1);
+        var scale = ch1Row == null || string.IsNullOrWhiteSpace(ch1Row.Scale.Text) ? "NA" : ch1Row.Scale.Text.Trim();
+        var bwRaw = ch1Row == null ? "" : ComboText(ch1Row.Bw);
+        var bw = string.IsNullOrWhiteSpace(bwRaw) ? "NA" : bwRaw;
+        var acq = string.IsNullOrWhiteSpace(ComboText(AcqModeBox)) ? "NORM" : ComboText(AcqModeBox);
+        var raw = $"{DateTime.Now:yyyyMMdd_HHmmss}_F{freq}Hz_A{vpp}Vpp_O{off}V_P{phase}deg_TB{tb}s_CH1-4_{scale}Vdiv_BW{bw}_{acq}";
+        return SanitizeFileName(raw);
+    }
+
+    private static string SanitizeFileName(string name)
+    {
+        foreach (var c in Path.GetInvalidFileNameChars())
+            name = name.Replace(c, '_');
+        return name.Length > 180 ? name[..180] : name;
+    }
+
+    private void UpdatePrefix()
+    {
+        if (_restoringSettings) return;
+        SavePrefixBox.Text = BuildPrefix();
+    }
+
+    private async void SaveAll_Click(object sender, RoutedEventArgs e)
+    {
+        await RunUiAsync(async () =>
+        {
+            var prefix = PromptSavePrefix();
+            if (prefix == null) return;
+            await SaveToPrefixCoreAsync(prefix, true);
+        });
+    }
+
+    private async void SaveScreenshot_Click(object sender, RoutedEventArgs e)
+    {
+        await RunUiAsync(async () =>
+        {
+            var prefix = PromptSavePrefix();
+            if (prefix == null) return;
+            await SaveToPrefixCoreAsync(prefix, false);
+        });
+    }
+
+    private string? PromptSavePrefix()
+    {
+        var directory = string.IsNullOrWhiteSpace(SaveDirBox.Text) ? _settings.SaveDirectory : SaveDirBox.Text.Trim();
+        Directory.CreateDirectory(directory);
+        var suggested = string.IsNullOrWhiteSpace(SavePrefixBox.Text) ? BuildPrefix() : SavePrefixBox.Text.Trim();
+        var dialog = new Microsoft.Win32.SaveFileDialog
+        {
+            InitialDirectory = directory,
+            FileName = suggested + ".bmp",
+            Filter = "BMP 图片|*.bmp|所有文件|*.*",
+            Title = "保存波形截图"
+        };
+        if (dialog.ShowDialog(this) != true) return null;
+        SaveDirBox.Text = Path.GetDirectoryName(dialog.FileName) ?? directory;
+        SavePrefixBox.Text = Path.GetFileNameWithoutExtension(dialog.FileName);
+        _settings.SaveDirectory = SaveDirBox.Text;
+        _settings.Save();
+        return Path.Combine(SaveDirBox.Text, SavePrefixBox.Text);
+    }
+
+    private async Task SaveToPrefixCoreAsync(string prefix, bool withWaveform)
+    {
+        var scope = RequireScope();
+        var directory = string.IsNullOrWhiteSpace(SaveDirBox.Text) ? _settings.SaveDirectory : SaveDirBox.Text.Trim();
+        Directory.CreateDirectory(directory);
+        var basePath = Path.Combine(directory, SanitizeFileName(Path.GetFileName(prefix)));
+        var before = await Task.Run(() => scope.Query(":TRIG:STAT?"));
+        if (before != "STOP")
+            await Task.Run(() => scope.Write(":STOP"));
+        await Task.Delay(1000);
+        await Task.Run(() => scope.Write(":CURS:MODE OFF"));
+
+        var shot = await Task.Run(() => scope.QueryBinary(":DISP:DATA?"));
+        var ext = shot.Length > 1 && shot[0] == (byte)'B' && shot[1] == (byte)'M' ? ".bmp" : ".png";
+        var shotPath = basePath + ext;
+        await File.WriteAllBytesAsync(shotPath, shot);
+
+        string? csvPath = null;
+        if (withWaveform)
+        {
+            csvPath = basePath + ".csv";
+            await SaveWaveformCsvAsync(scope, csvPath);
+        }
+
+        var meta = new JsonObject
+        {
+            ["timestamp"] = DateTime.Now.ToString("O"),
+            ["prefix"] = Path.GetFileName(basePath),
+            ["scope"] = ScopeIpBox.Text.Trim(),
+            ["socket"] = DgResourceBox.Text.Trim(),
+            ["generator"] = new JsonObject
+            {
+                ["frequency_hz"] = D(GenFreqBox),
+                ["vpp"] = D(GenVppBox),
+                ["offset_v"] = D(GenOffsetBox),
+                ["phase_deg"] = D(GenPhaseBox),
+                ["output"] = _dgOutputOn
+            },
+            ["timebase_s_per_div"] = TimebaseBox.Text.Trim(),
+            ["scale_v_per_div"] = FindChRow(1)?.Scale.Text.Trim() ?? "",
+            ["bandwidth"] = FindChRow(1) == null ? "" : ComboText(FindChRow(1)!.Bw),
+            ["acquisition"] = ComboText(AcqModeBox),
+            ["files"] = new JsonArray(shotPath, csvPath ?? "")
+        };
+        await File.WriteAllTextAsync(basePath + ".json", meta.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+
+        if (before != "STOP")
+            await Task.Run(() => scope.Write(":RUN"));
+        SaveStatusText.Text = "已保存: " + shotPath;
+        Log("已保存: " + shotPath + (csvPath != null ? " + " + csvPath : ""));
+    }
+
+    private async Task SaveWaveformCsvAsync(ScopeClient scope, string path)
+    {
+        var waves = new List<WaveformData>();
+        for (int ch = 1; ch <= 4; ch++)
+            waves.Add(await CaptureWaveformAsync(scope, ch));
+        int n = waves.Min(w => w.Times.Length);
+        await using var writer = new StreamWriter(path, false, new UTF8Encoding(false));
+        await writer.WriteLineAsync("time_s,ch1_v,ch2_v,ch3_v,ch4_v");
+        for (int i = 0; i < n; i++)
+        {
+            await writer.WriteLineAsync(string.Join(",",
+                waves[0].Times[i].ToString("G9", CultureInfo.InvariantCulture),
+                waves[0].Volts[i].ToString("G9", CultureInfo.InvariantCulture),
+                waves[1].Volts[i].ToString("G9", CultureInfo.InvariantCulture),
+                waves[2].Volts[i].ToString("G9", CultureInfo.InvariantCulture),
+                waves[3].Volts[i].ToString("G9", CultureInfo.InvariantCulture)));
+        }
+    }
+
+    // SCPI 控制台：任意命令直通。以 ? 结尾读响应，否则下发后回读错误队列。
+    // 信号发生器完整功能页：独立窗口，共用当前连接，不改变本页任何控件。
+    private void OpenSignalGenerator_Click(object sender, RoutedEventArgs e)
+    {
+        if (_dg == null || !_dg.IsOpen)
+        {
+            MessageBox.Show(this, "信号发生器尚未连接。请先点「自动连接」或设备卡片里的「连接信号源」。",
+                "信号发生器", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        var win = new SignalGeneratorWindow(_dg) { Owner = this };
+        // 手动定位：用 Win32 实际窗口矩形，而不是 WPF 的 Left/Top
+        // （窗口被外部 SetWindowPos 移动后，WPF 属性可能不同步，会让子窗口跑到屏幕正中）。
+        var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+        if (hwnd != IntPtr.Zero && GetWindowRect(hwnd, out var rect))
+        {
+            win.Left = rect.Left + 40;
+            win.Top = rect.Top + 60;
+        }
+        win.ShowDialog();
+        // 页面里可能改了设备状态，回来后刷新顶部 chip 与状态文本。
+        UpdateHeader();
+        Fire(ReadDgStatusCoreAsync, "刷新信号源状态");
+    }
+
+    private async void SendScpi_Click(object sender, RoutedEventArgs e) => await SendScpiAsync();
+
+    private async void ScpiCommandBox_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key != System.Windows.Input.Key.Enter) return;
+        e.Handled = true;
+        await SendScpiAsync();
+    }
+
+    private async Task SendScpiAsync()
+    {
+        var cmd = (ScpiCommandBox?.Text ?? "").Trim();
+        if (cmd.Length == 0) return;
+        await RunUiAsync(async () =>
+        {
+            var scope = RequireScope();
+            if (cmd.EndsWith("?", StringComparison.Ordinal))
+            {
+                var resp = await Task.Run(() => scope.Query(cmd, 8000));
+                ScpiResultText.Text = resp.Trim();
+                Log($"SCPI {cmd} → {resp.Trim()}");
+            }
+            else
+            {
+                await Task.Run(() => scope.Write(cmd));
+                var err = await Task.Run(() => scope.Query(":SYST:ERR?"));
+                ScpiResultText.Text = "已下发；" + err.Trim();
+                Log($"SCPI {cmd}（{err.Trim()}）");
+            }
+        });
+    }
+
+    // 波形预览：读取已启用通道的采样点并绘图。只读操作，不改示波器设置。
+    private async void ShowWaveform_Click(object sender, RoutedEventArgs e)
+    {
+        await RunUiAsync(async () =>
+        {
+            var scope = RequireScope();
+            // 与示波器默认通道配色一致，便于对照。
+            var colors = new[]
+            {
+                Color.FromRgb(0xE8, 0xC5, 0x4A), // CH1 黄
+                Color.FromRgb(0x45, 0xC8, 0xD8), // CH2 青
+                Color.FromRgb(0xB5, 0x8A, 0xE8), // CH3 紫
+                Color.FromRgb(0x4A, 0xD8, 0x8A)  // CH4 绿
+            };
+
+            var traces = new List<WaveformWindow.Trace>();
+            for (int ch = 1; ch <= 4; ch++)
+            {
+                var c = ChannelControls(ch);
+                if (c.en.IsChecked != true) continue;
+                var wave = await CaptureWaveformAsync(scope, ch);
+                if (wave.Volts.Length > 1)
+                    traces.Add(new WaveformWindow.Trace($"CH{ch}", wave.Times, wave.Volts, colors[ch - 1]));
+            }
+
+            if (traces.Count == 0)
+                throw new InvalidOperationException("没有启用的通道；请先勾选要显示的通道（读取 1000 点/通道）。");
+
+            // 实时刷新回调：每次重新读已启用通道的波形（预览窗里打开"实时"即生效）。
+            async Task<IReadOnlyList<WaveformWindow.Trace>> RefreshAsync()
+            {
+                var list = new List<WaveformWindow.Trace>();
+                for (int ch = 1; ch <= 4; ch++)
+                {
+                    var c = ChannelControls(ch);
+                    if (c.en.IsChecked != true) continue;
+                    var wave = await CaptureWaveformAsync(scope, ch);
+                    if (wave.Volts.Length > 1)
+                        list.Add(new WaveformWindow.Trace($"CH{ch}", wave.Times, wave.Volts, colors[ch - 1]));
+                }
+                return list;
+            }
+
+            new WaveformWindow(traces, RefreshAsync) { Owner = this }.ShowDialog();
+            Log("波形预览: " + string.Join(" / ", traces.Select(t => t.Name + " " + t.Volts.Length + "点")));
+        });
+    }
+
+    private async Task<WaveformData> CaptureWaveformAsync(ScopeClient scope, int channel)
+    {
+        return await Task.Run(() =>
+        {
+            scope.Write($":WAV:SOUR CHAN{channel}");
+            scope.Write(":WAV:MODE NORM");
+            scope.Write(":WAV:FORM BYTE");
+            scope.Write(":WAV:POIN 1000");
+            var pre = scope.Query(":WAV:PRE?");
+            var vals = pre.Split(',').Select(x => TryNum(x, out var v) ? v : 0).ToArray();
+            if (vals.Length < 10)
+                throw new InvalidOperationException("波形前导信息解析失败: " + pre);
+            int points = (int)vals[2];
+            double xinc = vals[4], xorig = vals[5], yinc = vals[7], yorig = vals[8], yref = vals[9];
+            var raw = scope.QueryBinary(":WAV:DATA?");
+            int n = Math.Min(points, raw.Length);
+            var times = new double[n];
+            var volts = new double[n];
+            for (int i = 0; i < n; i++)
+            {
+                times[i] = xorig + i * xinc;
+                volts[i] = (raw[i] - yorig - yref) * yinc;
+            }
+            return new WaveformData(times, volts);
+        });
+    }
+
+    private sealed record WaveformData(double[] Times, double[] Volts);
+
+    // ---------------- Tools ----------------
+
+    // ---------------- 光标（:CURSor 子系统，MSO5354 实测命令见 hardware_command_map.md） ----------------
+
+    private static int Px(TextBox tb, int def) => TryNum(tb.Text, out var v) ? (int)Math.Round(v) : def;
+
+    private async void ApplyCursor_Click(object sender, RoutedEventArgs e)
+    {
+        var mode = ComboText(CursorModeBox);
+        var type = ComboText(CursorTypeBox) == "AMPL" ? "AMPLitude" : "TIME";
+        var srcLabel = ComboText(CursorSourceBox);
+        var src = srcLabel.StartsWith("MATH", StringComparison.OrdinalIgnoreCase) ? "MATH1" : ChanName(srcLabel);
+        int ax = Math.Clamp(Px(CurAXBox, 300), 0, 999);
+        int ay = Math.Clamp(Px(CurAYBox, 240), 0, 479);
+        int bx = Math.Clamp(Px(CurBXBox, 700), 0, 999);
+        int by = Math.Clamp(Px(CurBYBox, 240), 0, 479);
+
+        await RunUiAsync(async () =>
+        {
+            var scope = RequireScope();
+            await Task.Run(() =>
+            {
+                scope.Write(":CURSor:MODE " + mode);
+                if (!mode.Equals("OFF", StringComparison.OrdinalIgnoreCase))
+                {
+                    scope.Write(":CURSor:MANual:TYPE " + type);
+                    scope.Write(":CURSor:MANual:SOURce " + src);
+                    scope.Write($":CURSor:MANual:CAX {ax}");
+                    scope.Write($":CURSor:MANual:CAY {ay}");
+                    scope.Write($":CURSor:MANual:CBX {bx}");
+                    scope.Write($":CURSor:MANual:CBY {by}");
+                }
+            });
+            CursorStatusText.Text = mode.Equals("OFF", StringComparison.OrdinalIgnoreCase) ? "已关闭" : "已应用 " + mode;
+            UpdatePrefix();
+            await ReadCursorCoreAsync();
+        }, "光标已下发");
+    }
+
+    private async void ReadCursor_Click(object sender, RoutedEventArgs e) => await RunUiAsync(ReadCursorCoreAsync);
+
+    private async Task ReadCursorCoreAsync()
+    {
+        var scope = RequireScope();
+        // 一次取回模式/类型/源/坐标，回填界面——否则「应用」会拿界面上的旧值（默认 OFF）把仪器改掉。
+        var st = await Task.Run(() => new[]
+        {
+            scope.Query(":CURSor:MODE?", 3000),
+            scope.Query(":CURSor:MANual:TYPE?", 3000),
+            scope.Query(":CURSor:MANual:SOURce?", 3000),
+            scope.Query(":CURSor:MANual:CAX?", 3000),
+            scope.Query(":CURSor:MANual:CAY?", 3000),
+            scope.Query(":CURSor:MANual:CBX?", 3000),
+            scope.Query(":CURSor:MANual:CBY?", 3000)
+        });
+
+        var mode = (st[0] ?? "").Trim();
+        SetComboText(CursorModeBox, CursorModeLabel(mode));
+        SetComboText(CursorTypeBox, st[1].Trim().StartsWith("AMPL", StringComparison.OrdinalIgnoreCase) ? "AMPL" : "TIME");
+        SetComboText(CursorSourceBox, SourceDisplay(st[2]));
+        if (TryNum(st[3], out var ax)) CurAXBox.Text = ((int)Math.Round(ax)).ToString();
+        if (TryNum(st[4], out var ay)) CurAYBox.Text = ((int)Math.Round(ay)).ToString();
+        if (TryNum(st[5], out var bx)) CurBXBox.Text = ((int)Math.Round(bx)).ToString();
+        if (TryNum(st[6], out var by)) CurBYBox.Text = ((int)Math.Round(by)).ToString();
+
+        CursorStatusText.Text = string.IsNullOrWhiteSpace(mode) ? "未读取" : mode;
+        if (mode.Equals("OFF", StringComparison.OrdinalIgnoreCase))
+        {
+            CursorResultText.Text = "光标已关闭";
+            return;
+        }
+        var vals = await Task.Run(() => new[]
+        {
+            scope.Query(":CURSor:MANual:AXValue?", 3000),
+            scope.Query(":CURSor:MANual:AYValue?", 3000),
+            scope.Query(":CURSor:MANual:BXValue?", 3000),
+            scope.Query(":CURSor:MANual:BYValue?", 3000),
+            scope.Query(":CURSor:MANual:XDELta?", 3000),
+            scope.Query(":CURSor:MANual:YDELta?", 3000)
+        });
+        CursorResultText.Text =
+            $"A=({FmtNum(vals[0])}, {FmtNum(vals[1])})  B=({FmtNum(vals[2])}, {FmtNum(vals[3])})  " +
+            $"ΔX={FmtNum(vals[4])}  ΔY={FmtNum(vals[5])}";
+    }
+
+    // 仪器回读的是短名（MAN/TRAC/MEAS/AMPL），界面下拉用长名。
+    private static string CursorModeLabel(string mode)
+    {
+        var m = (mode ?? "").Trim().ToUpperInvariant();
+        if (m.StartsWith("OFF")) return "OFF";
+        if (m.StartsWith("MAN")) return "MANual";
+        if (m.StartsWith("TRAC")) return "TRACk";
+        if (m.StartsWith("XY")) return "XY";
+        if (m.StartsWith("MEAS")) return "MEASure";
+        return "OFF";
+    }
+
+    // ---------------- 统计（:MEASure:STATistic，编程手册 2-109） ----------------
+    // :MEASure:STATistic:ITEM <item>[,<src>]      打开该参数的统计（统计最后打开的最多 10 项）
+    // :MEASure:STATistic:DISPlay {ON|OFF}         显示/隐藏统计结果
+    // :MEASure:STATistic:RESet                    清空历史数据重新统计
+    // :MEASure:STATistic:ITEM? <type>,<item>[,<src>]   type = CURRent|MAXimum|MINimum|AVERages|DEViation|CNT
+
+    // 统计开关：按界面状态取反（不是只做「打开」），下发后再回读校验一次。
+    // 不用「现查仪器状态再取反」——1.5 s 状态轮询共用 socket，偶发拿到空响应会把 ON/OFF 判断弄反（12-11 实测踩到）。
+    private async void ApplyStatistics_Click(object sender, RoutedEventArgs e)
+    {
+        bool on = !_statOn;
+        await RunUiAsync(async () =>
+        {
+            var scope = RequireScope();
+            // 统计自动覆盖所有已打开的测量项，这里只切 DISPlay。
+            // 不要写 :MEASure:STATistic:ITEM——那条命令会额外「打开」一项测量，反而干扰已有测量（12-11 实机确认）。
+            await Task.Run(() => scope.Write(":MEASure:STATistic:DISPlay " + (on ? "ON" : "OFF")));
+            await Task.Delay(350);
+            await Task.Run(() => scope.Query("*OPC?", 3000));
+            var chk = await Task.Run(() => scope.Query(":MEASure:STATistic:DISPlay?", 4000));
+            if (StatToBool(chk) != on)
+            {
+                await Task.Run(() => scope.Write(":MEASure:STATistic:DISPlay " + (on ? "ON" : "OFF")));
+                await Task.Delay(400);
+                chk = await Task.Run(() => scope.Query(":MEASure:STATistic:DISPlay?", 4000));
+            }
+            SyncStatUi(StatToBool(chk) ?? on);
+            Log($"统计显示已{(on ? "打开" : "关闭")}（仪器回读 {(chk ?? "").Trim()}）");
+        }, null);
+        if (on) await ReadStatisticsCoreAsync();
+    }
+
+    // 复位：只清历史统计数据，统计状态保持开启。
+    private async void ResetStatistics_Click(object sender, RoutedEventArgs e)
+    {
+        await RunUiAsync(async () =>
+        {
+            var scope = RequireScope();
+            await Task.Run(() => scope.Write(":MEASure:STATistic:RESet"));
+            Log("统计数据已复位（覆盖全部已开测量项）");
+        }, null);
+        await Task.Delay(300);
+        await ReadStatisticsCoreAsync();
+    }
+
+    private static bool? StatToBool(string? raw)
+    {
+        var s = (raw ?? "").Trim();
+        if (s == "1" || s.Equals("ON", StringComparison.OrdinalIgnoreCase)) return true;
+        if (s == "0" || s.Equals("OFF", StringComparison.OrdinalIgnoreCase)) return false;
+        return null;
+    }
+
+    /// <summary>统计显示当前状态（唯一真值来源，界面只靠按钮文案表达，不再放重复的勾选框）。</summary>
+    private bool _statOn;
+
+    private void SyncStatUi(bool on)
+    {
+        _statOn = on;
+        StatToggleButton.Content = on ? "关闭统计" : "打开统计";
+    }
+
+    private async void ReadStatistics_Click(object sender, RoutedEventArgs e) => await RunUiAsync(ReadStatisticsCoreAsync);
+
+    // 统计覆盖「测量项」里所有已打开的项目，所以这里按行逐项读，不再需要单选某项/某个源。
+    private async Task ReadStatisticsCoreAsync()
+    {
+        var scope = RequireScope();
+        await Task.Run(() => scope.Query("*OPC?", 4000));
+        var disp = await Task.Run(() => scope.Query(":MEASure:STATistic:DISPlay?", 4000));
+        var state = StatToBool(disp);
+        if (state is bool isOn) SyncStatUi(isOn);
+        if (state == false)
+        {
+            // 查 ITEM? 会把统计显示自动打开，关着的时候不读数值。
+            StatResultText.Text = "统计已关闭（读数值会自动打开统计，故跳过）";
+            return;
+        }
+
+        var items = CaptureMeasureRows();
+        if (items.Count == 0)
+        {
+            StatResultText.Text = "没有测量项：统计只覆盖「测量项」里已打开的项目，请先添加。";
+            return;
+        }
+
+        var lines = new List<string>();
+        int valid = 0;
+        await Task.Run(() =>
+        {
+            foreach (var m in items)
+            {
+                var src = MeasSource(m.Source);
+                string Q(string type)
+                {
+                    try { return FmtNum(scope.Query($":MEASure:STATistic:ITEM? {type},{m.Item},{src}", 5000)); }
+                    catch { return "—"; }
+                }
+                var cur = Q("CURRent");
+                if (cur != "无效值" && cur != "—") valid++;
+                var shortSrc = src.Replace("CHAN", "CH");
+                lines.Add($"{m.Item}·{shortSrc}  当前 {cur} | 最大 {Q("MAXimum")} 最小 {Q("MINimum")} " +
+                          $"平均 {Q("AVERages")} σ {Q("DEViation")} n={Q("CNT")}");
+            }
+        });
+        var text = string.Join(Environment.NewLine, lines);
+        if (valid == 0)
+            text += Environment.NewLine + "（这些测量项在仪器上没打开，统计读不到值；先点「读取全部」或应用测量方案）";
+        StatResultText.Text = text;
+    }
+
+    // ---------------- 测量项列表（可增删，≤10） ----------------
+
+    private sealed class MeasureRowUi
+    {
+        public Grid Root = null!;
+        public ComboBox Item = null!;
+        public ComboBox Source = null!;
+        public TextBlock Value = null!;
+    }
+
+    private void AddMeasureItem_Click(object sender, RoutedEventArgs e) => AddMeasureItemRow(null);
+
+    private void AddMeasureItemRow(MeasurePreset? seed)
+    {
+        if (_measureRows.Count >= 10)
+        {
+            MessageBox.Show(this, "最多 10 个测量项（示波器 ITEM1–ITEM10 上限，见手册 2-106）");
+            return;
+        }
+
+        var labels = new List<string>();
+        foreach (var e in MeasureCatalog.All) labels.Add(e.Label);
+
+        var item = new ComboBox { ItemsSource = labels, Height = 30, VerticalContentAlignment = VerticalAlignment.Center };
+        int idx = 0;
+        if (seed != null)
+        {
+            for (int i = 0; i < MeasureCatalog.All.Count; i++)
+                if (string.Equals(MeasureCatalog.All[i].Token, seed.Item, StringComparison.OrdinalIgnoreCase)) { idx = i; break; }
+        }
+        item.SelectedIndex = idx;
+
+        var src = new ComboBox { Width = 84, Height = 30, Margin = new Thickness(8, 0, 0, 0) };
+        foreach (var s in new[] { "CH1", "CH2", "CH3", "CH4", "MATH1" })
+            src.Items.Add(new ComboBoxItem { Content = s });
+        SetComboText(src, SourceDisplay(seed?.Source));
+        UiHelpers.AutoSizeCombo(item);
+        UiHelpers.AutoSizeCombo(src);
+
+        var val = new TextBlock
+        {
+            Text = "—",
+            Width = UiTokens.D("W_MeasureValue", 118),
+            TextAlignment = TextAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(8, 0, 8, 0),
+            FontFamily = new FontFamily("Consolas, Microsoft YaHei UI"),
+            FontSize = 13,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(Color.FromRgb(0x1D, 0x4E, 0xD8))
+        };
+
+        var del = new Button { Content = "✕", Width = UiTokens.D("W_MeasureBtn", 30), MinWidth = UiTokens.D("W_MeasureBtn", 30), Padding = new Thickness(0), ToolTip = "删除该测量项" };
+        var up = new Button
+        {
+            Content = "↑", Width = UiTokens.D("W_MeasureMove", 26), MinWidth = UiTokens.D("W_MeasureMove", 26), Padding = new Thickness(0),
+            Margin = new Thickness(0, 0, 4, 0), ToolTip = "上移（顺序 = 示波器 ITEM 槽位，从屏幕左到右）"
+        };
+        var down = new Button
+        {
+            Content = "↓", Width = UiTokens.D("W_MeasureMove", 26), MinWidth = UiTokens.D("W_MeasureMove", 26), Padding = new Thickness(0),
+            Margin = new Thickness(0, 0, 4, 0), ToolTip = "下移（顺序 = 示波器 ITEM 槽位，从屏幕左到右）"
+        };
+        // 行首拖动把手：测量行大部分宽度是下拉框，用把手拖动最稳。
+        var grip = new TextBlock
+        {
+            Text = "⋮⋮",
+            Width = UiTokens.D("W_MeasureGrip", 18),
+            Cursor = Cursors.SizeAll,
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Foreground = new SolidColorBrush(Color.FromRgb(0x8A, 0x99, 0xAE)),
+            ToolTip = "按住拖动可调整顺序"
+        };
+
+        var root = new Grid { Margin = new Thickness(0, 0, 0, 6) };
+        root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(UiTokens.D("W_MeasureValue", 118)) });
+        root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(grip, 0);
+        Grid.SetColumn(item, 1);
+        Grid.SetColumn(src, 2);
+        Grid.SetColumn(val, 3);
+        Grid.SetColumn(up, 4);
+        Grid.SetColumn(down, 5);
+        Grid.SetColumn(del, 6); del.HorizontalAlignment = HorizontalAlignment.Right;
+        root.Children.Add(grip);
+        root.Children.Add(item);
+        root.Children.Add(src);
+        root.Children.Add(val);
+        root.Children.Add(up);
+        root.Children.Add(down);
+        root.Children.Add(del);
+
+        var row = new MeasureRowUi { Root = root, Item = item, Source = src, Value = val };
+        del.Click += (_, _) =>
+        {
+            MeasureItemsPanel.Children.Remove(root);
+            _measureRows.Remove(row);
+            UpdateMeasureCount();
+        };
+        up.Click += async (_, _) =>
+        {
+            int i = _measureRows.IndexOf(row);
+            if (i <= 0) return;
+            MoveMeasureRow(row, _measureRows[i - 1]);
+            await SyncMeasureOrderAsync();
+        };
+        down.Click += async (_, _) =>
+        {
+            int i = _measureRows.IndexOf(row);
+            if (i < 0 || i >= _measureRows.Count - 1) return;
+            MoveMeasureRowAt(row, i + 1);
+            await SyncMeasureOrderAsync();
+        };
+
+        // 拖动排序：界面从上到下 = 示波器 ITEM1..ITEM10 从屏幕左到右。
+        // 松手后如果示波器在线，顺手按新顺序把测量项重新写进槽位，保证两边顺序一致。
+        root.AllowDrop = true;
+        Point? dragStart = null;
+        grip.PreviewMouseLeftButtonDown += (_, ev) => dragStart = ev.GetPosition(root);
+        root.PreviewMouseLeftButtonDown += (_, ev) =>
+        {
+            if (ev.OriginalSource is TextBoxBase or ComboBox or Button) { dragStart = null; return; }
+            dragStart = ev.GetPosition(root);
+        };
+        root.PreviewMouseMove += (_, ev) =>
+        {
+            if (dragStart == null || ev.LeftButton != MouseButtonState.Pressed) return;
+            var p = ev.GetPosition(root);
+            if (Math.Abs(p.Y - dragStart.Value.Y) < 6 && Math.Abs(p.X - dragStart.Value.X) < 6) return;
+            dragStart = null;
+            DragDrop.DoDragDrop(root, row, DragDropEffects.Move);
+        };
+        root.DragOver += (_, ev) =>
+        {
+            if (ev.Data.GetDataPresent(typeof(MeasureRowUi))) { ev.Effects = DragDropEffects.Move; }
+                root.Opacity = 0.55;
+        };
+        root.DragLeave += (_, _) => root.Opacity = 1.0;
+        root.Drop += async (_, ev) =>
+        {
+            root.Opacity = 1.0;
+            if (ev.Data.GetData(typeof(MeasureRowUi)) is not MeasureRowUi src2 || ReferenceEquals(src2, row)) return;
+            MoveMeasureRow(src2, row);
+            await SyncMeasureOrderAsync();
+        };
+
+        MeasureItemsPanel.Children.Add(root);
+        _measureRows.Add(row);
+        UpdateMeasureCount();
+    }
+
+    private void UpdateMeasureCount() => MeasureCountText.Text = $"{_measureRows.Count} / 10";
+
+    // 把 src 行移动到 target 行的位置（拖动排序后列表与面板同步）。
+    private void MoveMeasureRow(MeasureRowUi src, MeasureRowUi target)
+    {
+        int from = _measureRows.IndexOf(src);
+        int to = _measureRows.IndexOf(target);
+        if (from < 0 || to < 0 || from == to) return;
+        MoveMeasureRowAt(src, to);
+    }
+
+    private void MoveMeasureRowAt(MeasureRowUi row, int to)
+    {
+        int from = _measureRows.IndexOf(row);
+        if (from < 0) return;
+        to = Math.Clamp(to, 0, _measureRows.Count - 1);
+        if (from == to) return;
+        _measureRows.RemoveAt(from);
+        _measureRows.Insert(to, row);
+        MeasureItemsPanel.Children.Remove(row.Root);
+        MeasureItemsPanel.Children.Insert(to, row.Root);
+        UpdateMeasureCount();
+    }
+
+    // 顺序变化后按新顺序重写示波器测量槽位：界面第 1 行 = 屏幕最左的 ITEM1。
+    private async Task SyncMeasureOrderAsync()
+    {
+        var items = CaptureMeasureRows();
+        if (_scope?.IsConnected != true)
+        {
+            Log($"测量项顺序已调整（{items.Count} 项）：界面从上到下 = 示波器从左到右；连接后点「读取全部」按新顺序下发");
+            return;
+        }
+        await RunUiAsync(async () =>
+        {
+            var scope = RequireScope();
+            await Task.Run(() =>
+            {
+                scope.Write(":MEASure:CLEar ALL");
+                // 仪器侧 ITEM1..ITEM10 在屏幕上是**从右往左**排的（12-11 实测：直接按列表顺序写会左右相反）。
+                // 所以倒着写：界面第 1 行落到最后打开的槽位，屏幕从左到右才与界面从上到下一致。
+                int n = 0;
+                for (int i = items.Count - 1; i >= 0 && n < 10; i--)
+                {
+                    var m = items[i];
+                    var srcA = MeasSource(m.Source);
+                    var cmd = MeasureCatalog.IsDual(m.Item)
+                        ? $":MEASure:ITEM {m.Item},{srcA},{MeasSource(string.IsNullOrWhiteSpace(m.SourceB) ? "CH2" : m.SourceB)}"
+                        : $":MEASure:ITEM {m.Item},{srcA}";
+                    scope.Write(cmd);
+                    n++;
+                }
+            });
+            Log($"测量项顺序已下发 {items.Count} 项（屏幕从左到右 = 界面从上到下）");
+        }, "测量项顺序已同步到示波器");
+    }
+
+    private static string SourceDisplay(string? src)
+    {
+        var s = (src ?? "").Trim();
+        if (s.StartsWith("MATH", StringComparison.OrdinalIgnoreCase)) return "MATH1";
+        foreach (var c in s) if (c >= '1' && c <= '4') return "CH" + c;
+        return "CH1";
+    }
+
+    private static string SourceScpi(string disp)
+    {
+        var s = (disp ?? "").Trim();
+        if (s.StartsWith("MATH", StringComparison.OrdinalIgnoreCase)) return "MATH1";
+        return ChanName(s);
+    }
+
+    private async void ReadAllMeasures_Click(object sender, RoutedEventArgs e)
+    {
+        await RunUiAsync(async () =>
+        {
+            var scope = RequireScope();
+            if (_measureRows.Count == 0) { Log("没有测量项可读取"); return; }
+            foreach (var row in _measureRows)
+            {
+                var token = MeasureCatalog.All[row.Item.SelectedIndex].Token;
+                var srcScpi = SourceScpi(ComboText(row.Source));
+                try
+                {
+                    var val = await Task.Run(() => scope.Query($":MEAS:ITEM? {token},{srcScpi}", 8000));
+                    row.Value.Text = FmtNum(val);
+                }
+                catch (Exception ex)
+                {
+                    row.Value.Text = "错误";
+                    Log($"测量 {token} {ComboText(row.Source)} 失败: {ex.Message}");
+                }
+            }
+            Log($"已读取 {_measureRows.Count} 个测量项");
+        });
+    }
+
+    // ---------------- 测量方案（测量项集合） ----------------
+
+    private void RefreshMeasurePresetCombo(string? select = null)
+    {
+        var keep = select ?? ComboText(MeasurePresetSelectBox);
+        MeasurePresetSelectBox.Items.Clear();
+        foreach (var s in _measureSets)
+            MeasurePresetSelectBox.Items.Add(new ComboBoxItem { Content = s.Name });
+        if (!string.IsNullOrEmpty(keep))
+        {
+            foreach (ComboBoxItem it in MeasurePresetSelectBox.Items)
+            {
+                if (string.Equals(it.Content?.ToString(), keep, StringComparison.OrdinalIgnoreCase))
+                {
+                    MeasurePresetSelectBox.SelectedItem = it;
+                    break;
+                }
+            }
+        }
+        if (MeasurePresetSelectBox.SelectedIndex < 0 && MeasurePresetSelectBox.Items.Count > 0)
+            MeasurePresetSelectBox.SelectedIndex = 0;
+    }
+
+    private MeasureSet? SelectedMeasureSet()
+    {
+        var idx = MeasurePresetSelectBox.SelectedIndex;
+        return idx >= 0 && idx < _measureSets.Count ? _measureSets[idx] : null;
+    }
+
+    private List<MeasurePreset> CaptureMeasureRows()
+    {
+        var list = new List<MeasurePreset>();
+        foreach (var row in _measureRows)
+        {
+            var token = MeasureCatalog.All[row.Item.SelectedIndex].Token;
+            list.Add(new MeasurePreset { Item = token, Source = SourceScpi(ComboText(row.Source)), SourceB = "" });
+        }
+        return list;
+    }
+
+    private void LoadMeasureRows(List<MeasurePreset> items)
+    {
+        foreach (var row in _measureRows.ToArray())
+            MeasureItemsPanel.Children.Remove(row.Root);
+        _measureRows.Clear();
+        foreach (var m in items) AddMeasureItemRow(m);
+        UpdateMeasureCount();
+    }
+
+    private void ApplyMeasureSet_Click(object sender, RoutedEventArgs e)
+    {
+        var set = SelectedMeasureSet();
+        if (set == null) { MessageBox.Show(this, "请先选择一套测量方案（或先「存为方案」）。"); return; }
+        LoadMeasureRows(set.Items);
+        Log($"已加载测量方案「{set.Name}」（{set.Items.Count} 项）");
+        ReadAllMeasures_Click(sender, e);
+    }
+
+    private void SaveMeasureSetCurrent_Click(object sender, RoutedEventArgs e)
+    {
+        var set = SelectedMeasureSet();
+        if (set == null) { NewMeasureSet_Click(sender, e); return; }
+        if (MessageBox.Show(this, $"用当前测量项覆盖方案「{set.Name}」？", "确认覆盖",
+                MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK)
+            return;
+        set.Items = CaptureMeasureRows();
+        MeasurePresetStore.Save(_measureSets);
+        RefreshMeasurePresetCombo(set.Name);
+        Log($"已保存测量方案「{set.Name}」（{set.Items.Count} 项）");
+    }
+
+    private void NewMeasureSet_Click(object sender, RoutedEventArgs e)
+    {
+        if (_measureRows.Count == 0) { MessageBox.Show(this, "请先在上方添加至少一个测量项。"); return; }
+        int i = _measureSets.Count + 1;
+        string name;
+        do { name = "测量方案" + i; i++; } while (_measureSets.Exists(s => s.Name == name));
+        _measureSets.Add(new MeasureSet { Name = name, Items = CaptureMeasureRows() });
+        MeasurePresetStore.Save(_measureSets);
+        RefreshMeasurePresetCombo(name);
+        Log($"新建测量方案「{name}」（{_measureRows.Count} 项）");
+    }
+
+    private void DeleteMeasureSet_Click(object sender, RoutedEventArgs e)
+    {
+        var set = SelectedMeasureSet();
+        if (set == null) return;
+        if (MessageBox.Show(this, $"删除测量方案「{set.Name}」？", "确认删除",
+                MessageBoxButton.OKCancel, MessageBoxImage.Warning) != MessageBoxResult.OK)
+            return;
+        _measureSets.Remove(set);
+        MeasurePresetStore.Save(_measureSets);
+        RefreshMeasurePresetCombo();
+        Log($"已删除测量方案「{set.Name}」");
+    }
+
+    private async void ReadDvm_Click(object sender, RoutedEventArgs e)
+    {
+        await RunUiAsync(async () =>
+        {
+            var scope = RequireScope();
+            var src = ComboText(DvmSourceBox);
+            var mode = ComboText(DvmModeBox);
+            var val = await Task.Run(() =>
+            {
+                scope.Write(":DVM:ENAB ON");
+                scope.Write(":DVM:SOUR " + src);
+                scope.Write(":DVM:MODE " + mode);
+                return scope.Query(":DVM:CURR?", 8000);
+            });
+            DvmCounterText.Text = $"DVM {src} {mode} = {FmtNum(val)} V";
+            Log(DvmCounterText.Text);
+        });
+    }
+
+    private async void ReadCounter_Click(object sender, RoutedEventArgs e)
+    {
+        await RunUiAsync(async () =>
+        {
+            var scope = RequireScope();
+            var src = ComboText(CounterSourceBox);
+            var val = await Task.Run(() =>
+            {
+                scope.Write(":COUNTER:ENAB ON");
+                scope.Write(":COUNTER:SOUR " + src);
+                scope.Write(":COUNTER:MODE FREQ");
+                scope.Write(":COUNTER:NDIG 6");
+                return scope.Query(":COUNTER:CURR?", 8000);
+            });
+            DvmCounterText.Text = $"COUNTER {src} = {FmtNum(val)} Hz";
+            Log(DvmCounterText.Text);
+        });
+    }
+
+    // 回读所有 MATH 行的设置（连接示波器 / 写入后统一刷新）。
+    private async Task ReadMathCoreAsync()
+    {
+        foreach (var r in _chanRows)
+        {
+            if (!r.IsMath) continue;
+            try { await ReadMathRowAsync(r); } catch { }
+        }
+    }
+
+    private static double ComputeWaveVpp(ScopeClient scope, string source)
+    {
+        scope.Write($":WAV:SOUR {source}");
+        scope.Write(":WAV:MODE NORM");
+        scope.Write(":WAV:FORM BYTE");
+        scope.Write(":WAV:POIN 1000");
+        var pre = scope.Query(":WAV:PRE?");
+        var vals = pre.Split(',').Select(s => TryNum(s, out var v) ? v : 0).ToArray();
+        if (vals.Length < 9)
+            return 0;
+        int points = Math.Min((int)vals[2], 1000);
+        double xinc = vals[4], yinc = vals[7], yorig = vals[8], yref = vals[9];
+        _ = xinc;
+        var raw = scope.QueryBinary(":WAV:DATA?");
+        double max = double.MinValue, min = double.MaxValue;
+        for (int i = 0; i < points && i < raw.Length; i++)
+        {
+            double v = (raw[i] - yorig - yref) * yinc;
+            if (v > max) max = v;
+            if (v < min) min = v;
+        }
+        return max - min;
+    }
+
+    private bool _selfCalRunning;
+
+    private async void SelfCal_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selfCalRunning)
+        {
+            MessageBox.Show(this, "自校正正在执行，请等待完成");
+            return;
+        }
+        if (SelfCalAllowCheck.IsChecked != true)
+        {
+            MessageBox.Show(this, "请先勾选“允许执行自校正”");
+            return;
+        }
+        if (MessageBox.Show(this, "请先断开所有通道！实测约 17 分钟，期间请勿操作仪器。是否继续？", "自校正",
+                MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+            return;
+        _selfCalRunning = true;
+        try
+        {
+            await RunUiAsync(async () =>
+            {
+                var scope = RequireScope();
+                // 实测校准约 17 分钟；这里允许用户配置上限（分钟）
+                var maxMinutes = Math.Max(5, int.TryParse(SelfCalWaitBox.Text, out var w) ? w : 30);
+                var snapshot = await SnapshotAsync();
+                SelfCalStatusText.Text = "自校正中…";
+                Log("自校正: 发送面板按键 UTILITY → 系统 → 自校正 → 开始");
+                await Task.Run(() =>
+                {
+                    for (int i = 0; i < 3; i++)
+                    {
+                        scope.Write(":SYST:KEY:PRESs BACK");
+                        Thread.Sleep(200);
+                    }
+                    scope.Write(":SYST:KEY:PRESs UTILity");
+                    Thread.Sleep(1200);
+                    scope.Write(":SYST:KEY:PRESs F6");
+                    Thread.Sleep(1200);
+                    scope.Write(":SYST:KEY:PRESs F7");
+                    Thread.Sleep(1500);
+                    scope.Write(":SYST:KEY:PRESs F1");
+                });
+                Log($"自校正运行中，静默轮询等待（最长 {maxMinutes} 分钟）。期间请勿操作仪器。");
+                // 校准期间 TRIG:STAT? 超时、*IDN? 正常；TRIG:STAT 恢复响应 = 完成
+                var deadline = DateTime.UtcNow.AddMinutes(maxMinutes);
+                bool done = false;
+                while (DateTime.UtcNow < deadline)
+                {
+                    await Task.Delay(20000);
+                    try
+                    {
+                        var r = await Task.Run(() => scope.Query(":TRIG:STAT?", 6000));
+                        if (!string.IsNullOrWhiteSpace(r))
+                        {
+                            done = true;
+                            Log("自校正: TRIG:STAT 恢复响应（" + r.Trim() + "），校准结束");
+                            break;
+                        }
+                    }
+                    catch
+                    {
+                        // 校准期间超时是预期行为，继续等待
+                    }
+                }
+                if (!done)
+                {
+                    SelfCalStatusText.Text = "自校正超时";
+                    Log("自校正超时，请检查示波器屏幕上的进度");
+                    throw new TimeoutException("自校正超过 " + maxMinutes + " 分钟未完成");
+                }
+                await Task.Run(() =>
+                {
+                    scope.Write(":SYST:KEY:PRESs F2");
+                    Thread.Sleep(600);
+                    scope.Write(":SYST:KEY:PRESs BACK");
+                });
+                await RestoreAsync(snapshot);
+                SelfCalStatusText.Text = "自校正完成，设置已恢复";
+                Log("自校正完成，设置已恢复");
+                System.Media.SystemSounds.Asterisk.Play();
+                try { Console.Beep(1200, 300); } catch { }
+            });
+        }
+        finally
+        {
+            _selfCalRunning = false;
+        }
+    }
+
+    private async Task<Dictionary<string, string>> SnapshotAsync()
+    {
+        var scope = RequireScope();
+        return await Task.Run(() =>
+        {
+            var d = new Dictionary<string, string>();
+            for (int ch = 1; ch <= 4; ch++)
+            {
+                d[$"CH{ch}:DISP"] = scope.Query($":CHAN{ch}:DISP?");
+                d[$"CH{ch}:SCAL"] = scope.Query($":CHAN{ch}:SCAL?");
+                d[$"CH{ch}:OFFS"] = scope.Query($":CHAN{ch}:OFFS?");
+                d[$"CH{ch}:BWL"] = scope.Query($":CHAN{ch}:BWL?");
+                d[$"CH{ch}:COUP"] = scope.Query($":CHAN{ch}:COUP?");
+                d[$"CH{ch}:PROB"] = scope.Query($":CHAN{ch}:PROB?");
+                d[$"CH{ch}:INV"] = scope.Query($":CHAN{ch}:INV?");
+            }
+            d["TIM:SCAL"] = scope.Query(":TIM:SCAL?");
+            d["TIM:OFFS"] = scope.Query(":TIM:OFFS?");
+            d["TRIG:SOUR"] = scope.Query(":TRIG:EDGE:SOUR?");
+            d["TRIG:SLOPE"] = scope.Query(":TRIG:EDGE:SLOPE?");
+            d["TRIG:LEV"] = scope.Query(":TRIG:EDGE:LEV?");
+            d["ACQ:TYPE"] = scope.Query(":ACQ:TYPE?");
+            d["ACQ:MDEP"] = scope.Query(":ACQ:MDEP?");
+            d["MATH1:DISP"] = scope.Query(":MATH1:DISP?");
+            d["MATH1:OPER"] = scope.Query(":MATH1:OPER?");
+            d["MATH1:SOUR1"] = scope.Query(":MATH1:SOUR1?");
+            d["MATH1:SOUR2"] = scope.Query(":MATH1:SOUR2?");
+            d["MATH1:SCAL"] = scope.Query(":MATH1:SCAL?");
+            d["MATH1:OFFS"] = scope.Query(":MATH1:OFFS?");
+            d["MATH1:INV"] = scope.Query(":MATH1:INVert?");
+            if (_dg?.IsOpen == true)
+            {
+                var g = _dg.ReadAll();
+                d["DG:FREQ"] = Inv(g.freq);
+                d["DG:VPP"] = Inv(g.vpp);
+                d["DG:OFFS"] = Inv(g.offset);
+                d["DG:PHAS"] = Inv(g.phase);
+                d["DG:OUT"] = g.output ? "ON" : "OFF";
+            }
+            return d;
+        });
+    }
+
+    private async Task RestoreAsync(Dictionary<string, string> d)
+    {
+        var scope = RequireScope();
+        _restoringSettings = true;
+        await Task.Run(() =>
+        {
+            for (int ch = 1; ch <= 4; ch++)
+            {
+                scope.Write($":CHAN{ch}:DISP {d[$"CH{ch}:DISP"]}");
+                scope.Write($":CHAN{ch}:SCAL {d[$"CH{ch}:SCAL"]}");
+                scope.Write($":CHAN{ch}:OFFS {d[$"CH{ch}:OFFS"]}");
+                scope.Write($":CHAN{ch}:BWL {d[$"CH{ch}:BWL"]}");
+                scope.Write($":CHAN{ch}:COUP {d[$"CH{ch}:COUP"]}");
+                scope.Write($":CHAN{ch}:PROB {d[$"CH{ch}:PROB"]}");
+                scope.Write($":CHAN{ch}:INV {d[$"CH{ch}:INV"]}");
+            }
+            scope.Write(":TIM:SCAL " + d["TIM:SCAL"]);
+            scope.Write(":TIM:OFFS " + d["TIM:OFFS"]);
+            scope.Write(":TRIG:EDGE:SOUR " + d["TRIG:SOUR"]);
+            scope.Write(":TRIG:EDGE:SLOPE " + d["TRIG:SLOPE"]);
+            scope.Write(":TRIG:EDGE:LEV " + d["TRIG:LEV"]);
+            scope.Write(":RUN");
+            scope.Write(":ACQ:TYPE " + (d["ACQ:TYPE"] == "NORM" ? "NORMal" : d["ACQ:TYPE"] == "HRES" ? "HRESolution" : d["ACQ:TYPE"] == "AVER" ? "AVERages" : "PEAK"));
+            scope.Write(":ACQ:MDEP " + d["ACQ:MDEP"]);
+        });
+
+        // MATH 恢复走统一的收敛循环（OPER 后示波器会异步重设挡位/偏移，只 Sleep 不够可靠）。
+        if (d.TryGetValue("MATH1:OPER", out var mOper) && !string.IsNullOrWhiteSpace(mOper))
+        {
+            bool mEn = d.TryGetValue("MATH1:DISP", out var mDisp) && (mDisp.Trim() == "1" || mDisp.Trim().Equals("ON", StringComparison.OrdinalIgnoreCase));
+            string mA = d.TryGetValue("MATH1:SOUR1", out var s1) ? s1 : "CHAN1";
+            string mB = d.TryGetValue("MATH1:SOUR2", out var s2) ? s2 : "CHAN2";
+            double mScale = d.TryGetValue("MATH1:SCAL", out var sc) && TryNum(sc, out var gs) ? gs : 0;
+            double mOffs = d.TryGetValue("MATH1:OFFS", out var of) && TryNum(of, out var go) ? go : 0;
+            bool mInv = d.TryGetValue("MATH1:INV", out var miv) && (miv.Trim() == "1" || miv.Trim().Equals("ON", StringComparison.OrdinalIgnoreCase));
+            if (mScale > 0)
+                await ApplyMathCoreAsync(1, mEn, mOper, mA, mB, mScale, mOffs, mInv);
+        }
+        if (_dg?.IsOpen == true && d.ContainsKey("DG:FREQ"))
+        {
+            await Task.Run(() =>
+            {
+                var freq = TryNum(d["DG:FREQ"], out var f) ? f : 10;
+                var vpp = TryNum(d["DG:VPP"], out var v) ? v : 1;
+                var offs = TryNum(d["DG:OFFS"], out var o) ? o : 0;
+                var phas = TryNum(d["DG:PHAS"], out var p) ? p : 0;
+                _dg.SetSine(freq, vpp, offs, phas);
+                _dg.SetOutput(d["DG:OUT"] == "ON");
+            });
+        }
+        _restoringSettings = false;
+        await ReadChannelsCoreAsync();
+        await ReadScopeStatusCoreAsync();
+        await ReadMathCoreAsync();
+    }
+
+    // ---------------- Remote ----------------
+
+    private void StartRemoteServer()
+    {
+        try
+        {
+            _remote?.Dispose();
+            var html = Path.Combine(AppContext.BaseDirectory, "Remote", "mobile.html");
+            _remote = new RemoteServer(_settings.RemotePort, html, HandleRemoteAsync);
+            _remote.Start();
+            RemoteUrlText.Text = _remote.Url + "/mobile";
+            RemoteStatusText.Text = "服务已启动: " + RemoteUrlText.Text;
+            UpdateHeader();
+            Log("手机服务已启动: " + RemoteUrlText.Text);
+        }
+        catch (Exception ex)
+        {
+            RemoteStatusText.Text = "启动失败: " + ex.Message;
+            Log("手机服务启动失败: " + ex.Message);
+            UpdateHeader();
+        }
+    }
+
+    private void StartRemote_Click(object sender, RoutedEventArgs e) => StartRemoteServer();
+
+    private void StopRemote_Click(object sender, RoutedEventArgs e)
+    {
+        _remote?.Dispose();
+        _remote = null;
+        RemoteStatusText.Text = "服务已停止";
+        UpdateHeader();
+    }
+
+    private void CopyRemoteUrl_Click(object sender, RoutedEventArgs e)
+    {
+        try { Clipboard.SetText(RemoteUrlText.Text); } catch { }
+    }
+
+    private async Task<JsonObject> HandleRemoteAsync(JsonObject cmd)
+    {
+        try
+        {
+            return await Dispatcher.InvokeAsync(async () =>
+            {
+                try
+                {
+                    return await HandleRemoteCoreAsync(cmd);
+                }
+                catch (Exception ex)
+                {
+                    Log("远程命令失败: " + ex.Message);
+                    return new JsonObject { ["ok"] = false, ["error"] = ex.Message };
+                }
+            }).Task.Unwrap();
+        }
+        catch (Exception ex)
+        {
+            // Dispatcher 已关闭等极端情况也不能把异常冒到 HTTP 服务线程。
+            App.WriteDiagnostic(ex.Message, "HandleRemoteAsync");
+            return new JsonObject { ["ok"] = false, ["error"] = ex.Message };
+        }
+    }
+
+    private async Task<JsonObject> HandleRemoteCoreAsync(JsonObject cmd)
+    {
+        var action = cmd["action"]?.GetValue<string>() ?? "status";
+        switch (action)
+        {
+            case "status":
+                break;
+            case "channel":
+            {
+                int ch = cmd["channel"]?.GetValue<int>() ?? 1;
+                var bw = cmd["bw"]?.GetValue<string>();
+                double? scale = cmd["scale"]?.GetValue<double>();
+                double? offset = cmd["offset"]?.GetValue<double>();
+                bool? en = cmd["enabled"]?.GetValue<bool>();
+                await ApplyChannelCoreAsync(ch, en, bw, scale, offset);
+                await ReadChannelsCoreAsync();
+                break;
+            }
+            case "channels":
+            {
+                var bw = cmd["bw"]?.GetValue<string>();
+                double? scale = cmd["scale"]?.GetValue<double>();
+                double? offset = cmd["offset"]?.GetValue<double>();
+                for (int ch = 1; ch <= 4; ch++)
+                    await ApplyChannelCoreAsync(ch, null, bw, scale, offset);
+                await ReadChannelsCoreAsync();
+                break;
+            }
+            case "timebase":
+            {
+                var seconds = cmd["seconds"]?.GetValue<double>() ?? 0.05;
+                await SetTimebaseCoreAsync(seconds);
+                break;
+            }
+            case "timebase_nudge":
+            {
+                var steps = cmd["steps"]?.GetValue<int>() ?? 1;
+                await NudgeTimebaseCoreAsync(steps);
+                break;
+            }
+            case "acquisition":
+            {
+                await ApplyAcquisitionCoreAsync(cmd["mode"]?.GetValue<string>() ?? "NORM", cmd["depth"]?.GetValue<string>() ?? "AUTO");
+                break;
+            }
+            case "trigger":
+            {
+                await ApplyTriggerCoreAsync(cmd["source"]?.GetValue<string>() ?? "CH4", cmd["edge"]?.GetValue<string>() ?? "POS", cmd["level"]?.GetValue<double>() ?? 0);
+                break;
+            }
+            case "single":
+            {
+                var st = await ArmSingleCoreAsync("CH4", cmd["edge"]?.GetValue<string>() ?? "POS", cmd["level"]?.GetValue<double>() ?? 0);
+                StartSingleWatcher();
+                return BuildStatus(new JsonObject { ["trigger_status"] = st });
+            }
+            case "reset_capture":
+            {
+                var esp = new EspClient(EspIpBox.Text.Trim());
+                var status = await ArmSingleCoreAsync("CH4", cmd["edge"]?.GetValue<string>() ?? "POS", cmd["level"]?.GetValue<double>() ?? 0);
+                if (status != "WAIT") throw new InvalidOperationException("单次未进入 WAIT: " + status);
+                var count = Math.Max(1, cmd["count"]?.GetValue<int>() ?? 1);
+                var interval = Math.Max(20, cmd["interval_ms"]?.GetValue<int>() ?? 200);
+                var pulse = cmd["pulse"]?.GetValue<string>() ?? "P 10 1";
+                await Task.Run(() =>
+                {
+                    esp.Command("2");
+                    for (int i = 0; i < count; i++)
+                    {
+                        esp.Command(pulse, waitForPulse: true);
+                        if (i < count - 1) Thread.Sleep(interval);
+                    }
+                });
+                var end = DateTime.UtcNow.AddSeconds(15);
+                var final = "";
+                while (DateTime.UtcNow < end)
+                {
+                    final = await Task.Run(() => RequireScope().Query(":TRIG:STAT?"));
+                    if (final == "STOP") break;
+                    await Task.Delay(200);
+                }
+                await Task.Run(() => RequireScope().Write(":TRIG:EDGE:SOUR CHAN3"));
+                SetComboText(TrigSourceBox, "CH3");
+                return BuildStatus(new JsonObject { ["trigger_status"] = final + " / source CH3" });
+            }
+            case "generator":
+            {
+                var dg = RequireDg();
+                var mode = cmd["mode"]?.GetValue<string>() ?? "amp";
+                if (mode == "hl")
+                    await Task.Run(() => dg.SetHighLow(cmd["high"]?.GetValue<double>() ?? 0.75, cmd["low"]?.GetValue<double>() ?? 0.25, cmd["phase"]?.GetValue<double>() ?? 0));
+                else
+                    await Task.Run(() => dg.SetSine(cmd["frequency"]?.GetValue<double>() ?? 10, cmd["vpp"]?.GetValue<double>() ?? 1, cmd["offset"]?.GetValue<double>() ?? 0, cmd["phase"]?.GetValue<double>() ?? 0));
+                await Task.Run(() => dg.SetOutput(cmd["output"]?.GetValue<bool>() ?? false));
+                await ReadDgStatusCoreAsync();
+                break;
+            }
+            case "save":
+            {
+                var prefix = cmd["prefix"]?.GetValue<string>() ?? "";
+                var dir = cmd["directory"]?.GetValue<string>() ?? "";
+                if (!string.IsNullOrWhiteSpace(dir))
+                {
+                    SaveDirBox.Text = dir;
+                    _settings.SaveDirectory = dir;
+                }
+                if (string.IsNullOrWhiteSpace(prefix))
+                {
+                    prefix = BuildPrefix();
+                    SavePrefixBox.Text = prefix;
+                }
+                await SaveToPrefixCoreAsync(prefix, cmd["waveform"]?.GetValue<bool>() ?? true);
+                break;
+            }
+            case "self_cal":
+            {
+                if (SelfCalAllowCheck.IsChecked != true) throw new InvalidOperationException("自校正未允许");
+                await SelfCalCoreAsync(cmd["wait_seconds"]?.GetValue<int>() ?? 60);
+                break;
+            }
+            default:
+                throw new InvalidOperationException("未知命令: " + action);
+        }
+        return BuildStatus(new JsonObject());
+    }
+
+    private JsonObject BuildStatus(JsonObject? extra)
+    {
+        var obj = new JsonObject
+        {
+            ["scope_connected"] = _scope?.IsConnected == true,
+            ["dg_connected"] = _dg?.IsOpen == true,
+            ["device_text"] = $"示波器: {(_scope?.IsConnected == true ? _scope.Host : "未连接")}   信号源: {(_dg?.IsOpen == true ? "在线" : "未连接")}",
+            ["remote_url"] = RemoteUrlText.Text,
+            ["save_prefix"] = SavePrefixBox.Text,
+        };
+        if (_scope?.IsConnected == true)
+        {
+            try
+            {
+                obj["scope_status"] = $"时基 {_scope.Query(":TIM:SCAL?")} s/div";
+                obj["trigger_status"] = _scope.Query(":TRIG:STAT?");
+            }
+            catch { }
+        }
+        if (_dg?.IsOpen == true)
+        {
+            try
+            {
+                var g = _dg.ReadAll();
+                obj["generator_status"] = $"F={g.freq:G6} Hz, Vpp={g.vpp:G6}, Off={g.offset:G6}, Ph={g.phase:G6}, Out={(g.output ? "ON" : "OFF")}";
+            }
+            catch { }
+        }
+        if (extra != null)
+            foreach (var kv in extra)
+                obj[kv.Key] = kv.Value?.DeepClone();
+        return obj;
+    }
+
+    private async Task SelfCalCoreAsync(int waitSeconds)
+    {
+        var scope = RequireScope();
+        var snapshot = await SnapshotAsync();
+        await Task.Run(() =>
+        {
+            for (int i = 0; i < 3; i++) { scope.Write(":SYST:KEY:PRESs BACK"); Thread.Sleep(150); }
+            scope.Write(":SYST:KEY:PRESs UTILity"); Thread.Sleep(600);
+            scope.Write(":SYST:KEY:PRESs F6"); Thread.Sleep(500);
+            scope.Write(":SYST:KEY:PRESs F7"); Thread.Sleep(500);
+            scope.Write(":SYST:KEY:PRESs F1");
+        });
+        await Task.Delay(TimeSpan.FromSeconds(Math.Max(10, waitSeconds)));
+        await Task.Run(() => { scope.Write(":SYST:KEY:PRESs F2"); Thread.Sleep(300); scope.Write(":SYST:KEY:PRESs BACK"); });
+        await RestoreAsync(snapshot);
+        System.Media.SystemSounds.Asterisk.Play();
+    }
+}

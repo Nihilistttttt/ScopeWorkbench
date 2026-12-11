@@ -1,0 +1,656 @@
+<Window x:Class="ScopeWorkbench.Controls.SignalGeneratorWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ctrl="clr-namespace:ScopeWorkbench.Controls"
+        Title="信号发生器 · RIGOL DG4102" Height="780" Width="1020"
+        WindowStartupLocation="Manual" Background="#F5F7FB"
+        ShowActivated="False" ShowInTaskbar="False">
+    <Window.Resources>
+        <SolidColorBrush x:Key="T1" Color="#0F172A"/>
+        <SolidColorBrush x:Key="T2" Color="#475569"/>
+        <SolidColorBrush x:Key="T3" Color="#64748B"/>
+        <SolidColorBrush x:Key="Line" Color="#E2E8F0"/>
+        <SolidColorBrush x:Key="Field" Color="#F8FAFD"/>
+        <SolidColorBrush x:Key="Acc" Color="#2563EB"/>
+
+        <Style x:Key="Lbl" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{StaticResource T2}"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Margin" Value="0,0,6,0"/>
+        </Style>
+        <Style x:Key="Hint" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{StaticResource T3}"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style x:Key="Grp" TargetType="HeaderedContentControl">
+            <Setter Property="Margin" Value="0,0,0,10"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="HeaderedContentControl">
+                        <Border Background="White" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" Padding="12,10">
+                            <StackPanel>
+                                <TextBlock Text="{Binding Header, RelativeSource={RelativeSource TemplatedParent}}"
+                                           FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource T1}" Margin="0,0,0,8"/>
+                                <ContentPresenter/>
+                            </StackPanel>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="Btn" TargetType="Button">
+            <Setter Property="MinWidth" Value="76"/>
+            <Setter Property="Height" Value="30"/>
+            <Setter Property="Margin" Value="8,0,0,0"/>
+        </Style>
+        <Style x:Key="TinyNum" TargetType="TextBox">
+            <Setter Property="Width" Value="86"/>
+            <Setter Property="Height" Value="28"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="Margin" Value="0,0,8,0"/>
+        </Style>
+        <Style x:Key="Combo" TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
+            <Setter Property="Height" Value="28"/>
+            <Setter Property="Margin" Value="0,0,8,0"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+        </Style>
+    </Window.Resources>
+
+    <Grid Margin="14">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- 顶部：通道 + 状态 -->
+        <Grid Grid.Row="0" Margin="0,0,0,10">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <ComboBox x:Name="ChannelBox" Width="96" Style="{StaticResource Combo}" SelectedIndex="0"
+                      SelectionChanged="ChannelBox_SelectionChanged" ToolTip="所有设置作用于所选通道">
+                <ComboBoxItem Content="CH1"/>
+                <ComboBoxItem Content="CH2"/>
+            </ComboBox>
+            <Button Grid.Column="1" Content="读取全部" Click="ReadAll_Click" MinWidth="88" Height="28"
+                    ToolTip="从设备回读所有主要参数到界面"/>
+            <Button Grid.Column="2" Content="错误队列" Click="ReadError_Click" MinWidth="88" Height="28" Margin="8,0,0,0"
+                    ToolTip="读取并清空 :SYST:ERR?（最多 8 条）"/>
+            <TextBlock Grid.Column="3" x:Name="TopStatus" Style="{StaticResource Hint}" Margin="12,0,0,0"
+                       Text="未连接"/>
+            <Button Grid.Column="4" Content="关闭" Click="Close_Click" MinWidth="64" Height="28"/>
+        </Grid>
+
+        <TabControl Grid.Row="2" Background="Transparent" BorderBrush="{StaticResource Line}">
+
+            <!-- ========== 1 基本波形 ========== -->
+            <TabItem Header="基本波形">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="2,10,2,2">
+                        <HeaderedContentControl Style="{StaticResource Grp}" Header="波形与基本参数">
+                            <StackPanel>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="波形" Style="{StaticResource Lbl}"/>
+                                    <ComboBox x:Name="WaveBox" Grid.Column="1" Width="240" Style="{StaticResource Combo}" SelectedIndex="0">
+                                        <ComboBoxItem Content="SINusoid  正弦"/>
+                                        <ComboBoxItem Content="SQUare   方波"/>
+                                        <ComboBoxItem Content="RAMP     锯齿"/>
+                                        <ComboBoxItem Content="PULSe    脉冲"/>
+                                        <ComboBoxItem Content="NOISe    噪声"/>
+                                        <ComboBoxItem Content="HARMonic 谐波"/>
+                                        <ComboBoxItem Content="USER     用户任意波"/>
+                                        <ComboBoxItem Content="CUSTom   自定义任意波"/>
+                                        <ComboBoxItem Content="DC       直流"/>
+                                        <ComboBoxItem Content="ABSSINE  半波正弦"/>
+                                        <ComboBoxItem Content="SINETRA  三角正弦"/>
+                                        <ComboBoxItem Content="SINEVER  全波正弦"/>
+                                        <ComboBoxItem Content="TRAPEZIA 梯形"/>
+                                        <ComboBoxItem Content="STAIRUP  上阶梯"/>
+                                        <ComboBoxItem Content="STAIRDN  下阶梯"/>
+                                        <ComboBoxItem Content="STAIRUD  上下阶梯"/>
+                                        <ComboBoxItem Content="NEGRAMP  负锯齿"/>
+                                        <ComboBoxItem Content="EXPON   指数"/>
+                                        <ComboBoxItem Content="DAMPEDOSC 阻尼振荡"/>
+                                        <ComboBoxItem Content="GAUSSPULSE 高斯脉冲"/>
+                                        <ComboBoxItem Content="CARDIAC  心律"/>
+                                        <ComboBoxItem Content="EEG      脑电"/>
+                                        <ComboBoxItem Content="EMG      肌电"/>
+                                        <ComboBoxItem Content="DUALTONE 双音"/>
+                                        <ComboBoxItem Content="RADAR    雷达"/>
+                                        <ComboBoxItem Content="LFMPULSE 线性调频"/>
+                                    </ComboBox>
+                                    <TextBlock Grid.Column="2" Text="  幅度单位" Style="{StaticResource Lbl}" Margin="10,0,6,0"/>
+                                    <ComboBox x:Name="VoltUnitBox" Grid.Column="3" Width="86" Style="{StaticResource Combo}" SelectedIndex="0">
+                                        <ComboBoxItem Content="Vpp"/>
+                                        <ComboBoxItem Content="Vrms"/>
+                                        <ComboBoxItem Content="dBm"/>
+                                    </ComboBox>
+                                </Grid>
+
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="频率" Style="{StaticResource Lbl}"/>
+                                    <ctrl:NumberUnitBox x:Name="FreqBox" Grid.Column="1" Width="180" Margin="0,0,14,0"
+                                                        Units="Hz,kHz,MHz" BaseUnit="Hz" Unit="kHz" Text="1000"/>
+                                    <TextBlock Grid.Column="2" x:Name="FreqRangeText" Style="{StaticResource Hint}"
+                                               Text="正弦 1 µHz~100 MHz"/>
+                                </Grid>
+
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="幅度" Style="{StaticResource Lbl}"/>
+                                    <ctrl:NumberUnitBox x:Name="AmpBox" Grid.Column="1" Width="164" Margin="0,0,14,0"
+                                                        Units="V,mV" BaseUnit="V" Unit="V" Text="5"/>
+                                    <TextBlock Grid.Column="2" Text="直流偏移" Style="{StaticResource Lbl}" Margin="0,0,6,0"/>
+                                    <ctrl:NumberUnitBox x:Name="OffsetBox" Grid.Column="3" Width="164"
+                                                        Units="V,mV" BaseUnit="V" Unit="V" Text="0"/>
+                                    <TextBlock Grid.Column="4" Text="  偏移受幅度与阻抗限制" Style="{StaticResource Hint}" Margin="8,0,0,0"/>
+                                </Grid>
+
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="起始相位°" Style="{StaticResource Lbl}"/>
+                                    <TextBox x:Name="PhaseTb" Grid.Column="1" Style="{StaticResource TinyNum}" Text="0"/>
+                                    <TextBlock Grid.Column="2" Text="方波占空比%" Style="{StaticResource Lbl}" Margin="6,0,6,0"/>
+                                    <TextBox x:Name="SquareDutyTb" Grid.Column="3" Style="{StaticResource TinyNum}" Text="50"/>
+                                    <TextBlock Grid.Column="4" Text="锯齿对称度%" Style="{StaticResource Lbl}" Margin="6,0,6,0"/>
+                                    <TextBox x:Name="RampSymTb" Grid.Column="5" Style="{StaticResource TinyNum}" Text="50" HorizontalAlignment="Left"/>
+                                </Grid>
+
+                                <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                                    <Button Content="应用波形" Click="ApplyBasic_Click" MinWidth="92" Height="30"/>
+                                    <Button Content="读回" Click="ReadBasic_Click" Style="{StaticResource Btn}"/>
+                                    <TextBlock x:Name="BasicMsg" Style="{StaticResource Hint}" Margin="12,0,0,0"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </HeaderedContentControl>
+
+                        <HeaderedContentControl Style="{StaticResource Grp}" Header="脉冲波参数（仅波形为 PULSe 时生效）">
+                            <StackPanel>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="脉宽" Style="{StaticResource Lbl}"/>
+                                    <ctrl:NumberUnitBox x:Name="PulseWidthBox" Grid.Column="1" Width="150" Margin="0,0,14,0"
+                                                        Units="s,ms,us,ns" BaseUnit="s" Unit="us" Text="0.0005"/>
+                                    <TextBlock Grid.Column="2" Text="占空比%" Style="{StaticResource Lbl}" Margin="0,0,6,0"/>
+                                    <TextBox x:Name="PulseDutyTb" Grid.Column="3" Style="{StaticResource TinyNum}" Text="50"/>
+                                    <TextBlock Grid.Column="4" Text="边沿(上升)  s" Style="{StaticResource Lbl}" Margin="6,0,6,0"/>
+                                    <TextBox x:Name="PulseLeadTb" Grid.Column="5" Style="{StaticResource TinyNum}" Text="0.000000001"/>
+                                    <TextBlock Grid.Column="6" Text="  脉宽与占空比联动，受最小脉宽 4 ns 限制" Style="{StaticResource Hint}" Margin="8,0,0,0"/>
+                                </Grid>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="脉宽保持依据" Style="{StaticResource Lbl}"/>
+                                    <ComboBox x:Name="PulseHoldBox" Grid.Column="1" Width="120" Style="{StaticResource Combo}" SelectedIndex="0">
+                                        <ComboBoxItem Content="DUTY"/>
+                                        <ComboBoxItem Content="WIDTh"/>
+                                    </ComboBox>
+                                    <TextBlock Grid.Column="2" Text="下降沿 s" Style="{StaticResource Lbl}" Margin="6,0,6,0"/>
+                                    <TextBox x:Name="PulseTrailTb" Grid.Column="3" Style="{StaticResource TinyNum}" Text="0.000000001"/>
+                                    <TextBlock Grid.Column="4" Text="延时 s" Style="{StaticResource Lbl}" Margin="6,0,6,0"/>
+                                    <TextBox x:Name="PulseDelayTb" Grid.Column="5" Style="{StaticResource TinyNum}" Text="0"/>
+                                </Grid>
+                                <StackPanel Orientation="Horizontal">
+                                    <Button Content="应用脉冲参数" Click="ApplyPulse_Click" MinWidth="106" Height="30"/>
+                                    <Button Content="读回" Click="ReadPulse_Click" Style="{StaticResource Btn}"/>
+                                    <TextBlock x:Name="PulseMsg" Style="{StaticResource Hint}" Margin="12,0,0,0"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </HeaderedContentControl>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- ========== 2 输出 ========== -->
+            <TabItem Header="输出">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="2,10,2,2">
+                        <HeaderedContentControl Style="{StaticResource Grp}" Header="输出开关与负载">
+                            <StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                    <ToggleButton x:Name="OutputToggle" Content="输出 OFF" MinWidth="120" Height="34"
+                                                  Checked="OutputToggle_Toggled" Unchecked="OutputToggle_Toggled"
+                                                  ToolTip="开/关所选通道输出（:OUTP&lt;n&gt;:STAT）"/>
+                                    <TextBlock x:Name="OutputStateText" Style="{StaticResource Hint}" Margin="12,0,0,0"/>
+                                </StackPanel>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="输出阻抗" Style="{StaticResource Lbl}"/>
+                                    <ComboBox x:Name="ImpedanceBox" Grid.Column="1" Width="140" Style="{StaticResource Combo}"
+                                              SelectionChanged="ImpedanceBox_SelectionChanged" SelectedIndex="0">
+                                        <ComboBoxItem Content="50 Ω"/>
+                                        <ComboBoxItem Content="高阻 INFinity"/>
+                                        <ComboBoxItem Content="自定义 Ω"/>
+                                    </ComboBox>
+                                    <TextBox x:Name="ImpedanceTb" Grid.Column="2" Style="{StaticResource TinyNum}" Text="50" IsEnabled="False"/>
+                                    <TextBlock Grid.Column="3" Text="极性" Style="{StaticResource Lbl}" Margin="6,0,6,0"/>
+                                    <ComboBox x:Name="PolarityBox" Grid.Column="4" Width="120" Style="{StaticResource Combo}" HorizontalAlignment="Left" SelectedIndex="0">
+                                        <ComboBoxItem Content="NORMal"/>
+                                        <ComboBoxItem Content="INVerted"/>
+                                    </ComboBox>
+                                </Grid>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="同步输出" Style="{StaticResource Lbl}"/>
+                                    <CheckBox x:Name="SyncCheck" Grid.Column="1" Content="开启" VerticalAlignment="Center"/>
+                                    <TextBlock Grid.Column="2" Text="同步极性" Style="{StaticResource Lbl}" Margin="16,0,6,0"/>
+                                    <ComboBox x:Name="SyncPolarityBox" Grid.Column="3" Width="120" Style="{StaticResource Combo}" SelectedIndex="0">
+                                        <ComboBoxItem Content="POSitive"/>
+                                        <ComboBoxItem Content="NEGative"/>
+                                    </ComboBox>
+                                    <TextBlock Grid.Column="4" Text="噪声" Style="{StaticResource Lbl}" Margin="16,0,6,0"/>
+                                    <CheckBox Grid.Column="5" x:Name="NoiseCheck" Content="叠加噪声" VerticalAlignment="Center" HorizontalAlignment="Left"/>
+                                </Grid>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="噪声幅度" Style="{StaticResource Lbl}"/>
+                                    <TextBox Grid.Column="1" x:Name="NoiseScaleTb" Style="{StaticResource TinyNum}" Text="0"/>
+                                    <TextBlock Grid.Column="2" Text="（:OUTP:NOIS:SCAL，叠加在基本波上）" Style="{StaticResource Hint}"/>
+                                </Grid>
+                                <StackPanel Orientation="Horizontal">
+                                    <Button Content="应用输出设置" Click="ApplyOutput_Click" MinWidth="106" Height="30"/>
+                                    <Button Content="读回" Click="ReadOutput_Click" Style="{StaticResource Btn}"/>
+                                    <TextBlock x:Name="OutputMsg" Style="{StaticResource Hint}" Margin="12,0,0,0"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </HeaderedContentControl>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- ========== 3 扫描 ========== -->
+            <TabItem Header="频率扫描">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="2,10,2,2">
+                        <HeaderedContentControl Style="{StaticResource Grp}" Header="扫描范围与时间">
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource Hint}" Margin="0,0,0,8"
+                                           Text="开启扫描会自动关闭调制与脉冲串；扫描期间频率由扫描器接管。"/>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="起止频率" Style="{StaticResource Lbl}"/>
+                                    <ctrl:NumberUnitBox x:Name="SweepStartBox" Grid.Column="1" Width="150" Margin="0,0,10,0"
+                                                        Units="Hz,kHz,MHz" BaseUnit="Hz" Unit="Hz" Text="100"/>
+                                    <TextBlock Grid.Column="2" Text="→" Style="{StaticResource Lbl}"/>
+                                    <ctrl:NumberUnitBox x:Name="SweepStopBox" Grid.Column="3" Width="150"
+                                                        Units="Hz,kHz,MHz" BaseUnit="Hz" Unit="kHz" Text="10000"/>
+                                    <TextBlock Grid.Column="4" Text="  (:SWE:FREQ:STAR / :STOP)" Style="{StaticResource Hint}" Margin="8,0,0,0"/>
+                                </Grid>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="扫描类型" Style="{StaticResource Lbl}"/>
+                                    <ComboBox x:Name="SweepSpacingBox" Grid.Column="1" Width="130" Style="{StaticResource Combo}" SelectedIndex="0">
+                                        <ComboBoxItem Content="LINear 线性"/>
+                                        <ComboBoxItem Content="LOGarithmic 对数"/>
+                                        <ComboBoxItem Content="STEp 步进"/>
+                                    </ComboBox>
+                                    <TextBlock Grid.Column="2" Text="扫描时间 s" Style="{StaticResource Lbl}" Margin="6,0,6,0"/>
+                                    <TextBox Grid.Column="3" x:Name="SweepTimeTb" Style="{StaticResource TinyNum}" Text="1"/>
+                                    <TextBlock Grid.Column="4" Text="步进次数" Style="{StaticResource Lbl}" Margin="6,0,6,0"/>
+                                    <TextBox Grid.Column="5" x:Name="SweepStepTb" Style="{StaticResource TinyNum}" Text="10"/>
+                                    <TextBlock Grid.Column="6" Text="  （仅步进扫频用）" Style="{StaticResource Hint}" Margin="8,0,0,0"/>
+                                </Grid>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="触发源" Style="{StaticResource Lbl}"/>
+                                    <ComboBox x:Name="SweepTrigSourceBox" Grid.Column="1" Width="130" Style="{StaticResource Combo}" SelectedIndex="0">
+                                        <ComboBoxItem Content="INTernal 内部"/>
+                                        <ComboBoxItem Content="EXTernal 外部"/>
+                                        <ComboBoxItem Content="MANual 手动"/>
+                                    </ComboBox>
+                                    <TextBlock Grid.Column="2" Text="外触发斜率" Style="{StaticResource Lbl}" Margin="6,0,6,0"/>
+                                    <ComboBox x:Name="SweepTrigSlopeBox" Grid.Column="3" Width="110" Style="{StaticResource Combo}" SelectedIndex="0">
+                                        <ComboBoxItem Content="POSitive"/>
+                                        <ComboBoxItem Content="NEGative"/>
+                                    </ComboBox>
+                                    <CheckBox Grid.Column="4" x:Name="SweepTrigOutCheck" Content="触发输出" VerticalAlignment="Center" Margin="10,0,0,0"/>
+                                </Grid>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                    <CheckBox x:Name="SweepEnableCheck" Content="启用扫描" VerticalAlignment="Center" FontWeight="SemiBold"/>
+                                    <Button Content="立即触发一次" Click="SweepManualTrigger_Click" Style="{StaticResource Btn}" MinWidth="110"/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal">
+                                    <Button Content="应用扫描设置" Click="ApplySweep_Click" MinWidth="106" Height="30"/>
+                                    <Button Content="读回" Click="ReadSweep_Click" Style="{StaticResource Btn}"/>
+                                    <TextBlock x:Name="SweepMsg" Style="{StaticResource Hint}" Margin="12,0,0,0"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </HeaderedContentControl>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- ========== 4 脉冲串 ========== -->
+            <TabItem Header="脉冲串">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="2,10,2,2">
+                        <HeaderedContentControl Style="{StaticResource Grp}" Header="脉冲串（Burst）">
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource Hint}" Margin="0,0,0,8"
+                                           Text="三种模式：N 循环（按周期数发完后停）、门控（外部电平控制）、无限（连续输出）。"/>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="模式" Style="{StaticResource Lbl}"/>
+                                    <ComboBox x:Name="BurstModeBox" Grid.Column="1" Width="150" Style="{StaticResource Combo}" SelectedIndex="0">
+                                        <ComboBoxItem Content="TRIGgered N 循环"/>
+                                        <ComboBoxItem Content="GATed 门控"/>
+                                        <ComboBoxItem Content="INFinity 无限"/>
+                                    </ComboBox>
+                                    <TextBlock Grid.Column="2" Text="周期数" Style="{StaticResource Lbl}" Margin="6,0,6,0"/>
+                                    <TextBox Grid.Column="3" x:Name="BurstCyclesTb" Style="{StaticResource TinyNum}" Text="1"/>
+                                    <TextBlock Grid.Column="4" Text="内部周期 s" Style="{StaticResource Lbl}" Margin="6,0,6,0"/>
+                                    <TextBox Grid.Column="5" x:Name="BurstPeriodTb" Style="{StaticResource TinyNum}" Text="0.01" HorizontalAlignment="Left"/>
+                                </Grid>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="起始相位°" Style="{StaticResource Lbl}"/>
+                                    <TextBox Grid.Column="1" x:Name="BurstPhaseTb" Style="{StaticResource TinyNum}" Text="0"/>
+                                    <TextBlock Grid.Column="2" Text="延时 s" Style="{StaticResource Lbl}" Margin="6,0,6,0"/>
+                                    <TextBox Grid.Column="3" x:Name="BurstDelayTb" Style="{StaticResource TinyNum}" Text="0"/>
+                                    <TextBlock Grid.Column="4" Text="触发源" Style="{StaticResource Lbl}" Margin="6,0,6,0"/>
+                                    <ComboBox Grid.Column="5" x:Name="BurstTrigSourceBox" Width="130" Style="{StaticResource Combo}" SelectedIndex="0">
+                                        <ComboBoxItem Content="INTernal"/>
+                                        <ComboBoxItem Content="EXTernal"/>
+                                        <ComboBoxItem Content="MANual"/>
+                                    </ComboBox>
+                                    <TextBlock Grid.Column="6" Style="{StaticResource Hint}" Text="  (:BURS:TRIG:SOUR)"/>
+                                </Grid>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="触发斜率" Style="{StaticResource Lbl}"/>
+                                    <ComboBox x:Name="BurstTrigSlopeBox" Grid.Column="1" Width="110" Style="{StaticResource Combo}" SelectedIndex="0">
+                                        <ComboBoxItem Content="POSitive"/>
+                                        <ComboBoxItem Content="NEGative"/>
+                                    </ComboBox>
+                                    <TextBlock Grid.Column="2" Text="门控极性" Style="{StaticResource Lbl}" Margin="6,0,6,0"/>
+                                    <ComboBox x:Name="BurstGatePolarityBox" Grid.Column="3" Width="120" Style="{StaticResource Combo}" SelectedIndex="0">
+                                        <ComboBoxItem Content="POSitive"/>
+                                        <ComboBoxItem Content="NEGative"/>
+                                    </ComboBox>
+                                    <CheckBox Grid.Column="4" x:Name="BurstTrigOutCheck" Content="触发输出" VerticalAlignment="Center" Margin="10,0,0,0"/>
+                                </Grid>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                    <CheckBox x:Name="BurstEnableCheck" Content="启用脉冲串" VerticalAlignment="Center" FontWeight="SemiBold"/>
+                                    <Button Content="手动发一次" Click="BurstManualTrigger_Click" Style="{StaticResource Btn}" MinWidth="104"/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal">
+                                    <Button Content="应用脉冲串" Click="ApplyBurst_Click" MinWidth="106" Height="30"/>
+                                    <Button Content="读回" Click="ReadBurst_Click" Style="{StaticResource Btn}"/>
+                                    <TextBlock x:Name="BurstMsg" Style="{StaticResource Hint}" Margin="12,0,0,0"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </HeaderedContentControl>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- ========== 5 调制 ========== -->
+            <TabItem Header="调制">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="2,10,2,2">
+                        <HeaderedContentControl Style="{StaticResource Grp}" Header="调制设置">
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource Hint}" Margin="0,0,0,8"
+                                           Text="PWM 仅在脉冲波下有效；OSK 仅在正弦下有效。深度/偏差的含义随调制类型变化。"/>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="调制类型" Style="{StaticResource Lbl}"/>
+                                    <ComboBox x:Name="ModTypeBox" Grid.Column="1" Width="150" Style="{StaticResource Combo}"
+                                              SelectionChanged="ModTypeBox_SelectionChanged" SelectedIndex="0">
+                                        <ComboBoxItem Content="AM"/>
+                                        <ComboBoxItem Content="FM"/>
+                                        <ComboBoxItem Content="PM"/>
+                                        <ComboBoxItem Content="ASK"/>
+                                        <ComboBoxItem Content="FSK"/>
+                                        <ComboBoxItem Content="PSK"/>
+                                        <ComboBoxItem Content="PWM"/>
+                                        <ComboBoxItem Content="BPSK"/>
+                                        <ComboBoxItem Content="QPSK"/>
+                                        <ComboBoxItem Content="3FSK"/>
+                                        <ComboBoxItem Content="4FSK"/>
+                                        <ComboBoxItem Content="OSK"/>
+                                    </ComboBox>
+                                    <TextBlock Grid.Column="2" x:Name="ModDepthLabel" Text="调制深度%" Style="{StaticResource Lbl}" Margin="6,0,6,0"/>
+                                    <TextBox Grid.Column="3" x:Name="ModDepthTb" Style="{StaticResource TinyNum}" Text="50"/>
+                                    <TextBlock Grid.Column="4" Text="内调制频率 Hz" Style="{StaticResource Lbl}" Margin="6,0,6,0"/>
+                                    <TextBox Grid.Column="5" x:Name="ModFreqTb" Style="{StaticResource TinyNum}" Text="1000" HorizontalAlignment="Left"/>
+                                </Grid>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="调制源" Style="{StaticResource Lbl}"/>
+                                    <ComboBox x:Name="ModSourceBox" Grid.Column="1" Width="130" Style="{StaticResource Combo}" SelectedIndex="0">
+                                        <ComboBoxItem Content="INTernal 内部"/>
+                                        <ComboBoxItem Content="EXTernal 外部"/>
+                                    </ComboBox>
+                                    <TextBlock Grid.Column="2" Text="内调制波形" Style="{StaticResource Lbl}" Margin="6,0,6,0"/>
+                                    <ComboBox Grid.Column="3" x:Name="ModWaveBox" Width="140" Style="{StaticResource Combo}" SelectedIndex="0">
+                                        <ComboBoxItem Content="SINusoid"/>
+                                        <ComboBoxItem Content="SQUare"/>
+                                        <ComboBoxItem Content="RAMP"/>
+                                        <ComboBoxItem Content="NRAMp 负锯齿"/>
+                                        <ComboBoxItem Content="TRIangle"/>
+                                        <ComboBoxItem Content="NOISe"/>
+                                        <ComboBoxItem Content="USER"/>
+                                    </ComboBox>
+                                    <CheckBox Grid.Column="4" x:Name="ModEnableCheck" Content="启用调制" VerticalAlignment="Center" FontWeight="SemiBold" Margin="10,0,0,0"/>
+                                </Grid>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="ModAux1Label" Text="FSK 跳变频率 Hz" Style="{StaticResource Lbl}"/>
+                                    <TextBox Grid.Column="1" x:Name="ModAux1Tb" Style="{StaticResource TinyNum}" Text="1000"/>
+                                    <TextBlock Grid.Column="2" x:Name="ModAux2Label" Text="跳变速率 /s" Style="{StaticResource Lbl}" Margin="6,0,6,0"/>
+                                    <TextBox Grid.Column="3" x:Name="ModAux2Tb" Style="{StaticResource TinyNum}" Text="10"/>
+                                    <TextBlock Grid.Column="4" Style="{StaticResource Hint}" Text="  这两个参数按调制类型自动映射到对应命令（如 :MOD:FSK / :MOD:FSK:INT:RATE）"/>
+                                </Grid>
+                                <StackPanel Orientation="Horizontal">
+                                    <Button Content="应用调制" Click="ApplyMod_Click" MinWidth="106" Height="30"/>
+                                    <Button Content="读回" Click="ReadMod_Click" Style="{StaticResource Btn}"/>
+                                    <TextBlock x:Name="ModMsg" Style="{StaticResource Hint}" Margin="12,0,0,0"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </HeaderedContentControl>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- ========== 6 谐波 ========== -->
+            <TabItem Header="谐波">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="2,10,2,2">
+                        <HeaderedContentControl Style="{StaticResource Grp}" Header="谐波发生器">
+                            <StackPanel>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <CheckBox x:Name="HarmEnableCheck" Content="启用谐波" VerticalAlignment="Center" FontWeight="SemiBold"/>
+                                    <TextBlock Grid.Column="1" Text="谐波次数" Style="{StaticResource Lbl}" Margin="16,0,6,0"/>
+                                    <TextBox Grid.Column="2" x:Name="HarmOrderTb" Style="{StaticResource TinyNum}" Text="3"/>
+                                    <TextBlock Grid.Column="3" Text="类型" Style="{StaticResource Lbl}" Margin="6,0,6,0"/>
+                                    <ComboBox Grid.Column="4" x:Name="HarmTypeBox" Width="150" Style="{StaticResource Combo}" SelectedIndex="0">
+                                        <ComboBoxItem Content="ODD 奇次"/>
+                                        <ComboBoxItem Content="EVEN 偶次"/>
+                                        <ComboBoxItem Content="ALL 全谐波"/>
+                                        <ComboBoxItem Content="USER 自定义"/>
+                                    </ComboBox>
+                                    <TextBlock Grid.Column="5" Style="{StaticResource Hint}" Text="  次数 2~16，且受最高输出频率限制"/>
+                                </Grid>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="幅度" Style="{StaticResource Lbl}"/>
+                                    <TextBox Grid.Column="1" x:Name="HarmAmpTb" Style="{StaticResource TinyNum}" Text="0"/>
+                                    <TextBlock Grid.Column="2" Text="相位°" Style="{StaticResource Lbl}" Margin="6,0,6,0"/>
+                                    <TextBox Grid.Column="3" x:Name="HarmPhaseTb" Style="{StaticResource TinyNum}" Text="0"/>
+                                    <TextBlock Grid.Column="4" Style="{StaticResource Hint}"
+                                               Text="  :HARM:AMPL / :HARM:PHAS 只对 USER 类型的单次谐波生效"/>
+                                </Grid>
+                                <StackPanel Orientation="Horizontal">
+                                    <Button Content="应用谐波" Click="ApplyHarm_Click" MinWidth="106" Height="30"/>
+                                    <Button Content="读回" Click="ReadHarm_Click" Style="{StaticResource Btn}"/>
+                                    <TextBlock x:Name="HarmMsg" Style="{StaticResource Hint}" Margin="12,0,0,0"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </HeaderedContentControl>
+                        <HeaderedContentControl Style="{StaticResource Grp}" Header="通道复制 / 耦合 / 计数器">
+                            <StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                    <TextBlock Text="通道复制" Style="{StaticResource Lbl}"/>
+                                    <Button Content="CH1 → CH2" Click="CopyCh1To2_Click" Height="28" MinWidth="92"/>
+                                    <Button Content="CH2 → CH1" Click="CopyCh2To1_Click" Style="{StaticResource Btn}" MinWidth="92"/>
+                                    <TextBlock Style="{StaticResource Hint}" Text="  复制把源通道全部参数搬到目标通道" Margin="10,0,0,0"/>
+                                </StackPanel>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <CheckBox x:Name="CouplingCheck" Content="启用通道耦合" VerticalAlignment="Center"/>
+                                    <TextBlock Grid.Column="1" Text="基准" Style="{StaticResource Lbl}" Margin="12,0,6,0"/>
+                                    <ComboBox Grid.Column="2" x:Name="CouplingBaseBox" Width="90" Style="{StaticResource Combo}" SelectedIndex="0">
+                                        <ComboBoxItem Content="CH1"/>
+                                        <ComboBoxItem Content="CH2"/>
+                                    </ComboBox>
+                                    <CheckBox Grid.Column="3" x:Name="CoupleFreqCheck" Content="频率" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                                    <CheckBox Grid.Column="4" x:Name="CoupleAmpCheck" Content="幅度" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                                    <CheckBox Grid.Column="5" x:Name="CouplePhaseCheck" Content="相位" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                                    <TextBlock Grid.Column="6" Style="{StaticResource Hint}" Text="  耦合需先关闭整体耦合才能改基准通道"/>
+                                </Grid>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <CheckBox x:Name="CounterCheck" Content="启用频率计" VerticalAlignment="Center"/>
+                                    <TextBlock Grid.Column="1" Text="闸门时间 s" Style="{StaticResource Lbl}" Margin="12,0,6,0"/>
+                                    <TextBox Grid.Column="2" x:Name="CounterGateTb" Style="{StaticResource TinyNum}" Text="1"/>
+                                    <TextBlock Grid.Column="3" Text="灵敏度%" Style="{StaticResource Lbl}" Margin="6,0,6,0"/>
+                                    <TextBox Grid.Column="4" x:Name="CounterSensTb" Style="{StaticResource TinyNum}" Text="50"/>
+                                    <TextBlock Grid.Column="5" Style="{StaticResource Hint}" Text="  (:COUN:MEAS? 读取频率)" Margin="8,0,0,0"/>
+                                </Grid>
+                                <StackPanel Orientation="Horizontal">
+                                    <Button Content="应用通道/耦合" Click="ApplyChannel_Click" MinWidth="118" Height="30"/>
+                                    <Button Content="读频率计" Click="ReadCounter_Click" Style="{StaticResource Btn}"/>
+                                    <TextBlock x:Name="ChanMsg" Style="{StaticResource Hint}" Margin="12,0,0,0"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </HeaderedContentControl>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- ========== 7 系统 ========== -->
+            <TabItem Header="系统与存储">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="2,10,2,2">
+                        <HeaderedContentControl Style="{StaticResource Grp}" Header="仪器状态">
+                            <StackPanel>
+                                <TextBlock x:Name="SysInfoText" Style="{StaticResource Hint}" Margin="0,0,0,8" Text="—"/>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                    <Button Content="查询版本" Click="QueryVersion_Click" Height="28" MinWidth="88"/>
+                                    <Button Content="读取错误" Click="ReadError_Click" Style="{StaticResource Btn}"/>
+                                    <Button Content="恢复默认 *RST" Click="ResetDevice_Click" Style="{StaticResource Btn}"
+                                            ToolTip="*RST 会复位全部设置，慎用"/>
+                                    <Button Content="蜂鸣" Click="Beep_Click" Style="{StaticResource Btn}"/>
+                                </StackPanel>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="保存状态" Style="{StaticResource Lbl}"/>
+                                    <TextBox Grid.Column="1" x:Name="SaveStateTb" Style="{StaticResource TinyNum}" Text="1"/>
+                                    <Button Grid.Column="2" Content="*SAV" Click="SaveState_Click" Height="28" MinWidth="64"/>
+                                    <Button Grid.Column="3" Content="*RCL 调用" Click="RecallState_Click" Style="{StaticResource Btn}"/>
+                                    <TextBlock Grid.Column="4" Style="{StaticResource Hint}" Text="  位置 1~10，保存在仪器内部非易失存储" Margin="8,0,0,0"/>
+                                </Grid>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="存储状态到 U 盘" Style="{StaticResource Lbl}"/>
+                                    <TextBox Grid.Column="1" x:Name="StorePathTb" Width="260" Height="28" VerticalContentAlignment="Center" Margin="0,0,8,0"
+                                             Text="D:\DG_setup.stp"/>
+                                    <Button Grid.Column="2" Content=":MMEM:STOR" Click="StoreFile_Click" Height="28" MinWidth="104"/>
+                                    <TextBlock Grid.Column="3" Style="{StaticResource Hint}" Text="  内部用 C:\，U 盘用 D:\" Margin="8,0,0,0"/>
+                                </Grid>
+                                <StackPanel Orientation="Horizontal">
+                                    <Button Content="列出目录" Click="ListDir_Click" Height="28" MinWidth="88"/>
+                                    <TextBlock x:Name="DirText" Style="{StaticResource Hint}" Margin="12,0,0,0" Text=""/>
+                                </StackPanel>
+                            </StackPanel>
+                        </HeaderedContentControl>
+
+                        <HeaderedContentControl Style="{StaticResource Grp}" Header="命令速查（手册摘录）">
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource Hint}" TextWrapping="Wrap"
+                                           Text="APPLy:SIN|SQU|RAMP|PULS [freq[,amp[,offs[,phase]]]] · FREQ · VOLT:UNIT VPP|VRMS|DBM · VOLT · VOLT:OFFS · VOLT:HIGH/LOW · PHAS · FUNC:SQU:DCYC · FUNC:RAMP:SYMM · PULS:WIDT/DCYC/HOLD · SWE:FREQ:STAR/STOP/CENT/SPAN · SWE:TIME · SWE:SPAC LIN|LOG|STEP · SWE:STAT ON · BURS:MODE TRIG|GAT|INF · BURS:NCYC · BURS:INT:PER · BURS:TDEL · MOD:TYPE AM|FM|PM|ASK|FSK|PSK|PWM|BPSK|QPSK|3FSK|4FSK|OSK · MOD:AM:DEPT · MOD:FM:DEV · MOD:PM:DEV · MOD:PWM:DEV:DCYC · HARM:ORD 2..16 · HARM:TYPE ODD|EVEN|ALL|USER · OUTP:STAT · OUTP:IMP 50|INF|1..10000 · OUTP:LOAD · OUTP:POL NORM|INV · OUTP:SYNC · OUTP:NOIS · COUP:STAT · COUP:CHAN:BASE CH1|CH2 · COUN:STAT · COUN:MEAS? · SYST:ERR? · SYST:CSCopy/CWCopy"/>
+                            </StackPanel>
+                        </HeaderedContentControl>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+        </TabControl>
+
+        <!-- 底部 SCPI 直通 -->
+        <Grid Grid.Row="3" Margin="0,10,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock Text="SCPI" Style="{StaticResource Lbl}"/>
+            <TextBox Grid.Column="1" x:Name="ScpiBox" Height="30" VerticalContentAlignment="Center"
+                     FontFamily="Consolas, Microsoft YaHei UI" FontSize="12"
+                     KeyDown="ScpiBox_KeyDown"
+                     ToolTip="任意 DG4000 命令；以 ? 结尾会读回响应，否则下发并回读错误队列"/>
+            <Button Grid.Column="2" Content="发送" Click="SendScpi_Click" Style="{StaticResource Btn}" MinWidth="64"/>
+        </Grid>
+        <TextBlock Grid.Row="3" x:Name="BottomMsg" Style="{StaticResource Hint}" Margin="0,40,0,0"
+                   TextTrimming="CharacterEllipsis"/>
+    </Grid>
+</Window>

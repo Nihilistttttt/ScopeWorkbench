@@ -1,0 +1,27 @@
+﻿<UserControl x:Class="ScopeWorkbench.Controls.NumberUnitBox"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Name="Root"
+             MinHeight="28" SnapsToDevicePixels="True"
+             HorizontalAlignment="Left">
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="Auto"/>
+        </Grid.ColumnDefinitions>
+        <TextBox x:Name="NumberBox" Grid.Column="0" TextAlignment="Center"
+                 Height="{Binding FieldHeight, ElementName=Root}"
+                 MinWidth="{Binding NumberWidth, ElementName=Root}"
+                 FontSize="{Binding NumberFontSize, ElementName=Root}"
+                 VerticalContentAlignment="Center" Padding="4,0"
+                 Typography.NumeralAlignment="Tabular"
+                 TextChanged="NumberBox_TextChanged"/>
+        <ComboBox x:Name="UnitBox" Grid.Column="1"
+                  Width="{Binding UnitWidth, ElementName=Root}"
+                  Height="{Binding FieldHeight, ElementName=Root}"
+                  MinWidth="{Binding UnitMinWidth, ElementName=Root}"
+                  FontSize="{Binding UnitFontSize, ElementName=Root}"
+                  Margin="2,0,0,0" Padding="4,0,2,0" VerticalContentAlignment="Center"
+                  SelectionChanged="UnitBox_SelectionChanged"/>
+    </Grid>
+</UserControl>
