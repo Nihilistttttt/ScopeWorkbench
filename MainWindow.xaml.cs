@@ -3559,7 +3559,7 @@ public partial class MainWindow : Window
         });
         var text = string.Join(Environment.NewLine, lines);
         if (valid == 0)
-            text += Environment.NewLine + "（这些测量项在仪器上没打开，统计读不到值；先按上面的「应用并读」把测量项下发到示波器）";
+            text += Environment.NewLine + "（这些测量项在仪器上没打开，统计读不到值；先按上面的「应用」把测量项下发到示波器）";
         StatResultText.Text = text;
     }
 
@@ -3594,15 +3594,17 @@ public partial class MainWindow : Window
         //   10 项正好落 **两排**（实测 5+5），卡也因此变矮（对比：上一版 10 项时外框 824×440）。
         //
         // ⚠ 宽度口径：两个下拉用 AutoWidthMode.Row（卡片行内选择框的统一口径：
-        //   RowComboWidth = 最长选项实测 + RowFieldComboChrome，贴边紧致），
-        //   再叠一个 MinWidth=90 把格宽钉在"每排正好 5 格"上（758.4 / 6 = 126.4 < 127 ≤ 758.4 / 5）。
-        //   不写死 Width：令牌最长的是 PSLewrate（9 字符），字号变大时框会自己变宽，
-        //   那时每排会掉到 4 格 —— 宁可 4+6 / 3+3+4，也不许把字截掉（用户明确要求 0 裁切）。
+        //   RowComboWidth = 最长选项实测 + RowFieldComboChrome，贴边紧致），**不再叠 MinWidth**
+        //   ——之前钉过 90，短令牌（VMAX 内容 ~50）在 90 宽的框里居中，左右各空 20 DIP，
+        //   就是用户说的"选择框内部两侧留白"。现在框贴着字。
+        //   "每排正好 5 格"改由**格子边框**钉：root.MinWidth=150（见下），5×154=770 ≤ 面板 774 < 6×154。
+        //   令牌最长的是 PSLewrate（9 字符 ~90），字号变大时框自己变宽、格子 Star 列吸收余量；
+        //   若字号大到框超过 Star 列宽会顶出格子 —— 宁可那时把 MinWidth 调小掉排，也不截字。
         var item = new ComboBox
         {
             Style = (Style)FindResource("RowFieldCombo"),
             Height = 28,
-            MinWidth = 90,
+            HorizontalAlignment = HorizontalAlignment.Left,
             VerticalContentAlignment = VerticalAlignment.Center,
         };
         UiHelpers.SetAutoWidth(item, UiHelpers.AutoWidthMode.Row);
@@ -3620,7 +3622,7 @@ public partial class MainWindow : Window
         {
             Style = (Style)FindResource("RowFieldCombo"),
             Height = 28,
-            MinWidth = 90,
+            HorizontalAlignment = HorizontalAlignment.Left,
             // 与下面的令牌之间留 2 DIP，两行才不糊在一起
             Margin = new Thickness(0, 0, 0, 2),
             VerticalContentAlignment = VerticalAlignment.Center,
@@ -3657,10 +3659,12 @@ public partial class MainWindow : Window
         };
 
         // 一个"格子"：Border 包一个 2×3 的 Grid（把手 / 上=源 下=令牌 / ✕），排进 MeasureItemsPanel。
+        // 中列用 Star：格子被 root.MinWidth 钉到 150 后，余量全部落在"下拉列 → ✕"之间，
+        // ✕ 永远贴格子右缘，格内不出现"两侧空白"（下拉本身 HorizontalAlignment=Left 贴字）。
         var cell = new Grid();
-        cell.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });   // 把手
-        cell.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });   // 两个下拉
-        cell.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });   // ✕
+        cell.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });               // 把手
+        cell.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }); // 两个下拉
+        cell.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });               // ✕
         cell.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });        // 源
         cell.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });        // 令牌
         Grid.SetColumn(grip, 0); Grid.SetRow(grip, 0); Grid.SetRowSpan(grip, 2);
@@ -3674,6 +3678,9 @@ public partial class MainWindow : Window
         var root = new Border
         {
             Child = cell,
+            // 150 = "每排正好 5 格"的钉子：面板内容宽 774（测量卡可见 800 − 25.6 内边距），
+            // 5×(150+右距4)=770 ≤ 774 < 6×154=924。不要小于 774/6=129，否则一排会挤进 6 格变 6+4。
+            MinWidth = 150,
             Padding = new Thickness(2, 2, 2, 2),
             Margin = new Thickness(0, 0, 4, 8),
             CornerRadius = new CornerRadius(6),
@@ -3758,7 +3765,7 @@ public partial class MainWindow : Window
         var items = CaptureMeasureRows();
         if (_scope?.IsConnected != true)
         {
-            Log($"测量项顺序已调整（{items.Count} 项）：界面从左到右 = 示波器从左到右；连接后点「应用并读」按新顺序下发");
+            Log($"测量项顺序已调整（{items.Count} 项）：界面从左到右 = 示波器从左到右；连接后点「应用」按新顺序下发");
             return;
         }
         await RunUiAsync(async () =>
