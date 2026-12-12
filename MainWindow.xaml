@@ -183,10 +183,9 @@
                     </GroupBox>
                     </ctrl:CardFrame>
 
-                    <!-- 时基 / 采样：竖排胶囊，填进通道卡右侧的空白列。
-                         作为一个整体参与 WrapPanel 换行（空间不足时整列下移，不会被拆散）。 -->
-                    <StackPanel>
-                        <ctrl:CardFrame>
+                    <!-- 时基：窄列卡（B4-2 拆掉竖排胶囊，三张卡独立参与 WrapPanel 首适装箱，
+                         目标外框 ≤288：1280 窗口（视口约 1264）也能塞进通道卡右侧的空洞）。 -->
+                    <ctrl:CardFrame>
                         <GroupBox VerticalAlignment="Top">
                             <GroupBox.Header>
                                 <Grid>
@@ -204,48 +203,53 @@
                                 </Grid>
                             </GroupBox.Header>
                             <StackPanel>
+                                <!-- 行1：频率（数字框按 TextMetrics 实测定宽） -->
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Text="频率" Style="{StaticResource Label}"/>
-                                    <ctrl:NumberUnitBox x:Name="FreqBox" Grid.Column="1" Margin="0,0,8,0" HorizontalAlignment="Stretch"
+                                    <ctrl:NumberUnitBox x:Name="FreqBox" Grid.Column="1" Margin="8,0,0,0" HorizontalAlignment="Stretch"
                                                         Units="Hz,kHz,MHz" BaseUnit="Hz" Unit="Hz" Text="1000"/>
-                                    <TextBlock Text="周期数" Grid.Column="2" Style="{StaticResource Label}" Margin="0,0,6,0"/>
-                                    <TextBox x:Name="PeriodsBox" Grid.Column="3" Text="5"/>
-                                    <Button Grid.Column="4" Content="自动匹配" Click="AutoTimebase_Click" Margin="8,0,0,0"/>
                                 </Grid>
+                                <!-- 行2：时基挡位 + 微调 -->
                                 <Grid Margin="0,8,0,0">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Text="时基" Style="{StaticResource Label}"/>
-                                    <ctrl:NumberUnitBox x:Name="TimebaseBox" Grid.Column="1" Margin="0,0,8,0" HorizontalAlignment="Stretch"
+                                    <ctrl:NumberUnitBox x:Name="TimebaseBox" Grid.Column="1" Margin="8,0,0,0" HorizontalAlignment="Stretch"
                                                         Units="s,ms,us,ns" BaseUnit="s" Unit="s" Text="0.05"/>
-                                    <Button Grid.Column="2" Content="−" Click="NudgeTimebaseMinus_Click" MinWidth="36" Width="36"/>
-                                    <Button Grid.Column="3" Content="+" Click="NudgeTimebasePlus_Click" MinWidth="36" Width="36"/>
-                                    <Button Grid.Column="4" Content="设置" Click="SetTimebase_Click"/>
-                                    <CheckBox x:Name="FollowDgFreqCheck" Grid.Column="5" Content="跟随源"
-                                              FontSize="12.5" Margin="10,0,0,0" VerticalAlignment="Center"
-                                              ToolTip="勾选后，上方频率自动等于信号发生器频率（改 DG 频率会同步）"/>
+                                    <Button Grid.Column="2" Content="−" Click="NudgeTimebaseMinus_Click" MinWidth="36" Width="36" Margin="8,0,0,0"/>
+                                    <Button Grid.Column="3" Content="+" Click="NudgeTimebasePlus_Click" MinWidth="36" Width="36" Margin="0"/>
                                 </Grid>
+                                <!-- 行3：周期数 + 自动匹配 -->
+                                <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                                    <TextBlock Text="周期数" Style="{StaticResource Label}" Margin="0,0,6,0"/>
+                                    <TextBox x:Name="PeriodsBox" Text="5"/>
+                                    <Button Content="自动匹配" Click="AutoTimebase_Click" Margin="8,0,0,0"/>
+                                </StackPanel>
+                                <!-- 行4：设置 + 跟随源（原在时基行尾，挪行换窄度） -->
+                                <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                                    <Button Content="设置" Click="SetTimebase_Click" Margin="0,0,8,0"/>
+                                    <CheckBox x:Name="FollowDgFreqCheck" Content="跟随源" VerticalAlignment="Center"
+                                              FontSize="12.5"
+                                              ToolTip="勾选后，上方频率自动等于信号发生器频率（改 DG 频率会同步）"/>
+                                </StackPanel>
                                 <TextBlock x:Name="TimebaseResultText" Style="{StaticResource Meta}" FontSize="12" Margin="0,6,0,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Height="32" VerticalAlignment="Center"
                                            ToolTip="自动匹配后显示周期与时基"/>
                             </StackPanel>
                         </GroupBox>
-                        </ctrl:CardFrame>
+                    </ctrl:CardFrame>
 
-                        <ctrl:CardFrame>
+                        <!-- 采样：字段行用 WrapPanel——正常宽度保持用户定稿的单行；
+                         窄视口下由 SyncPageWidth 设 MaxWidth=304 触发折行（B4-2），让
+                         「时基+采样(折)+触发」在 1280 窗口也能排进同一行。 -->
+                    <ctrl:CardFrame x:Name="AcqCardFrame">
                         <GroupBox VerticalAlignment="Top">
                             <GroupBox.Header>
                                 <Grid>
@@ -263,33 +267,25 @@
                                 </Grid>
                             </GroupBox.Header>
                             <StackPanel>
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="模式" Style="{StaticResource Label}"/>
-                                    <ComboBox x:Name="AcqModeBox" Grid.Column="1" SelectedIndex="0" Margin="0,0,8,0" HorizontalAlignment="Stretch">
+                                <!-- 字段行：WrapPanel——宽视口单行（用户定稿口径）；窄视口由 SyncPageWidth
+                                     给本面板设 MaxWidth=262 触发折行（B4-2），让「时基+采样(折)+触发」
+                                     在 1280 窗口也能排进同一行。MaxWidth 设在卡内面板上，不动 CardFrame 外框口径。 -->
+                                <WrapPanel x:Name="AcqFieldsPanel">
+                                    <TextBlock Text="模式" Style="{StaticResource Label}" VerticalAlignment="Center"/>
+                                    <ComboBox x:Name="AcqModeBox" SelectedIndex="0" Margin="0,0,8,0">
                                         <ComboBoxItem Content="NORM"/><ComboBoxItem Content="HRES"/><ComboBoxItem Content="PEAK"/><ComboBoxItem Content="AVER"/>
                                     </ComboBox>
-                                    <TextBlock  Grid.Column="2" Text="深度" Style="{StaticResource Label}"/>
-                                    <ComboBox x:Name="MemoryDepthBox" Grid.Column="3" SelectedIndex="0" HorizontalAlignment="Stretch" Margin="0,0,8,0">
+                                    <TextBlock Text="深度" Style="{StaticResource Label}" VerticalAlignment="Center"/>
+                                    <ComboBox x:Name="MemoryDepthBox" SelectedIndex="0" Margin="0,0,8,0">
                                         <ComboBoxItem Content="AUTO"/><ComboBoxItem Content="1k"/><ComboBoxItem Content="10k"/>
                                         <ComboBoxItem Content="100k"/><ComboBoxItem Content="1M"/><ComboBoxItem Content="10M"/><ComboBoxItem Content="25M"/>
                                     </ComboBox>
-                                    <TextBlock  Grid.Column="4"  Text="平均" Style="{StaticResource Label}"/>
-                                    <TextBox x:Name="AcqAvgBox" Grid.Column="5" Margin="0,0,8,0" HorizontalAlignment="Stretch" Text="8"
+                                    <TextBlock Text="平均" Style="{StaticResource Label}" VerticalAlignment="Center"/>
+                                    <TextBox x:Name="AcqAvgBox" Margin="0,0,8,0" Text="8"
                                              ToolTip="平均次数（仅模式 = AVER 生效，:ACQuire:AVERages）"/>
-                                    <Button Grid.Column="6" Content="读取" Click="ReadAcquisition_Click" MinWidth="60"/>
-                                    <Button Grid.Column="7" Content="应用采样" Click="ApplyAcquisition_Click" Margin="0"/>
-                                </Grid>
+                                    <Button Content="读取" Click="ReadAcquisition_Click" MinWidth="60" Margin="0,0,8,0"/>
+                                    <Button Content="应用采样" Click="ApplyAcquisition_Click" Margin="0"/>
+                                </WrapPanel>
                                 <TextBlock x:Name="AcqInfoText" Style="{StaticResource Meta}" Margin="0,8,0,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Height="32" VerticalAlignment="Center"
                                            Text="采样率 / 实际深度 / 平均次数 未读取"
                                            ToolTip=":ACQuire:SRATe? / :ACQuire:MDEPth? / :ACQuire:AVERages?"/>
@@ -370,7 +366,6 @@
                             </StackPanel>
                         </GroupBox>
                         </ctrl:CardFrame>
-                    </StackPanel>
 
                     <!-- Trigger + reset -->
                     <ctrl:CardFrame>

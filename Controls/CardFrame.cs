@@ -59,6 +59,11 @@ public sealed class CardFrame : Decorator
     /// 测量：内容自然尺寸 → 向上取整到 8 → 再加间距。
     /// 间距加在尺寸里（而不是用 Margin），这样父面板（WrapPanel）排布时不需要理解间距规则。
     /// </summary>
+    /// <remarks>
+    /// 注意：内容固定按**无限宽**测量（不把父级约束传下去）。这是"内容定宽"口径的前提——
+    /// 一旦把约束传下去，带 <c>*</c> 列 / 文本换行 / 长输入框的卡片实测宽会随视口漂移（B4-2 实测翻车）。
+    /// 卡片要"窄空间折行"时，把 MaxWidth 设在**卡内**具体的 WrapPanel 上（见采样卡字段行），不要压外框。
+    /// </remarks>
     /// <param name="constraint">父级给的可用尺寸。</param>
     protected override Size MeasureOverride(Size constraint)
     {

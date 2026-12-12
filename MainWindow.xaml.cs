@@ -1706,6 +1706,8 @@ public partial class MainWindow : Window
             : Visibility.Collapsed;
     }
 
+
+
     private void MainScroll_ScrollChanged(object sender, ScrollChangedEventArgs e)
     {
         // 视口宽度变了（首次布局 / 窗口缩放）→ 重算页面宽度，让洞洞板栅格知道"哪里该换行"
@@ -1749,6 +1751,16 @@ public partial class MainWindow : Window
         double minWidth = widestCard;
         double target = Math.Max(viewport, minWidth);
         if (!PageGrid.Width.Equals(target)) PageGrid.Width = target;
+
+        // B4-2：采样卡"窄空间自动折行"。1264.2 = 通道卡(976) + 时基卡(288) 的装箱下限——
+        // 视口低于它时「时基(288)+采样(单行520)+触发(608)」无论如何排不进同一行，触发卡会独行留下大空洞；
+        // 此时把采样卡**字段行 WrapPanel** 压到 MaxWidth=262（内容级，不碰 CardFrame 外框口径）：
+        // 折行后字段行 ≤262 → GroupBox 262+26(padding) → 外框 snap8+16 ≤ 304，三张卡正好一排。
+        // 正常宽度（含最大化视口）不设上限，保持用户定稿的单行布局。
+        // ⚠ MaxWidth 不能设 NaN（ArgumentException，会在 Loaded 期间的同步布局里打断 Loaded），
+        // "不设上限"的正确写法是 PositiveInfinity（MaxWidth 的默认值）。
+        double acqFieldsMax = viewport < 1265 ? 262 : double.PositiveInfinity;
+        if (!AcqFieldsPanel.MaxWidth.Equals(acqFieldsMax)) AcqFieldsPanel.MaxWidth = acqFieldsMax;
     }
 
     private void UpdateChannelSummaries()
