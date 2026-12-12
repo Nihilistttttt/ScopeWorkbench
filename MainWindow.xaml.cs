@@ -189,6 +189,13 @@ public partial class MainWindow : Window
 
         BuildDefaultRows();
 
+        // B4-4：列组两个 MaxWidth 是拿**实测卡片宽**算的，而实测值在首帧并不稳定
+        // （ApplyUiSettings 在 Loaded 里才把控件宽从初值改成定宽，时基卡实测 392 → 424，
+        //  算出来的列组宽就差了 32 DIP，冷启动时列组被压成 688 而不是 720，发生器因此换错行）。
+        // 所以卡片自身尺寸一变就重算一次；SyncGenBand 按**值**比较写 MaxWidth，收敛后不再触发布局。
+        foreach (var card in new System.Windows.FrameworkElement[] { TimebaseCard, AcqCard, GeneratorCard })
+            card.SizeChanged += (_, _) => SyncPageWidth();
+
         // DG：Vpp/偏置 与 高/低电平双向联动，任意一侧改动都同步另一侧。
         GenVppBox.TextChanged += (_, _) => DgLinkFromVppOffset();
         GenOffsetBox.TextChanged += (_, _) => DgLinkFromVppOffset();
@@ -1780,6 +1787,9 @@ public partial class MainWindow : Window
         double target = Math.Max(viewport, minWidth);
         if (!PageGrid.Width.Equals(target)) PageGrid.Width = target;
 
+        // B4-4：通道卡右侧列组按视口在三种形态间切换（详见 SyncGenBand）。
+        SyncGenBand(viewport, widestCard);
+
         // B4-2：采样卡"窄空间自动折行"（阈值随列宽变化重核）。
         // 装箱实测（单位 DIP，均含 2U 间距）：通道卡 640 + 时基卡 264 = 904
         //   → 1232 视口下两者同排，余量 328；
@@ -1802,6 +1812,110 @@ public partial class MainWindow : Window
         if (card == null) return 0;
         var size = card.CardSize();
         return size.Width > 0 ? size.Width + CardFrame.Gutter : 0;
+    }
+
+    // ---------------- 通道卡右侧列组（B4-4） ----------------
+
+    /// <summary>列组形态：0 = 窄（发生器在 PageGrid 里流动），1 = 上下（时基|采样 上、发生器 下），2 = 左右（发生器在右）。</summary>
+    /// <remarks>
+    /// 初值必须是 -1（"未初始化"），不能写成某个真实形态：冷启动时卡片还没量出来，
+    /// <see cref="SyncPageWidth"/> 会先空跑几帧；若初值恰好等于首帧算出的目标形态，
+    /// 那个"形态没变就直接 return"的短路会让两个 MaxWidth 一次都没被设置，
+    /// 列组保持 XAML 的 ∞ → 时基/采样/发生器排成一长条换到通道卡下方（实测 1471 冷启动复现）。
+    /// </remarks>
+    private int _genBandState = -1;
+
+    /// <summary>
+    /// 通道卡右侧列组按视口在三种形态间切换。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// 三张卡（时基 424 / 采样 296 / 发生器 504，均为含间距的外框宽）在通道卡(616)右侧怎么摆，
+    /// 取决于右侧还剩多少：
+    /// </para>
+    /// <list type="number">
+    ///   <item><b>形态 2（需 视口 ≥ 616+928 = 1544，实际升档阈值 1552）</b>：左列 时基/采样 竖排 424×384，右列 发生器 504，
+    ///     整组 928×384 —— 高度正好等于通道卡，通道卡右侧**零竖向空洞**。</item>
+    ///   <item><b>形态 1（需 视口 ≥ 616+720 = 1336，实际升档阈值 1344）</b>：上排 时基|采样 720×192，下排 发生器 504，
+    ///     整组 720×488。发生器落在时基/采样正下方，把原来那块 720×192 的空洞填掉，
+    ///     代价是整排被撑到 488 高、通道卡下方留一条 616×104 的窄带（面积远小于填掉的洞）。</item>
+    ///   <item><b>形态 0（更窄，例如 1280 视口 1200.8）</b>：右侧只剩 584，720 装不下。
+    ///     采样折到时基下方 → 列组 424×384（仍与通道卡等高，不留洞），
+    ///     发生器**移出列组**、作为普通卡在 PageGrid 里紧跟列组流动 ——
+    ///     否则列组会变成 424×680，通道卡右侧反而多出一条 616×296 的新洞。</item>
+    /// </list>
+    /// <para>
+    /// 实现只用两个 <c>MaxWidth</c>（外层决定"发生器换不换行"、内层决定"采样换不换行"）
+    /// 加一次 <c>Children</c> 搬移；不重建卡片、不动任何卡片内容。卡片之间的 16 DIP 间距由
+    /// <see cref="CardFrame"/> 自带，这里不加 Margin。
+    /// </para>
+    /// <para>
+    /// 切换带 8/24 DIP 迟滞（升档 8、降档 24，宽 32 DIP 死区）：形态变化会让页面变高/变矮、
+    /// 竖向滚动条随之出现/消失（视口宽跳 17 DIP），死区比这 17 DIP 宽，收敛后不会再翻回去。
+    /// </para>
+    /// </remarks>
+    /// <param name="viewport">页面视口宽度。</param>
+    /// <param name="widestCard">最宽卡片的外框宽（通道卡）。</param>
+    private void SyncGenBand(double viewport, double widestCard)
+    {
+        if (GenBand == null || GenBandTop == null || GeneratorCard == null) return;
+
+        double tb = Footprint(TimebaseCard);
+        double acq = Footprint(AcqCard);
+        double gen = Footprint(GeneratorCard);
+        // 首帧卡片还没量出来时不要做任何切换（否则会把 MaxWidth 设成 0，整列塌掉）。
+        if (tb <= 0 || acq <= 0 || gen <= 0) return;
+
+        double stacked = Math.Max(tb, acq);      // 时基/采样 竖排宽度 = 424
+        double sideBySide = tb + acq;            // 时基|采样 并排宽度 = 720
+        double widthState2 = stacked + gen;      // 竖排 + 发生器在右 = 928
+        double widthState1 = sideBySide;         // 发生器在第二行 = 720
+
+        double threshold1 = widestCard + widthState1;   // 1336
+        double threshold2 = widestCard + widthState2;   // 1544
+
+        // 迟滞口径：升档只多留 8 DIP（保证四档常测宽度都落在预期形态，不因迟滞被推到下一档），
+        // 降档要退 24 DIP 才动。为什么上下不对称：形态变化会让页面变高/变矮 → 竖向滚动条出现/消失
+        // → 视口宽一次跳 17 DIP，比 8 DIP 的升档余量还大，若上下都用 8 DIP 就会在临界处来回抖；
+        // 用 8/24 的"宽 32 DIP 死区"覆盖掉滚动条那 17 DIP，单次布局变化跳不过死区，收敛后不再翻转。
+        const double UpSlack = 8;
+        const double DownSlack = 24;
+        int target = viewport >= threshold2 + (_genBandState >= 2 ? -DownSlack : UpSlack) ? 2
+                   : viewport >= threshold1 + (_genBandState >= 1 ? -DownSlack : UpSlack) ? 1
+                   : 0;
+
+        // 形态只用来做迟滞记忆，**不能**用它短路后面的写入：两个 MaxWidth 是由实测卡片宽算出来的，
+        // 即使形态没变、卡片宽也可能变（首帧 392 → 定宽后 424，或用户切单位导致卡片变宽），
+        // 短路会让列组一直停在旧宽度上（冷启动实测：列组 688 而不是 720，发生器换错行）。
+        // 下面按"值变了才写"收敛，重复调用是无副作用的。
+        _genBandState = target;
+
+        // 内层：形态 2 竖排（采样折到下方），形态 1 并排。
+        double topMax = target == 1 ? double.PositiveInfinity : stacked;
+        if (!GenBandTop.MaxWidth.Equals(topMax)) GenBandTop.MaxWidth = topMax;
+
+        // 外层：形态 2 让发生器留在第一行（右列），形态 1 让它换到第二行，形态 0 移出列组。
+        double bandMax = target switch { 2 => widthState2, 1 => widthState1, _ => stacked };
+        if (!GenBand.MaxWidth.Equals(bandMax)) GenBand.MaxWidth = bandMax;
+
+        bool genBelongsInBand = target != 0;
+        if (genBelongsInBand)
+        {
+            if (!ReferenceEquals(GeneratorCard.Parent, GenBand))
+            {
+                if (GeneratorCard.Parent is System.Windows.Controls.Panel old) old.Children.Remove(GeneratorCard);
+                GenBand.Children.Add(GeneratorCard);
+            }
+        }
+        else
+        {
+            if (!ReferenceEquals(GeneratorCard.Parent, PageGrid))
+            {
+                if (GeneratorCard.Parent is System.Windows.Controls.Panel old) old.Children.Remove(GeneratorCard);
+                int bandIndex = PageGrid.Children.IndexOf(GenBand);
+                PageGrid.Children.Insert(bandIndex >= 0 ? bandIndex + 1 : PageGrid.Children.Count, GeneratorCard);
+            }
+        }
     }
 
     private void UpdateChannelSummaries()
