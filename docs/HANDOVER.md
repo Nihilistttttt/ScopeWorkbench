@@ -2,8 +2,8 @@
 
 - 更新日期：2026-12-12
 - 项目：`D:\Libraries\Projects\ScopeWorkbench`（.NET 8 / WPF / WinExe x64 / SDK 风格 csproj）
-- 当前 HEAD：`78decac`（见 `git log --oneline -12` 回顾本轮全部改动）
-- 配套文档：`docs/AUDIT-2026-12-11.md`（审计）、`docs/UI-RESTRUCTURE-DESIGN.md`（重构设计契约）、`docs/UI-TOKENS.md`（令牌说明）
+- 当前 HEAD：`f778d96` + 本次文档同步提交（UI 收尾基线是 `9e9a575`；`git log --oneline -20` 可看全貌）
+- 配套文档：`docs/AUDIT-2026-12-11.md`（审计）、`docs/UI-RESTRUCTURE-DESIGN.md`（重构设计契约，§6/§7 已回填完成状态与决议）、`docs/UI-TOKENS.md`（令牌说明）
 
 ---
 
@@ -11,7 +11,7 @@
 
 **铁律（用户明确要求，违反必返工）：任何仪器相关功能，先用旁路 SCPI 脚本在真机上按编程手册验证命令语义，验证通过后再改软件。** 不要凭文档推测就写进代码——`:MEASure:STATistic:ITEM?` 查询会自动打开统计显示这种坑就是实机才发现的。
 
-现状一句话：软件已完成 UI 结构重构（13 张卡 + 2 种动态行全部一卡/一行一 XAML、洞洞板栅格对齐、按内容定宽、首适装箱、顶部栅格开关），编译 0 错 0 警告，工作树干净；仪器逻辑本轮零改动。
+现状一句话：软件已完成 UI 结构重构（13 张卡 + 2 种动态行全部一卡/一行一 XAML、洞洞板栅格对齐、按内容定宽、首适装箱、顶部栅格开关），编译 0 错 0 警告，工作树干净；`ScopeClient` 的 P2 并发/连接隐患已收口并有硬件无关自检；**仪器 SCPI 逻辑本身自 UI 重构起未改动，仍待真机回归**。
 
 ---
 
@@ -44,6 +44,7 @@ WPF 桌面程序，通过 LAN（示波器，默认 `169.254.10.201:5555`）和 U
 | `Services/DgController.cs` | 信号源控制，电压钳位（Vpp≤4、高低电平±5、高−低≤4），InvariantCulture 格式化 | |
 | `Services/JsonFileStore.cs` | 原子持久化（tmp→File.Replace→.bak），损坏文件隔离 `.bad-时间戳` | 方案丢失路径已止血 |
 | `Services/AppSettings.cs` / `UiSettings.cs` | 业务设置 / 界面参数（字号、对齐等） | 旧字段迁移会落盘 |
+| `tools/ScopeClientSelfTest/` | 硬件无关的 `ScopeClient` 自检（本地假 SCPI 服务器） | 独立 csproj，主工程用 `Compile Remove tools/**/*.cs` 排除；**改 `ScopeClient` 后必须跑一次** |
 
 ---
 
@@ -89,6 +90,16 @@ WPF 桌面程序，通过 LAN（示波器，默认 `169.254.10.201:5555`）和 U
 | `f2cdec6` | B4-2 首适装箱：拆胶囊、时基压成 288、采样窄视口折行 |
 | `0ad000d` … `9236ec8` | B4-3 六批卡片拆分（13 卡） |
 | `78decac` | B4-3 追加：ChannelRow / MathRow XAML 化 |
+| `0f67afb` | 新建本交接文档 |
+| `ff90fd2` / `c05d0be` / `af5551d` | 用户手改基线（MATH 行去标签、Combo 直挂列、批量条字段顺序） |
+| `bf54633` | 名称列抽共用部件 `ChannelNameTag`，CH/MATH 名称起点齐平 |
+| `e6f0034` | 字段列宽统一 + 状态 chip 右对齐（`W_RowCol*` 令牌） |
+| `c475f00` | MATH 行四控件等宽槽平衡 |
+| `4a73606` | 底部批量栏改与通道行同构的 10 列 Grid |
+| `62f13b7` | MATH 四控件收进带宽-探头区间 |
+| `9e9a575` | 下拉项居中 + 选择框按文字收紧 + 通道卡右侧空白消除（UI 收尾） |
+| `fa1b9f6` | **P2 收口**：`Write` 判空进锁 / 连接失败回滚 / `Dispose` 与 IO 串行化 / `_failCount` volatile |
+| `f778d96` | 新增 `tools/ScopeClientSelfTest` 硬件无关自检 + 主工程排除 `tools/**` |
 
 ---
 
@@ -99,10 +110,17 @@ WPF 桌面程序，通过 LAN（示波器，默认 `169.254.10.201:5555`）和 U
 taskkill //IM ScopeWorkbench.exe //F
 dotnet build ScopeWorkbench.csproj -v q -nologo     # 目标：0 错 0 警告
 
+# 实例正在使用时（别杀用户的窗口）：输出到独立目录验证编译
+dotnet build ScopeWorkbench.csproj -v q -nologo -p:OutputPath=objverify-build/bin/
+
+# ScopeClient 自检（不需要真机、不起 WPF，10 项应全绿）
+dotnet run -c Release --project tools/ScopeClientSelfTest
+
 # 启动 + 截图验收（PowerShell Add-Type 截图会被安全拦截，用 Python）
 start "" bin/Debug/net8.0-windows/ScopeWorkbench.exe
 python -c "from PIL import ImageGrab; ImageGrab.grab().save(r'C:/Users/hp/AppData/Local/Temp/check.png')"
 ```
+
 
 - 真机旁路验证：python `socket` 直连 `169.254.10.201:5555`，逐条发 SCPI + `SYST:ERR?` 确认，再改软件。
 - 布局验收：打开顶栏「栅格」开关，确认卡片外框压在 8px 网格线上；在 1280/1440/1536/1920 四档宽度检查无大空洞。
@@ -112,7 +130,9 @@ python -c "from PIL import ImageGrab; ImageGrab.grab().save(r'C:/Users/hp/AppDat
 
 ## 7. 遗留事项（未做，交接后按需推进）
 
-- **P2 遗留**：`ScopeClient.Write()` 的 `Ensure()` 在锁外；`Connect` 失败瞬间短暂显示在线。
-- **文档同步**：`docs/UI-RESTRUCTURE-DESIGN.md` 中的 B4–B6 计划写于拆分前，实际已用 6 批 + 追加行 XAML 完成，行文仍是未来时。
-- **真机回归**：本轮纯 UI 改动未重跑全部 SCPI 功能，建议按第 4 节坑位表逐项实机回归（尤其统计开关、MATH 收敛、跟随源）。
-- **测试**：项目暂无自动化测试工程，QA 环节靠编译 + 截图 + 真机手工验证。
+- ~~**P2 遗留**：`ScopeClient.Write()` 的 `Ensure()` 在锁外；`Connect` 失败瞬间短暂显示在线。~~ **已修（`fa1b9f6`）**：判空进锁、失败统一 `Dispose` 回滚、`Dispose` 用 `Monitor.TryEnter(800ms)` 与 IO 串行化、`_failCount` 改 `volatile`；超时残留的 `ConnectAsync` 任务挂观察者，不再产生 UnobservedTaskException。离线自检 10 项覆盖这四个边界。
+- ~~**文档同步**：`docs/UI-RESTRUCTURE-DESIGN.md` 中的 B4–B6 计划写于拆分前，行文仍是未来时。~~ **已同步**：§6 开头回填实际交付路径（B5 实际未建 `FollowSourceCoordinator`，改用 MainWindow 转发属性迁移法；B6 未拆 3 张测量卡），§7 末尾回填 7 项决议结果。
+- **真机回归**：本轮纯 UI 改动未重跑全部 SCPI 功能，建议按第 4 节坑位表逐项实机回归（尤其统计开关、MATH 收敛、跟随源）。**2026-12-12 尝试时示波器不可达**（`169.254.10.201` 与旧 APIPA `169.254.164.194` 均报 WinError 10051，网卡上没有该网段），需上机后补。
+- **六频点差分链路补偿**：`10 Hz` 读数不刷新问题仍待修（2026-12-11 起挂账）；手机端暂缓。
+- **测试**：`ScopeClient` 已有硬件无关自检（`tools/ScopeClientSelfTest`，10 项）；UI/布局与 SCPI 时序仍无自动化，靠编译 + 截图 + 真机手工。
+

@@ -3,6 +3,7 @@
 - 基线：`D:\Libraries\Projects\ScopeWorkbench` @ `3e3c2ae`（.NET 8 / WPF / SDK 风格 csproj，无显式 Page 列表，新增 `Views/**` 会自动编译进项目）
 - 性质：只读分析 + 设计契约，**本文不含方法体实现**，工程师按契约落地
 - 作者：架构师（高见远）｜ 交付物：本文件 + `docs/class-diagram.mermaid` + `docs/sequence-diagram.mermaid`
+- **状态（2026-12-12 回填）：本计划已全部落地**，最终 HEAD 见 `docs/HANDOVER.md`。文中 §6/§7 写作时用的是未来时，**保留原文作为契约依据不做改写**，实际交付与决议结果分别回填在 §6 开头和 §7 末尾；目录也用了设计时命名的 `Views/Cards`，落地时改为 `Controls/Cards`。
 
 ---
 
@@ -576,6 +577,21 @@ if ($hit) { $hit | ForEach-Object { Write-Error "$($_.Path):$($_.LineNumber)" };
 
 ## 6. Part E — 分批落地计划
 
+> **状态回填（2026-12-12）：下表计划已全部执行完毕，但实际执行路径与计划不同，以这里为准。**
+>
+> | 批次 | 计划 | 实际 |
+> |---|---|---|
+> | B0 样式上移 | 拆 `Themes/Palette.xaml` + `Themes/Controls.xaml` | ✅ `21a9732` |
+> | B1 按内容定宽 | `TextMetrics` + `AutoWidth` + 清硬编码宽度 | ✅ `26c21b5`（`UiSettings.ComboWidthMode` 已彻底退役，代码中已无该字段） |
+> | B2 自动换算 | `UnitChain` + 单位不变式 | ✅ `5794cfa`（批量条按用户要求关闭自动换算，见 §4.5） |
+> | B3 卡片外框 + 栅格 | `CardFrame` ceil8 + 顶栏栅格开关 | ✅ `ffab9d4` 定稿；`2774901` 采样卡用户手改；`b463e61` 栅格开关 |
+> | B4 拆分样板 | 先拆 3–4 张低耦合卡试模式 | ✅ 改为「首适装箱先行」`f2cdec6`，再六批拆完 13 卡 `0ad000d`–`9236ec8`，行 XAML 追加 `78decac` |
+> | B5 中耦合 6 卡 | 需先建 `FollowSourceCoordinator` 协调层 | ⚠️ **未建协调层**。改用「卡片纯视图 + MainWindow 同名转发属性（约 60 个）+ 事件统一在构造函数挂接」的迁移法，跨卡逻辑原地不动，`ApplyFollowAsync` 零改动即完成拆分 |
+> | B6 难卡 | 先抽 `Rows/*` 代码再拆卡 | ✅ 动态行抽成 `Controls/Cards/ChannelRow.xaml` / `MathRow.xaml`（`78decac`），通道/测量卡同批拆完 |
+> | 缓冲 | 上机回归、DPI 复核 | ⚠️ 未做全量真机回归（本轮纯 UI 改动，见 `HANDOVER.md` §7） |
+>
+> **拆分后还有 6 轮对齐修补**（用户逐轮截图验收）：`bf54633` 名称列共用部件 → `e6f0034` 字段列/状态 chip 对齐 → `c475f00` MATH 四控件平衡 → `4a73606` 批量栏改同构 Grid → `62f13b7` MATH 四控件收进带宽-探头区间 → `9e9a575` 下拉项居中 + 通道卡右侧空白。**教训：卡拆完后"列宽对齐"才是真正的工程量，计划里低估了这一块。**
+
 | 批次 | 内容 | 文件 | diff 规模 | 工期 | 用户可见 | 验收标准（含手工步骤） | 风险 |
 |---|---|---|---|---|---|---|---|
 | **B0 样式上移** | 把 `MainWindow.xaml` L17–559 拆成 `Themes/Palette.xaml` + `Themes/Controls.xaml`，`App.xaml` 合并；`MainWindow.xaml` 只留页面结构 | MainWindow.xaml, App.xaml, Themes/*.xaml | −543 / +560 | **0.5 d** | 无（像素级不变） | ① `dotnet build` 0 error；② 启动后**逐屏与基线截图对比无差异**（重点：GroupBox 头、ComboBox 无箭头、按钮 4 态、chip）；③ `git diff --stat` 中 MainWindow.xaml 只减不增逻辑 | 中：模板里有 `x:Name`（`bd/PART_ContentHost/toggle/PART_Popup/root/veil/tick`），搬家时改名会静默丢主题；**逐字剪切，不改名** |
@@ -612,6 +628,18 @@ if ($hit) { $hit | ForEach-Object { Write-Error "$($_.Path):$($_.LineNumber)" };
 | 5 | 是否允许 `PegboardPanel`（跨列） | 建议**先不做**，`WrapPanel` 够用；出现 >120px 空档再上 | B3 之后 |
 | 6 | 窗口 `MinWidth` 1280 是否维持（窄屏/分屏用户） | 维持（与 AC1 修复一致） | B3 |
 | 7 | 是否同时退役 `UiSettings.ComboWidthMode` 等 4 个字段 | 建议退役（与"按字数定宽"冲突，双系统必复发 SW-32） | B1 |
+
+### 7.1 决议结果（2026-12-12 回填）
+
+| # | 最终决定 | 落地情况 |
+|---|---|---|
+| 1 | 拆，且**保持 Collapsed** | ✅ 已拆成 `Controls/Cards/CursorCard.xaml`，根 `GroupBox` 仍 `Visibility="Collapsed"`；设备连接卡那个「光标」入口因此仍是隐藏卡，未删 |
+| 2 | **不拆**（维持单卡） | ✅ 测量 / DVM·计数器 / SCPI 三块仍在 `MeasureCard` 内，界面上是同一张「测量项」卡 |
+| 3 | 不换算 | ✅ `min`/`s` 不参与自动换算；批量条（垂直/偏移等）整条关闭 `AutoConvert`，手调单位不会被悄悄改 |
+| 4 | **不强制 `MinGridRows`** | ✅ 改为「卡由内容决定尺寸」，`CardFrame` 只做宽高 ceil8；「不跳动」靠内容定尺寸 + `WrapPanel` 首适装箱达成，未引入底部空白 |
+| 5 | 不做 `PegboardPanel` | ✅ 仍是 `WrapPanel`；`Pegboard*` 命名留给顶栏栅格开关（8px 小线 + 64px 主线画刷） |
+| 6 | 维持 `MinWidth=1280` | ✅ 维持 |
+| 7 | 退役宽模式字段 | ✅ `ComboWidthMode` 已从 `UiSettings` 删除，全仓 grep 无残留 |
 
 ---
 
