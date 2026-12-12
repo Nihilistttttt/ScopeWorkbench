@@ -14,7 +14,8 @@
     <Grid>
     <Border Background="{StaticResource SurfaceCard}" BorderBrush="{StaticResource BorderSubtle}"
             BorderThickness="1" CornerRadius="10" Padding="12,10">
-        <StackPanel>
+        <StackPanel MinWidth="574">
+            <!-- 内容 574.4+Border 25.6=600 → ceil8 600+16=616 外框，与保存卡一致（用户第 19 条） -->
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>
@@ -30,8 +31,10 @@
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                     <Ellipse x:Name="ScopeRowDot" Style="{StaticResource ChipDot}" Margin="0,0,6,0"/>
                     <TextBlock Text="示波器" FontSize="12.5" Foreground="{StaticResource TextSecondary}"/>
+                    <!-- MaxWidth=110：长地址/VISA 串在无限宽测量时会撑破 574 内容宽（实测外框 688→616 差 72）；
+                         15 字符 IP 全宽 ≈110，再长省略号截断，完整值看 Tooltip / 下方输入框 -->
                     <TextBlock x:Name="ScopeRowText" Text="169.254.10.201" Style="{StaticResource Mono}"
-                               Margin="6,0,0,0" TextTrimming="CharacterEllipsis" ToolTip="示波器地址"/>
+                               Margin="6,0,0,0" MaxWidth="80" TextTrimming="CharacterEllipsis" ToolTip="示波器地址"/>
                 </StackPanel>
                 <Button Grid.Column="2" x:Name="ConnectScopeRowButton" Content="连示波器" MinWidth="76"
                         Margin="8,0,0,0"
@@ -41,7 +44,7 @@
                     <Ellipse x:Name="DgRowDot" Style="{StaticResource ChipDot}" Margin="0,0,6,0"/>
                     <TextBlock Text="信号源" FontSize="12.5" Foreground="{StaticResource TextSecondary}"/>
                     <TextBlock x:Name="DgRowText" Text="USB0::0x1AB1…" Style="{StaticResource Mono}"
-                               Margin="6,0,0,0" TextTrimming="CharacterEllipsis" ToolTip="信号源 VISA 资源"/>
+                               Margin="6,0,0,0" MaxWidth="80" TextTrimming="CharacterEllipsis" ToolTip="信号源 VISA 资源"/>
                 </StackPanel>
                 <Button Grid.Column="5" x:Name="DevConnectDgButton" Content="连信号源" MinWidth="76" Margin="8,0,0,0"
                         AutomationProperties.Name="连接信号源"/>

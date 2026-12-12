@@ -23,7 +23,9 @@
                 </Border>
             </Grid>
         </GroupBox.Header>
-        <StackPanel>
+        <!-- MinWidth=376：内容 376.4+GroupBox 25.6=402 → ceil8 408+16=424 外框，
+             与设备连接(616)+手机控制(440) 合计 1480 = 运行日志右缘（用户第 19 条） -->
+        <StackPanel MinWidth="376">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>

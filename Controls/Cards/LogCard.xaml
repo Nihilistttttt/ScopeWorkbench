@@ -9,6 +9,8 @@
         用户第 13 条：SCPI 自由命令（输入框 + 发送 + 响应）从测量卡并入本卡 —— 它本质是调试工具，
         和运行日志放一起；x:Name 不变（ScpiCommandBox / MeasSendScpiButton / ScpiResultText），
         MainWindow 的挂接与 SCPI 逻辑零改动。
+        用户第 18 条：挪到右列测量卡下方，MinWidth=822 与测量卡内容同宽（外框同为 864），
+        卡片随 StackPanel 拉伸 → 右缘与测量卡对齐。
     -->
     <GroupBox>
         <GroupBox.Header>
@@ -22,7 +24,7 @@
                            FontSize="12" HorizontalAlignment="Right"/>
             </Grid>
         </GroupBox.Header>
-        <StackPanel>
+        <StackPanel MinWidth="822">
             <!-- SCPI 调试行：长文本输入不参与"按字数定量"，靠 * 列撑满 -->
             <Grid>
                 <Grid.ColumnDefinitions>

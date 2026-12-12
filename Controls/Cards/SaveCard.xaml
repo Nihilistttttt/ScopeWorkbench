@@ -7,6 +7,8 @@
         纯视图：浏览/截图+CSV/只截图/波形/刷新名 五个按钮的 Click 特性已删除，
         由 MainWindow 构造函数挂接（SaveBrowseButton / SaveAllButton / SaveShotButton /
         SaveWaveButton / SaveRefreshPrefixButton）。
+        用户第 18 条：挪到左列触发卡下方，MinWidth=574 与触发卡内容同宽（外框同为 600），
+        卡片随 StackPanel 拉伸 → 右缘与触发卡对齐；目录/前缀框用 * 列撑满行宽。
     -->
     <GroupBox>
         <GroupBox.Header>
@@ -24,27 +26,33 @@
                 </Border>
             </Grid>
         </GroupBox.Header>
-        <StackPanel>
+        <!-- MinWidth=574：内容 574 → GroupBox ≈600（chrome 25.6）→ ceil8 600 → 外框 616 与触发卡一致。
+             目录/前缀框 MaxWidth=476（=574-标签26-边距8-浏览64），防止长文本在无限宽测量时撑破 574
+             （实测文本自然宽会让 GroupBox 顶到 600.4 → 624，左列变宽 8 → 双列 1488 超出视口换行）。 -->
+        <StackPanel MinWidth="574">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
                 <TextBlock Text="目录" Style="{StaticResource Label}"/>
-                <!-- 路径类：不参与按字数定量，交给 * 列撑满，不设下限 -->
-                <TextBox x:Name="SaveDirBox" Grid.Column="1" Margin="0,0,8,0"
+                <!-- MaxWidth=476 = 内容宽 574 - 标签 26 - 边距 8 - 浏览按钮 64：
+                     卡片按无限宽测量（CardFrame 约定），* 列退化为按文本自然宽，
+                     目录/前缀文本一长就把卡片撑过 616、左列变宽 → 双列刚好装不下（实测 624 vs 616 差 8）。
+                     封顶后测量 = 574 → 外框 616 与触发卡一致；排布时 * 列拉伸仍填满行宽。 -->
+                <TextBox x:Name="SaveDirBox" Grid.Column="1" Margin="0,0,8,0" MaxWidth="476"
                          ctrl:UiHelpers.AutoWidth="Off"/>
                 <Button Grid.Column="2" x:Name="SaveBrowseButton" Content="浏览" MinWidth="64" Margin="0"/>
             </Grid>
             <Grid Margin="0,8,0,0">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
                 <TextBlock Text="前缀" Style="{StaticResource Label}"/>
-                <!-- 路径/前缀类：不参与按字数定量，交给 * 列撑满，不设下限 -->
-                <TextBox x:Name="SavePrefixBox" Grid.Column="1" FontFamily="Consolas, Microsoft YaHei UI"
+                <TextBox x:Name="SavePrefixBox" Grid.Column="1" MaxWidth="476"
+                         FontFamily="Consolas, Microsoft YaHei UI"
                          FontSize="12" ctrl:UiHelpers.AutoWidth="Off"/>
             </Grid>
             <StackPanel Orientation="Horizontal" Margin="0,10,0,0">

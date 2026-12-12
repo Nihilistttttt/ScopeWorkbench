@@ -135,6 +135,14 @@
 
                         <!-- Trigger + reset（B4-3 拆分为 Controls/Cards/TriggerCard.xaml） -->
                         <cards:TriggerCard x:Name="TrigCard"/>
+
+                        <!-- Save（B4-3 拆分为 Controls/Cards/SaveCard.xaml；用户第 18 条：放触发卡下方，
+                             MinWidth=574 与触发卡内容同宽 → 外框同为 600，右缘对齐） -->
+                        <cards:SaveCard x:Name="SaveCard"/>
+
+                        <!-- Device connection（B4-3 拆分为 Controls/Cards/DeviceCard.xaml，含详情 Popup；
+                             用户第 19 条：外框 616 与保存卡一致；用户第 20 条：挪进左列消除列间空白） -->
+                        <cards:DeviceCard x:Name="DeviceCard"/>
                     </StackPanel>
 
                     <StackPanel x:Name="RightCol">
@@ -166,30 +174,33 @@
                         <Border x:Name="MeasureSlot">
                             <cards:MeasureCard x:Name="MeasureCard"/>
                         </Border>
+
+                        <!-- Log（B4-3 拆分为 Controls/Cards/LogCard.xaml；SCPI 调试行已并入本卡，用户第 13 条。
+                             用户第 18 条：放测量卡下方，MinWidth=822 与测量卡内容同宽 → 外框同为 864，
+                             顶缘/左缘/右缘与测量卡对齐） -->
+                        <cards:LogCard x:Name="LogCard"/>
+
+                        <!-- 用户第 20 条：自校正 + 手机控制挪进右列（424+440=864 = 测量/日志卡外框宽，
+                             左右缘对齐），消除右列日志卡下方的列间空白 -->
+                        <StackPanel Orientation="Horizontal">
+                            <!-- Self calibration (irreversible, isolated；B4-3 拆分为 Controls/Cards/SelfCalCard.xaml) -->
+                            <cards:SelfCalCard x:Name="SelfCalCard"/>
+
+                            <!-- Mobile（B4-3 拆分为 Controls/Cards/RemoteCard.xaml） -->
+                            <cards:RemoteCard x:Name="RemoteCard"/>
+                        </StackPanel>
                     </StackPanel>
 
                     <!-- 光标（B4-3 拆分为 Controls/Cards/CursorCard.xaml，默认折叠） -->
                     <cards:CursorCard x:Name="CursorCard"/>
 
-                    <!-- Log（B4-3 拆分为 Controls/Cards/LogCard.xaml；SCPI 调试行已并入本卡，用户第 13 条） -->
-                    <cards:LogCard x:Name="LogCard"/>
-
                 <!-- ===== 原 6 张卡（顺序不变，改为流式） ===== -->
+                <!-- 用户第 18 条：保存卡已挪到左列触发卡下方，运行日志已挪到右列测量卡下方 -->
 
                     <!-- Preset 方案组（B4-3 拆分为 Controls/Cards/PresetCard.xaml） -->
                     <cards:PresetCard x:Name="PresetCard"/>
 
-                    <!-- Device connection（B4-3 拆分为 Controls/Cards/DeviceCard.xaml，含详情 Popup） -->
-                    <cards:DeviceCard x:Name="DeviceCard"/>
-
-                    <!-- Save（B4-3 拆分为 Controls/Cards/SaveCard.xaml） -->
-                    <cards:SaveCard x:Name="SaveCard"/>
-
-                    <!-- Self calibration (irreversible, isolated；B4-3 拆分为 Controls/Cards/SelfCalCard.xaml) -->
-                    <cards:SelfCalCard x:Name="SelfCalCard"/>
-
-                    <!-- Mobile（B4-3 拆分为 Controls/Cards/RemoteCard.xaml） -->
-                    <cards:RemoteCard x:Name="RemoteCard"/>
+                <!-- 用户第 20 条：设备连接已进左列、自校正/手机控制已进右列（列内无空白） -->
             </WrapPanel>
             </Grid>
         </ScrollViewer>

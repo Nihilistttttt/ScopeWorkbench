@@ -18,12 +18,17 @@
                 <Border Grid.Column="1" Style="{StaticResource HeaderChip}" ToolTip="手机服务状态">
                     <StackPanel Orientation="Horizontal">
                         <Ellipse Style="{StaticResource ChipDot}"/>
-                        <TextBlock x:Name="RemoteStatusText" Text="—" Style="{StaticResource ChipText}"/>
+                        <!-- MaxWidth=308：状态长文本（如启动失败原因）会撑破卡片，
+                             440 外框 - 标题/圆点/内边距后只剩这么多；超长省略号截断 -->
+                        <TextBlock x:Name="RemoteStatusText" Text="—" Style="{StaticResource ChipText}"
+                                   MaxWidth="300" TextTrimming="CharacterEllipsis"/>
                     </StackPanel>
                 </Border>
             </Grid>
         </GroupBox.Header>
-        <StackPanel>
+        <!-- MinWidth=398：内容 398.4+GroupBox 25.6=424 → ceil8 424+16=440 外框；
+             与设备连接(616)+自校正(424) 合计 1480 = 运行日志右缘（用户第 19 条） -->
+        <StackPanel MinWidth="398">
             <TextBlock x:Name="RemoteUrlText" Text="http://192.168.137.1:8765/mobile"
                        Style="{StaticResource Mono}" FontSize="12" Foreground="{StaticResource AccentHover}"/>
             <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
