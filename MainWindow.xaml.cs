@@ -1913,15 +1913,21 @@ public partial class MainWindow : Window
         // 三条判定，全用实测值，没有写死数字：
         //   1) 只有形态 1 才有底行（形态 0 列组只有 424 宽；形态 2 是"左列竖排 + 右列发生器"的单行）；
         //   2) 底行宽 = 发生器 + 方案组，列组宽要跟着更宽的那边走；
-        //   3) 通道卡 + 列组必须留在页内容宽以内，否则会顶出横向滚动条 / 越出页边距。
+        //   3) 通道卡 + 列组必须留在**列组专用右边界**以内，否则会顶出横向滚动条 / 越出页边距。
         // ⚠ 这条判定**不能**反过来喂给 threshold1/threshold2：列组变宽 → 阈值变 → 形态变 →
         //   方案组又进又出 —— 那就是反馈环（在临界宽度上必然来回翻）。所以形态只用"不含方案组"的
         //   宽度算，方案组进来只把**同一个形态**的列组 MaxWidth 放宽。
-        double contentRight = PageGrid.Width - 24;                    // 页内容右缘（页边距 3U = 24）
+        // ⚠ 为什么右边界是 -8 而不是全页统一的 -24：用户要"方案组与发生器等高、并向右延拓"，
+        //   而这块槽位本身就是**页边距里多出来的空间**（通道卡右侧那截），不是常规卡位。
+        //   用户明确"基本只会存在全屏使用的场景"，所以只给这个列组放宽到 PageGrid.Width - 8：
+        //   吃掉 24 DIP 页边距里的 16，仍留 8 给滚动条/描边，不会越页、不会出横向滚动条。
+        //   其它卡一律按 3U = 24 的页边距走，`PageGrid.Width` 也仍由 SyncPageWidth 按最宽卡决定。
+        const double BandRightInset = 8;                              // 列组专用右侧留白（仅此处）
+        double bandRightLimit = PageGrid.Width - BandRightInset;       // 列组专用右边界（= 页宽 - 8）
         double bottomRow = gen + preset;                              // 底行 = 发生器 + 方案组
         double bandState1 = Math.Max(sideBySide, bottomRow);          // 形态 1 带方案组的列组宽
         bool presetFits = preset > 0 && target == 1 &&
-                          widestCard + bandState1 <= contentRight;
+                          widestCard + bandState1 <= bandRightLimit;
 
         // 外层：形态 2 让发生器留在第一行（右列），形态 1 让它换到第二行，形态 0 移出列组。
         double bandMax = target switch

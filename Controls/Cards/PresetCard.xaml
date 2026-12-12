@@ -53,12 +53,18 @@
             <ComboBox x:Name="PresetSelectBox" HorizontalAlignment="Left"
                       ToolTip="选择方案后点【应用】一键切换全部参数"/>
 
-            <!-- 按钮区：两列（列 1 = 8 DIP 空隙），三行之间 8 DIP -->
-            <Grid Margin="0,8,0,0">
+            <!--
+                按钮区：两列（列 1 = 8 DIP 空隙），三行之间 16 DIP。
+                列宽用 MinWidth（58 / 60）定死，让按钮行 = 58+8+60 = 126 DIP：
+                本卡是内容驱动 + ceil8，126 + 25.6(内边距) = 151.6 → 可见 152、外框 168。
+                这是"与发生器等高 + 向右延拓"能站住的最大宽度：
+                1536 档最薄状态（界面微调重新应用后发生器 664）= 616+664+168 = 1448 ≤ 页宽−8 = 1448.8。
+            -->
+            <Grid Margin="0,16,0,0">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto" MinWidth="58"/>
                     <ColumnDefinition Width="8"/>
-                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto" MinWidth="60"/>
                 </Grid.ColumnDefinitions>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
@@ -74,13 +80,13 @@
                         ToolTip="用界面现有参数覆盖当前方案；编辑可增删测量项（最多 10 项）"/>
 
                 <Button Grid.Row="1" Grid.Column="0" x:Name="PresetNewButton" Content="新建"
-                        MinWidth="0" Padding="2,0" HorizontalAlignment="Stretch" Margin="0,8,0,0"/>
+                        MinWidth="0" Padding="2,0" HorizontalAlignment="Stretch" Margin="0,16,0,0"/>
                 <Button Grid.Row="1" Grid.Column="2" x:Name="PresetEditButton" Content="编辑"
-                        MinWidth="0" Padding="2,0" HorizontalAlignment="Stretch" Margin="0,8,0,0"/>
+                        MinWidth="0" Padding="2,0" HorizontalAlignment="Stretch" Margin="0,16,0,0"/>
 
                 <Button Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="3" x:Name="PresetDeleteButton"
                         Content="删除" Style="{StaticResource DangerOutlineButton}"
-                        MinWidth="0" Padding="2,0" HorizontalAlignment="Stretch" Margin="0,8,0,0"/>
+                        MinWidth="0" Padding="2,0" HorizontalAlignment="Stretch" Margin="0,16,0,0"/>
             </Grid>
         </StackPanel>
     </GroupBox>
