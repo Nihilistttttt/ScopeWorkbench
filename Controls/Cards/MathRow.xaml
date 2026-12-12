@@ -1,7 +1,8 @@
 <UserControl x:Class="ScopeWorkbench.Controls.Cards.MathRow"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:ctrl="clr-namespace:ScopeWorkbench.Controls">
+             xmlns:ctrl="clr-namespace:ScopeWorkbench.Controls"
+             xmlns:cards="clr-namespace:ScopeWorkbench.Controls.Cards">
     <!--
         B4-3 追加：MATH 数学通道行（原 MainWindow.BuildMathRow 的代码拼列翻译成 XAML，视觉逐像素不变）。
         10 列全 Auto：名称色条 / 显示开关 / 垂直 / 偏移 / 反相 / 源A / 运算 / 源B / 状态chip / 删除按钮。
@@ -21,15 +22,10 @@
             <ColumnDefinition Width="Auto"/>
         </Grid.ColumnDefinitions>
 
-        <!-- 0：名称（色条 + 文字，宽度按文字实测，右距 12） -->
-        <Grid x:Name="NameHost" VerticalAlignment="Center" Margin="0,0,12,0">
-            <Border x:Name="NameBar" Width="3" Height="18" CornerRadius="2"
-                    HorizontalAlignment="Left" VerticalAlignment="Center"/>
-            <TextBlock x:Name="NameText" FontSize="13" FontWeight="SemiBold"
-                       Margin="10,0,6,0"
-                       HorizontalAlignment="Center" TextAlignment="Center"
-                       VerticalAlignment="Center"/>
-        </Grid>
+        <!-- 0：名称（共用部件：色条 + 文字，五行统一固定列宽，右距 12） -->
+        <cards:ChannelNameTag x:Name="NameTag" VerticalAlignment="Center"
+                              Width="{x:Static cards:ChannelNameTag.NameColumnWidth}"
+                              Margin="0,0,12,0"/>
 
         <!-- 1：显示开关 -->
         <CheckBox x:Name="EnCheck" Grid.Column="1" IsChecked="True" VerticalAlignment="Center" Margin="0,0,12,0"

@@ -1,0 +1,18 @@
+<UserControl x:Class="ScopeWorkbench.Controls.Cards.ChannelNameTag"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!--
+        共用名称列部件：彩色竖条 + 通道文字。
+        文字左对齐（HorizontalAlignment/TextAlignment 均为 Left），列宽由调用方
+        统一给定为 ChannelNameTag.NameColumnWidth（按最长名字 MATH4 计算一次），
+        从而保证 CH1..CH4 与 MATH1..MATH4 的色条、文字起点逐像素一致。
+    -->
+    <Grid>
+        <Border x:Name="NameBar" Width="3" Height="18" CornerRadius="2"
+                HorizontalAlignment="Left" VerticalAlignment="Center"/>
+        <TextBlock x:Name="NameText" FontSize="13" FontWeight="SemiBold"
+                   Margin="10,0,6,0"
+                   HorizontalAlignment="Left" TextAlignment="Left"
+                   VerticalAlignment="Center"/>
+    </Grid>
+</UserControl>
