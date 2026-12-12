@@ -324,11 +324,9 @@ public partial class MainWindow : Window
         RefreshPresetCombo();
         _measureSets = MeasurePresetStore.Load();
         RefreshMeasurePresetCombo();
-        // 用户第 14 条：默认铺满 10 项 —— 第 1 项保持历史默认（CH4 峰峰值），其余 9 项 CH1 最大值；
-        // 删空后由 UpdateMeasureCount 显示「无」。
-        AddMeasureItemRow(new MeasurePreset { Item = "VPP", Source = "CHAN4" });
-        for (int i = 1; i < 10; i++)
-            AddMeasureItemRow(new MeasurePreset { Item = "VMAX", Source = "CHAN1" });
+        // 用户第 16 条：初始 10 格全部「无 / —」（不测量）；测量 = 直接点选格子里的通道/参数下拉
+        for (int i = 0; i < 10; i++)
+            AddMeasureItemRow(null);
         MainScroll.ScrollToTop();
 
         // 状态实时刷新：1.5s 查一次 :TRIG:STAT?，仅在示波器连接时生效。
@@ -3611,12 +3609,12 @@ public partial class MainWindow : Window
     // 用户第 14 条：「+ 添加测量项」按钮删除，AddMeasureItem_Click 一并移除；
     // 行的来源只剩构造函数的默认种子与应用测量方案。
 
-    private void AddMeasureItemRow(MeasurePreset? seed)
+    private MeasureRowUi? AddMeasureItemRow(MeasurePreset? seed)
     {
         if (_measureRows.Count >= 10)
         {
             MessageBox.Show(this, "最多 10 个测量项（示波器 ITEM1–ITEM10 上限，见手册 2-106）");
-            return;
+            return null;
         }
 
         // 测量项格子（用户第 10 条）：**竖直两行** —— 上面一行是通道（源）+ ✕，下面一行是测量参数（令牌）。
@@ -3639,18 +3637,21 @@ public partial class MainWindow : Window
             VerticalContentAlignment = VerticalAlignment.Center,
         };
         UiHelpers.SetAutoWidth(item, UiHelpers.AutoWidthMode.Off);
+        // 用户第 16 条：第 0 项 = 「—」（不测量）—— 初始态。选了真实参数即视为该格激活。
         // 用户第 11 条：显示中文（MeasureCatalog.Label），下发用 Token —— 存方案/发命令
-        // 全部走 SelectedIndex → Token（见 ApplyMeasureItems / CaptureCurrentAsPreset），
-        // 改显示文案不影响任何已存方案。ToolTip 留 SCPI 令牌，方便对仪器手册。
+        // 全部走 SelectedIndex → Token（见 CaptureMeasureRows），改显示文案不影响任何已存方案。
+        // ToolTip 留 SCPI 令牌，方便对仪器手册。
+        item.Items.Add(new ComboBoxItem { Content = "—", ToolTip = "不测量" });
         foreach (var e in MeasureCatalog.All)
             item.Items.Add(new ComboBoxItem { Content = e.Label, ToolTip = $"SCPI：{e.Token}" });
         int idx = 0;
         if (seed != null)
         {
             for (int i = 0; i < MeasureCatalog.All.Count; i++)
-                if (string.Equals(MeasureCatalog.All[i].Token, seed.Item, StringComparison.OrdinalIgnoreCase)) { idx = i; break; }
+                if (string.Equals(MeasureCatalog.All[i].Token, seed.Item, StringComparison.OrdinalIgnoreCase)) { idx = i + 1; break; }
         }
         item.SelectedIndex = idx;
+        item.SelectionChanged += (_, _) => UpdateMeasureCount();
 
         var src = new ComboBox
         {
@@ -3661,9 +3662,12 @@ public partial class MainWindow : Window
             VerticalContentAlignment = VerticalAlignment.Center,
         };
         UiHelpers.SetAutoWidth(src, UiHelpers.AutoWidthMode.Off);
+        // 用户第 16 条：第 0 项 = 「无」（不测量）—— 初始态；选了真实通道即参与激活
+        src.Items.Add(new ComboBoxItem { Content = "无", ToolTip = "不测量" });
         foreach (var s in new[] { "CH1", "CH2", "CH3", "CH4", "MATH1" })
             src.Items.Add(new ComboBoxItem { Content = s });
-        SetComboText(src, SourceDisplay(seed?.Source));
+        SetComboText(src, seed == null ? "无" : SourceDisplay(seed.Source));
+        src.SelectionChanged += (_, _) => UpdateMeasureCount();
 
         // 先按统一口径算一遍宽度，避免第一帧按初始宽度布局后闪一下
         UiHelpers.AutoSizeCombo(item);
@@ -3677,7 +3681,7 @@ public partial class MainWindow : Window
             Padding = new Thickness(0),
             Margin = new Thickness(2, 0, 0, 0),
             VerticalAlignment = VerticalAlignment.Center,
-            ToolTip = "删除该测量项",
+            ToolTip = "重置该格：通道回到「无」、参数回到「—」（不测量）",
         };
         // 格首拖动把手：竖跨两行，格子大部分面积是下拉框，用把手拖动最稳。
         var grip = new TextBlock
@@ -3698,8 +3702,8 @@ public partial class MainWindow : Window
         cell.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });               // 把手
         cell.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }); // 两个下拉
         cell.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });               // ✕
-        cell.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });        // 源
-        cell.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });        // 令牌
+        cell.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto, MinHeight = 32 });  // 源
+        cell.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto, MinHeight = 32 });  // 令牌
         Grid.SetColumn(grip, 0); Grid.SetRow(grip, 0); Grid.SetRowSpan(grip, 2);
         Grid.SetColumn(src, 1); Grid.SetRow(src, 0);
         Grid.SetColumnSpan(item, 2); Grid.SetColumn(item, 1); Grid.SetRow(item, 1);
@@ -3723,10 +3727,11 @@ public partial class MainWindow : Window
         };
 
         var row = new MeasureRowUi { Root = root, Item = item, Source = src };
+        // 用户第 16 条：✕ = 把该格重置回「无 / —」（不测量）；激活方式 = 直接在下拉里选通道/参数
         del.Click += (_, _) =>
         {
-            MeasureItemsPanel.Children.Remove(root);
-            _measureRows.Remove(row);
+            item.SelectedIndex = 0;
+            SetComboText(src, "无");
             UpdateMeasureCount();
         };
 
@@ -3766,16 +3771,21 @@ public partial class MainWindow : Window
         MeasureItemsPanel.Children.Add(root);
         _measureRows.Add(row);
         UpdateMeasureCount();
+        return row;
     }
 
     private void UpdateMeasureCount()
     {
-        MeasureCountText.Text = $"{_measureRows.Count} / 10";
-        // 用户第 14 条：删空时用「无」替代空列表
-        bool empty = _measureRows.Count == 0;
-        MeasureItemsPanel.Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
-        MeasureCard.MeasureEmptyText.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
+        // 用户第 16 条：计数 = 处于「无 / —」之外的格数。
+        // 10 格永远显示（每格自身就是 无 / — 的初始态，用户直接在下拉里改），不再隐藏面板。
+        int active = _measureRows.Count(RowActive);
+        MeasureCountText.Text = $"{active} / 10";
     }
+
+    /// <summary>一格是否在测量：通道 ≠ 「无」且 参数 ≠ 「—」（用户第 16 条）。</summary>
+    private static bool RowActive(MeasureRowUi row)
+        => row.Item.SelectedIndex > 0
+           && !string.Equals(ComboText(row.Source), "无", StringComparison.Ordinal);
 
     // 把 src 行移动到 target 行的位置（拖动排序后列表与面板同步）。
     private void MoveMeasureRow(MeasureRowUi src, MeasureRowUi target)
@@ -3886,7 +3896,9 @@ public partial class MainWindow : Window
         var list = new List<MeasurePreset>();
         foreach (var row in _measureRows)
         {
-            var token = MeasureCatalog.All[row.Item.SelectedIndex].Token;
+            // 「无 / —」格不占仪器测量槽：下发/统计/存方案都跳过（用户第 16 条）
+            if (!RowActive(row)) continue;
+            var token = MeasureCatalog.All[row.Item.SelectedIndex - 1].Token;
             list.Add(new MeasurePreset { Item = token, Source = SourceScpi(ComboText(row.Source)), SourceB = "" });
         }
         return list;
@@ -3897,7 +3909,9 @@ public partial class MainWindow : Window
         foreach (var row in _measureRows.ToArray())
             MeasureItemsPanel.Children.Remove(row.Root);
         _measureRows.Clear();
+        // 格子常驻 10 个：方案里的项依次落到格子里，不足 10 的补「无 / —」格（用户第 16 条）
         foreach (var m in items) AddMeasureItemRow(m);
+        while (_measureRows.Count < 10) AddMeasureItemRow(null);
         UpdateMeasureCount();
     }
 

@@ -98,9 +98,7 @@
                  免得两个数字以后各走各的。 -->
             <WrapPanel x:Name="MeasureItemsPanel" Margin="0,8,0,0"
                        MaxWidth="{Binding MinWidth, ElementName=MeasureBody}"/>
-            <!-- 全部测量项被删空时替代列表显示（用户第 14 条）；由 MainWindow.UpdateMeasureCount 切换 -->
-            <TextBlock x:Name="MeasureEmptyText" Text="无" Style="{StaticResource Meta}"
-                       Margin="0,8,0,0" Visibility="Collapsed"/>
+            <!-- 用户第 16 条：10 格常驻，每格自身就是「无 / —」初始态，不再需要空态占位文字 -->
 
             <!-- 行 3：DVM + 计数器（同一行；用户第 13 条：读 DVM/读频率改成**开关**——
                  开 = 使能 + 回读一次当前值，关 = 关闭使能；不再单独放"读取"按钮。
