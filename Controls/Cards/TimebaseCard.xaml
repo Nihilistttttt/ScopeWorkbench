@@ -30,14 +30,24 @@
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
                 <TextBlock Text="频率" Style="{StaticResource Label}"/>
                 <ctrl:NumberUnitBox x:Name="FreqBox" Grid.Column="1" Margin="8,0,0,0" HorizontalAlignment="Stretch"
                                     Units="Hz,kHz,MHz" BaseUnit="Hz" Unit="Hz" Text="1000"/>
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Margin="8,0,0,0">
+                    <TextBlock Text="周期数" Style="{StaticResource Label}" Margin="0,0,6,0"/>
+                    <TextBox x:Name="PeriodsBox" Text="5"/>
+                    <CheckBox x:Name="FollowDgFreqCheck" Content="跟随源" Margin="8,0,0,0" VerticalAlignment="Center"
+                              FontSize="12.5"
+                              ToolTip="勾选后，上方频率自动等于信号发生器频率（改 DG 频率会同步）"/>
+                </StackPanel>
             </Grid>
             <!-- 行2：时基挡位 + 微调 -->
             <Grid Margin="0,8,0,0">
                 <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
@@ -48,22 +58,9 @@
                                     Units="s,ms,us,ns" BaseUnit="s" Unit="s" Text="0.05"/>
                 <Button Grid.Column="2" x:Name="TbMinusButton" Content="−" MinWidth="36" Width="36" Margin="8,0,0,0"/>
                 <Button Grid.Column="3" x:Name="TbPlusButton" Content="+" MinWidth="36" Width="36" Margin="0"/>
+                <Button Grid.Column="4" x:Name="TbSetButton" Content="设置" Margin="8,0,0,0"/>
+                <Button Grid.Column="5" x:Name="TbAutoButton" Content="自动匹配" Margin="8,0,0,0"/>
             </Grid>
-            <!-- 行3：周期数 + 自动匹配 -->
-            <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
-                <TextBlock Text="周期数" Style="{StaticResource Label}" Margin="0,0,6,0"/>
-                <TextBox x:Name="PeriodsBox" Text="5"/>
-                <Button x:Name="TbAutoButton" Content="自动匹配" Margin="8,0,0,0"/>
-            </StackPanel>
-            <!-- 行4：设置 + 跟随源（原在时基行尾，挪行换窄度） -->
-            <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
-                <Button x:Name="TbSetButton" Content="设置" Margin="0,0,8,0"/>
-                <CheckBox x:Name="FollowDgFreqCheck" Content="跟随源" VerticalAlignment="Center"
-                          FontSize="12.5"
-                          ToolTip="勾选后，上方频率自动等于信号发生器频率（改 DG 频率会同步）"/>
-            </StackPanel>
-            <TextBlock x:Name="TimebaseResultText" Style="{StaticResource Meta}" FontSize="12" Margin="0,6,0,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Height="32" VerticalAlignment="Center"
-                       ToolTip="自动匹配后显示周期与时基"/>
         </StackPanel>
     </GroupBox>
 </ctrl:CardFrame>

@@ -28,23 +28,31 @@
         <StackPanel>
             <WrapPanel x:Name="AcqFieldsPanel">
                 <TextBlock Text="模式" Style="{StaticResource Label}" VerticalAlignment="Center"/>
+                <!--
+                    用户第 11 条：模式选项改中文显示。
+                    Content 是给人看的，SCPI 令牌（NORM/HRES/PEAK/AVER）由 MainWindow.AcqModeFull /
+                    AcqModeDisplay 双向映射：下发 :ACQ:TYPE 用全称，旧方案 JSON 里存的英文短令牌
+                    也能恢复。切文案不影响任何已存方案。
+                -->
                 <ComboBox x:Name="AcqModeBox" SelectedIndex="0" Margin="0,0,8,0">
-                    <ComboBoxItem Content="NORM"/><ComboBoxItem Content="HRES"/><ComboBoxItem Content="PEAK"/><ComboBoxItem Content="AVER"/>
+                    <ComboBoxItem Content="常规" ToolTip="NORMal"/>
+                    <ComboBoxItem Content="高分辨率" ToolTip="HRESolution"/>
+                    <ComboBoxItem Content="峰值检测" ToolTip="PEAK"/>
+                    <ComboBoxItem Content="平均" ToolTip="AVERages"/>
                 </ComboBox>
                 <TextBlock Text="深度" Style="{StaticResource Label}" VerticalAlignment="Center"/>
                 <ComboBox x:Name="MemoryDepthBox" SelectedIndex="0" Margin="0,0,8,0">
                     <ComboBoxItem Content="AUTO"/><ComboBoxItem Content="1k"/><ComboBoxItem Content="10k"/>
                     <ComboBoxItem Content="100k"/><ComboBoxItem Content="1M"/><ComboBoxItem Content="10M"/><ComboBoxItem Content="25M"/>
                 </ComboBox>
+            </WrapPanel>
+            <WrapPanel x:Name="AcquireFieldsPanel" Margin="0,8,0,0">
                 <TextBlock Text="平均" Style="{StaticResource Label}" VerticalAlignment="Center"/>
                 <TextBox x:Name="AcqAvgBox" Margin="0,0,8,0" Text="8"
-                         ToolTip="平均次数（仅模式 = AVER 生效，:ACQuire:AVERages）"/>
+                         ToolTip="平均次数（仅模式 = 平均 生效，:ACQuire:AVERages）"/>
                 <Button x:Name="AcqReadButton" Content="读取" MinWidth="60" Margin="0,0,8,0"/>
                 <Button x:Name="AcqApplyButton" Content="应用采样" Margin="0"/>
             </WrapPanel>
-            <TextBlock x:Name="AcqInfoText" Style="{StaticResource Meta}" Margin="0,8,0,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Height="32" VerticalAlignment="Center"
-                       Text="采样率 / 实际深度 / 平均次数 未读取"
-                       ToolTip=":ACQuire:SRATe? / :ACQuire:MDEPth? / :ACQuire:AVERages?"/>
         </StackPanel>
     </GroupBox>
 </ctrl:CardFrame>

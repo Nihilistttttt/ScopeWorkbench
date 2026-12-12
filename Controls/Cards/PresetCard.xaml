@@ -68,7 +68,7 @@
                 列宽 = Star（各带 MinWidth 40 兜底）：卡加宽后按钮拉伸填满行宽，
                 卡内不再出现右侧空白；按钮永远填满列宽不会把自己顶出卡外。
             -->
-            <Grid Margin="0,16,0,0">
+            <Grid Margin="0,8,0,0">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" MinWidth="40"/>
                     <ColumnDefinition Width="8"/>
@@ -88,13 +88,13 @@
                         ToolTip="用界面现有参数覆盖当前方案；编辑可增删测量项（最多 10 项）"/>
 
                 <Button Grid.Row="1" Grid.Column="0" x:Name="PresetNewButton" Content="新建"
-                        MinWidth="0" Padding="2,0" HorizontalAlignment="Stretch" Margin="0,16,0,0"/>
+                        MinWidth="0" Padding="2,0" HorizontalAlignment="Stretch" Margin="0,8,0,0"/>
                 <Button Grid.Row="1" Grid.Column="2" x:Name="PresetEditButton" Content="编辑"
-                        MinWidth="0" Padding="2,0" HorizontalAlignment="Stretch" Margin="0,16,0,0"/>
+                        MinWidth="0" Padding="2,0" HorizontalAlignment="Stretch" Margin="0,8,0,0"/>
 
                 <Button Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="3" x:Name="PresetDeleteButton"
                         Content="删除" Style="{StaticResource DangerOutlineButton}"
-                        MinWidth="0" Padding="2,0" HorizontalAlignment="Stretch" Margin="0,16,0,0"/>
+                        MinWidth="0" Padding="2,0" HorizontalAlignment="Stretch" Margin="0,8,0,0"/>
             </Grid>
         </StackPanel>
     </GroupBox>

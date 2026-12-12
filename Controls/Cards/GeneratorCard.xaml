@@ -148,8 +148,7 @@
                                     Units="s,ns" BaseUnit="s" Unit="ns" Text="0.000000001"/>
             </Grid>
 
-            <TextBlock x:Name="GenHintText" Style="{StaticResource Meta}" Margin="0,8,0,0"
-                       Text="灰色字段在当前波形下无效、不会下发 · Vpp/偏置 ↔ 高/低 自动换算 · 硬限 4 Vpp"/>
+
 
             <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
                 <Button x:Name="GenApplyButton" Content="应用" Style="{StaticResource PrimaryButton}"

@@ -69,7 +69,7 @@
                 <Button x:Name="MeasNewSetButton" Content="新建" MinWidth="60" Margin="0,0,8,0"
                         ToolTip="把当前测量项存成一套新方案"/>
                 <Button x:Name="MeasDeleteSetButton" Content="删除" Style="{StaticResource DangerOutlineButton}"
-                        MinWidth="60" Margin="0"/>
+                        MinWidth="60" Margin="0,0,8,0"/>
             </WrapPanel>
 
             <Border Height="1" Background="{StaticResource BorderHair}" Margin="0,12,0,10"/>
@@ -80,11 +80,16 @@
                            VerticalAlignment="Center"/>
                 <TextBlock x:Name="MeasureCountText" Text="0 / 10" Style="{StaticResource Meta}"
                            Margin="0,0,12,0" VerticalAlignment="Center"/>
-                <Button x:Name="MeasAddItemButton" Content="+ 添加测量项" MinWidth="104" Margin="0"
+                <Button x:Name="MeasAddItemButton" Content="+ 添加测量项" MinWidth="104" Margin="0,0,8,0"
                         ToolTip="最多 10 项（示波器 ITEM1–ITEM10 上限，见手册 2-106）"/>
-                <TextBlock Style="{StaticResource Meta}" Margin="16,0,0,0" VerticalAlignment="Center"
-                           Text="拖动 ⋮⋮ 调整顺序（左→右 = 屏幕左→右）"
-                           ToolTip="界面从左到右对应示波器 ITEM1→ITEM10 的屏幕从左到右；松手即按新顺序下发。"/>
+                <Button x:Name="StatToggleButton" Content="打开统计" Margin="0,0,8,0"
+                        ToolTip="开/关双向切换：当前开着就关，关着就开"/>
+                <Button x:Name="MeasResetStatButton" Content="复位" MinWidth="52" Margin="0,0,8,0"
+                        ToolTip="清空历史数据（:MEASure:STATistic:RESet），统计保持开启"/>
+                <!-- 用户第 13 条：「读取统计」删掉 —— 打开统计/复位之后本来就会回读一次，单独的读取按钮没有意义 -->
+                <TextBlock  x:Name="StatResultText" Style="{StaticResource Meta}"
+                            Margin="0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Text="—"
+                            FontWeight="SemiBold" ToolTip="当前 / 最大 / 最小 / 平均 / 标准差 / 次数"/>
             </WrapPanel>
             <!-- MaxWidth 必须绑回 MeasureBody.MinWidth：
                  CardFrame 的内部约定是"内容按无限宽测量"（见 Controls/CardFrame.cs 的 remarks），
@@ -94,49 +99,9 @@
             <WrapPanel x:Name="MeasureItemsPanel" Margin="0,8,0,0"
                        MaxWidth="{Binding MinWidth, ElementName=MeasureBody}"/>
 
-            <!-- 行 3：统计（:MEASure:STATistic，手册 2-109）：统计自动覆盖所有已打开的测量项，
-                 不需要选「统计项/源」——写 ITEM 反而会额外打开一项测量、干扰已有测量。 -->
-            <Grid Margin="0,12,0,0">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="*"/>
-                </Grid.ColumnDefinitions>
-                <TextBlock Text="统计" Style="{StaticResource Label}" VerticalAlignment="Center" Margin="0,0,8,0"
-                           ToolTip="统计自动覆盖全部已开测量项（当前/最大/最小/平均/标准差/次数）"/>
-                <Button Grid.Column="1" x:Name="StatToggleButton" Content="打开统计" Margin="0,0,8,0"
-                        ToolTip="开/关双向切换：当前开着就关，关着就开"/>
-                <Button Grid.Column="2" x:Name="MeasResetStatButton" Content="复位" MinWidth="52" Margin="0,0,8,0"
-                        ToolTip="清空历史数据（:MEASure:STATistic:RESet），统计保持开启"/>
-                <Button Grid.Column="3" x:Name="MeasReadStatButton" Content="读取统计" MinWidth="80" Margin="0,0,8,0"/>
-                <TextBlock Grid.Column="4" x:Name="StatResultText" Style="{StaticResource Meta}"
-                           Margin="0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Text="—"
-                           FontWeight="SemiBold" ToolTip="当前 / 最大 / 最小 / 平均 / 标准差 / 次数"/>
-            </Grid>
-
-            <!-- 行 4：SCPI 自由命令 -->
-            <Grid Margin="0,10,0,0">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="*"/>
-                </Grid.ColumnDefinitions>
-                <TextBlock Text="SCPI" Style="{StaticResource Label}" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                <!-- 长文本输入（自由命令）：不参与"按字数定量"，靠 * 列撑满 + 布局下限 240 -->
-                <TextBox x:Name="ScpiCommandBox" Grid.Column="1" Margin="0,0,8,0"
-                         ctrl:UiHelpers.AutoWidth="Off" MinWidth="{StaticResource W_CommandInput}"
-                         FontFamily="Consolas, Microsoft YaHei UI" FontSize="12"
-                         ToolTip="任意示波器命令：以 ? 结尾会读回响应，否则直接下发并回读 :SYST:ERR?（命令会立即执行，慎用）"/>
-                <Button Grid.Column="2" x:Name="MeasSendScpiButton" Content="发送" MinWidth="52" Margin="0,0,8,0"/>
-                <TextBlock Grid.Column="3" x:Name="ScpiResultText" Style="{StaticResource Meta}" FontSize="12"
-                           Margin="0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
-                           ToolTip="最近一条 SCPI 的响应"/>
-            </Grid>
-
-            <!-- 行 5：DVM + 计数器（同一行，结果文本吃掉剩余宽度） -->
+            <!-- 行 3：DVM + 计数器（同一行；用户第 13 条：读 DVM/读频率改成**开关**——
+                 开 = 使能 + 回读一次当前值，关 = 关闭使能；不再单独放"读取"按钮。
+                 结果文本吃掉剩余宽度） -->
             <Grid Margin="0,10,0,0">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>
@@ -156,12 +121,14 @@
                 <ComboBox x:Name="DvmModeBox" Grid.Column="2" SelectedIndex="1" Margin="0,0,8,0">
                     <ComboBoxItem Content="DC"/><ComboBoxItem Content="ACRMs"/><ComboBoxItem Content="DCRMs"/>
                 </ComboBox>
-                <Button Grid.Column="3" x:Name="MeasReadDvmButton" Content="读 DVM" MinWidth="76" Margin="0,0,16,0"/>
+                <Button Grid.Column="3" x:Name="MeasReadDvmButton" Content="开启 DVM" MinWidth="88" Margin="0,0,16,0"
+                        ToolTip="开/关双向切换：开启 = 使能数字电压表并回读一次当前值"/>
                 <TextBlock Grid.Column="4" Text="计数器" Style="{StaticResource Label}" VerticalAlignment="Center" Margin="0,0,8,0"/>
                 <ComboBox x:Name="CounterSourceBox" Grid.Column="5" SelectedIndex="2" Margin="0,0,8,0">
                     <ComboBoxItem Content="CH1"/><ComboBoxItem Content="CH2"/><ComboBoxItem Content="CH3"/><ComboBoxItem Content="CH4"/>
                 </ComboBox>
-                <Button Grid.Column="6" x:Name="MeasReadCounterButton" Content="读频率" MinWidth="76" Margin="0,0,8,0"/>
+                <Button Grid.Column="6" x:Name="MeasReadCounterButton" Content="开启计数器" MinWidth="88" Margin="0,0,8,0"
+                        ToolTip="开/关双向切换：开启 = 使能频率计数器（6 位分辨率）并回读一次当前值"/>
                 <TextBlock Grid.Column="8" x:Name="DvmCounterText" Text="DVM / 计数器 未读取" Style="{StaticResource Meta}"
                            FontSize="12" Margin="0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
                            ToolTip="DVM / 计数器读数"/>
