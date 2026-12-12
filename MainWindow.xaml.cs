@@ -1287,49 +1287,9 @@ public partial class MainWindow : Window
         UpdatePendingCount();
     }
 
-    private static TextBlock RowLabel(string t) => new()
-    {
-        Text = t,
-        FontSize = 12,
-        Foreground = new SolidColorBrush(Color.FromRgb(0x5A, 0x6B, 0x84)),
-        VerticalAlignment = VerticalAlignment.Center,
-        Margin = new Thickness(0, 0, 4, 0)
-    };
-
-    private static NumberUnitBox MakeNum(string text) => new()
-    {
-        Units = "V,mV,uV", BaseUnit = "V", Unit = "V", Text = text,
-        // B2：通道「垂直 / 偏移」关掉自动换算——手调电压时单位被悄悄改掉会让人误判刻度。
-        AutoConvert = false,
-        // B1：不再给 NumberWidth / UnitWidth —— 0 = 按内容实测（数字区 max(64,5字)，单位区最长单位）。
-        FieldHeight = UiTokens.D("H_FieldSm", 30),
-        HorizontalAlignment = HorizontalAlignment.Left,
-        VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0)
-    };
-
-    private static ComboBox MakeCombo(params string[] items)
-    {
-        var cb = new ComboBox
-        {
-            Height = UiTokens.D("H_FieldSm", 30), HorizontalAlignment = HorizontalAlignment.Left,
-            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0)
-        };
-        foreach (var it in items) cb.Items.Add(new ComboBoxItem { Content = it });
-        cb.SelectedIndex = 0;
-        UiHelpers.AutoSizeCombo(cb);
-        return cb;
-    }
-
-    // 参数组：左侧标签 + 右侧控件（控件按自身内容/最长项宽度，不拉伸）。
-    // 让控件在自己的星号列里横向拉伸：清掉固定宽度，用 MaxWidth 兜住，避免又回到「输入框太宽」。
     /// <summary>
-    /// 让控件在星号列里铺满，但宽度封顶在"内容宽度"（B1：不再传硬编码上限）。
-    /// </summary>
-    /// <param name="c">目标控件。</param>
-    /// <summary>
-    /// B3.1：卡片改"由内容定宽"后，行内控件不再做拉伸/封顶，只保证**不低于内容宽**。
-    /// 旧实现会 <c>ClearValue(Width)</c> + 设 <c>MaxWidth</c>，在星号列取消后会让控件缩到最小宽，
-    /// 进而把整张卡挤扁（1920 图里采样卡只剩 ~130px 就是这个原因）。
+    /// B3.1：卡片改"由内容定宽"后，行内控件不做拉伸/封顶，只保证**不低于内容宽**
+    /// （MinWidth 由内容实测：NumberUnitBox=ContentWidth、ComboBox=最长选项、TextBox=5 字下限）。
     /// </summary>
     /// <param name="c">目标控件。</param>
     private static void StretchCtl(FrameworkElement c)
@@ -1344,219 +1304,71 @@ public partial class MainWindow : Window
         };
     }
 
-    private static Grid MakeField(string label, FrameworkElement ctl)
-    {
-        var g = new Grid { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
-        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var lb = RowLabel(label);
-        lb.Margin = new Thickness(0, 0, 6, 0);
-        Grid.SetColumn(lb, 0);
-        g.Children.Add(lb);
-        ctl.HorizontalAlignment = HorizontalAlignment.Left;
-        ctl.VerticalAlignment = VerticalAlignment.Center;
-        ctl.Margin = new Thickness(0);
-        Grid.SetColumn(ctl, 1);
-        g.Children.Add(ctl);
-        return g;
-    }
-
-    private static FrameworkElement MakeName(string text, string colorHex, string textHex)
-    {
-        // B1：名称列宽按实际文字实测（CH1..MATH1 宽度不同就不同宽），不再固定 72。
-        double nameWidth = TextMetrics.Ceil8(
-            TextMetrics.TextWidth(text, new Typeface(new FontFamily("Segoe UI, Microsoft YaHei UI"),
-                FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal), 13, 1.0)
-            + 3 /* 色条 */ + 16 /* 色条左右留白 */);
-        var g = new Grid { Width = nameWidth, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
-        g.Children.Add(new Border
-        {
-            Width = 3, Height = 18, CornerRadius = new CornerRadius(2),
-            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center,
-            Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(colorHex))
-        });
-        g.Children.Add(new TextBlock
-        {
-            Text = text, FontSize = 13, FontWeight = FontWeights.SemiBold,
-            Margin = new Thickness(10, 0, 6, 0),   // 给左侧色条让位，文字才不会压在色条上
-            HorizontalAlignment = HorizontalAlignment.Center, TextAlignment = TextAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-            Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString(textHex))
-        });
-        return g;
-    }
-
-    private static (Border chip, System.Windows.Shapes.Ellipse dot, TextBlock text) MakeChip()
-    {
-        var dot = new System.Windows.Shapes.Ellipse
-        {
-            Width = 6, Height = 6, VerticalAlignment = VerticalAlignment.Center,
-            Fill = new SolidColorBrush(Color.FromRgb(0x94, 0xA3, 0xB8))
-        };
-        // B3 防跳动：状态 chip 用固定宽度槽（W_RowStatusSlot=72）+ 省略号，文字变化不再把整行挤来挤去。
-        var tx = new TextBlock
-        {
-            Text = "未读取", FontSize = 12, Margin = new Thickness(6, 0, 0, 0),
-            VerticalAlignment = VerticalAlignment.Center,
-            TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis,
-        };
-        var sp = new StackPanel { Orientation = Orientation.Horizontal };
-        sp.Children.Add(dot);
-        sp.Children.Add(tx);
-        var chip = new Border
-        {
-            Child = sp,
-            CornerRadius = new CornerRadius(9),
-            Padding = new Thickness(8, 2, 8, 2),
-            Background = new SolidColorBrush(Color.FromRgb(0xF1, 0xF5, 0xF9)),
-            BorderThickness = new Thickness(0),
-            VerticalAlignment = VerticalAlignment.Center,
-            Width = UiTokens.D("W_RowStatusSlot", 72),   // 固定宽度槽，防止状态文字变化导致行内抖动
-            ToolTip = "未读取"
-        };
-        return (chip, dot, tx);
-    }
-
+    // B4-3 追加：CH/MATH 行的列结构、控件、边距已翻译成 Controls/Cards/ChannelRow.xaml /
+    // MathRow.xaml（10 列全 Auto、MakeField 右距 12、chip 固定槽 W_RowStatusSlot 等口径照搬）。
+    // 本方法只负责：new 行实例 → SetTitle/设色 → 挂事件（处理器一律留驻本文件）→ 登记进 _chanRows。
     private void BuildChRow(int ch)
     {
-        var grid = new Grid { Margin = new Thickness(0, 3, 0, 3) };
-        // 2/3=垂直/偏移、5/6/7=带宽/耦合/探头 用星号列，控件拉伸填充，行内容铺满整行宽度，
-        // 其余列按内容自适应，最后一列放状态/删除按钮并靠右。
-        // B3.1：卡片按内容定宽 → 星号列在无限宽测量下只会塌成最小宽，全部改 Auto
-        var starCols = Array.Empty<int>();
-        for (int i = 0; i < 10; i++)
-        {
-            bool star = Array.IndexOf(starCols, i) >= 0;
-            grid.ColumnDefinitions.Add(new ColumnDefinition
-            {
-                Width = star ? new GridLength(1, GridUnitType.Star) : GridLength.Auto
-            });
-        }
-
-        var name = MakeName("CH" + ch, ChColors[ch], ChTextColors[ch]);
-        Grid.SetColumn(name, 0); grid.Children.Add(name);
-
-        var en = new CheckBox { IsChecked = true, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0), ToolTip = "显示该通道" };
-        Grid.SetColumn(en, 1); grid.Children.Add(en);
-
-        var sc = MakeNum("0.2");
-        StretchCtl(sc);
-        var fSc = MakeField("垂直", sc); Grid.SetColumn(fSc, 2); grid.Children.Add(fSc);
-
-        var of = MakeNum("0");
-        StretchCtl(of);
-        var fOf = MakeField("偏移", of); Grid.SetColumn(fOf, 3); grid.Children.Add(fOf);
-
-        var inv = new CheckBox { Content = "反相", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
-        Grid.SetColumn(inv, 4); grid.Children.Add(inv);
-
-        var bw = MakeCombo("OFF", "20M", "100M", "200M"); bw.SelectedIndex = 2;
-        StretchCtl(bw);
-        var fBw = MakeField("带宽", bw); Grid.SetColumn(fBw, 5); grid.Children.Add(fBw);
-
-        var coup = MakeCombo("DC", "AC", "GND");
-        StretchCtl(coup);
-        var fCoup = MakeField("耦合", coup); Grid.SetColumn(fCoup, 6); grid.Children.Add(fCoup);
-
-        var probe = MakeCombo("1X", "10X", "100X");
-        StretchCtl(probe);
-        var fProbe = MakeField("探头", probe); Grid.SetColumn(fProbe, 7); grid.Children.Add(fProbe);
-
-        var (chip, dot, status) = MakeChip();
-        // CH 行没有删除按钮，状态芯片放到最后一列靠右，避免行尾留一大片空白。
-        Grid.SetColumn(chip, 9); chip.HorizontalAlignment = HorizontalAlignment.Right; grid.Children.Add(chip);
+        var rowCtl = new Controls.Cards.ChannelRow();
+        rowCtl.SetTitle("CH" + ch, ChColors[ch], ChTextColors[ch]);
 
         var row = new ChanRow
         {
-            IsMath = false, Index = ch, En = en, Bw = bw, Scale = sc, Offset = of,
-            Coup = coup, Probe = probe, Inv = inv, Chip = chip, Dot = dot, Status = status, Panel = grid
+            IsMath = false, Index = ch, En = rowCtl.EnCheck, Bw = rowCtl.BwCombo, Scale = rowCtl.ScaleBox,
+            Offset = rowCtl.OffsetBox, Coup = rowCtl.CoupCombo, Probe = rowCtl.ProbeCombo, Inv = rowCtl.InvertCheck,
+            Chip = rowCtl.StatusChip, Dot = rowCtl.StatusDot, Status = rowCtl.StatusText, Panel = rowCtl
         };
         _chanRows.Add(row);
 
-        int cap = ch;
-        sc.TextChanged += (_, _) => MarkChannelPending(cap);
-        of.TextChanged += (_, _) => MarkChannelPending(cap);
-        bw.SelectionChanged += (_, _) => MarkChannelPending(cap);
-        coup.SelectionChanged += (_, _) => MarkChannelPending(cap);
-        probe.SelectionChanged += (_, _) => MarkChannelPending(cap);
-        inv.Checked += (_, _) => MarkChannelPending(cap);
-        inv.Unchecked += (_, _) => MarkChannelPending(cap);
-        en.Checked += (_, _) => { if (!_suppressChannelDirty) UpdateChannelSummaries(); };
-        en.Unchecked += (_, _) => { if (!_suppressChannelDirty) UpdateChannelSummaries(); };
+        // 行内控件"不低于内容宽"（原 StretchCtl 口径：MinWidth 由内容实测，不做拉伸/封顶）
+        StretchCtl(rowCtl.ScaleBox);
+        StretchCtl(rowCtl.OffsetBox);
+        StretchCtl(rowCtl.BwCombo);
+        StretchCtl(rowCtl.CoupCombo);
+        StretchCtl(rowCtl.ProbeCombo);
 
-        ChannelRowsPanel.Children.Add(grid);
+        int cap = ch;
+        rowCtl.ScaleBox.TextChanged += (_, _) => MarkChannelPending(cap);
+        rowCtl.OffsetBox.TextChanged += (_, _) => MarkChannelPending(cap);
+        rowCtl.BwCombo.SelectionChanged += (_, _) => MarkChannelPending(cap);
+        rowCtl.CoupCombo.SelectionChanged += (_, _) => MarkChannelPending(cap);
+        rowCtl.ProbeCombo.SelectionChanged += (_, _) => MarkChannelPending(cap);
+        rowCtl.InvertCheck.Checked += (_, _) => MarkChannelPending(cap);
+        rowCtl.InvertCheck.Unchecked += (_, _) => MarkChannelPending(cap);
+        rowCtl.EnCheck.Checked += (_, _) => { if (!_suppressChannelDirty) UpdateChannelSummaries(); };
+        rowCtl.EnCheck.Unchecked += (_, _) => { if (!_suppressChannelDirty) UpdateChannelSummaries(); };
+
+        ChannelRowsPanel.Children.Add(rowCtl);
     }
 
     private void BuildMathRow(int n)
     {
-        var grid = new Grid { Margin = new Thickness(0, 3, 0, 3) };
-        // 2/3=垂直/偏移、5/6/7=带宽/耦合/探头 用星号列，控件拉伸填充，行内容铺满整行宽度，
-        // 其余列按内容自适应，最后一列放状态/删除按钮并靠右。
-        // B3.1：卡片按内容定宽 → 星号列在无限宽测量下只会塌成最小宽，全部改 Auto
-        var starCols = Array.Empty<int>();
-        for (int i = 0; i < 10; i++)
-        {
-            bool star = Array.IndexOf(starCols, i) >= 0;
-            grid.ColumnDefinitions.Add(new ColumnDefinition
-            {
-                Width = star ? new GridLength(1, GridUnitType.Star) : GridLength.Auto
-            });
-        }
-
-        var name = MakeName("MATH" + n, "#0EA5E9", "#0369A1");
-        Grid.SetColumn(name, 0); grid.Children.Add(name);
-
-        var en = new CheckBox { IsChecked = true, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0), ToolTip = "显示该数学通道" };
-        Grid.SetColumn(en, 1); grid.Children.Add(en);
-
-        var sc = MakeNum("0.2");
-        StretchCtl(sc);
-        var fSc = MakeField("垂直", sc); Grid.SetColumn(fSc, 2); grid.Children.Add(fSc);
-
-        var of = MakeNum("0");
-        StretchCtl(of);
-        var fOf = MakeField("偏移", of); Grid.SetColumn(fOf, 3); grid.Children.Add(fOf);
-
-        var inv = new CheckBox { Content = "反相", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0), ToolTip = "运算结果反相（对 FFT 无效）" };
-        Grid.SetColumn(inv, 4); grid.Children.Add(inv);
-
-        var sa = MakeCombo("CH1", "CH2", "CH3", "CH4"); sa.SelectedIndex = 0;
-        var fA = MakeField("源A", sa); Grid.SetColumn(fA, 5); grid.Children.Add(fA);
-
-        var op = MakeCombo("+", "−", "×", "÷");
-        var fOp = MakeField("运算", op); Grid.SetColumn(fOp, 6); grid.Children.Add(fOp);
-
-        var sb = MakeCombo("CH1", "CH2", "CH3", "CH4"); sb.SelectedIndex = 1;
-        var fB = MakeField("源B", sb); Grid.SetColumn(fB, 7); grid.Children.Add(fB);
-
-        var (chip, dot, status) = MakeChip();
-        Grid.SetColumn(chip, 8); grid.Children.Add(chip);
-
-        var del = new Button
-        {
-            Content = "✕", Width = 30, MinWidth = 30, Padding = new Thickness(0), Margin = new Thickness(8, 0, 0, 0),
-            VerticalAlignment = VerticalAlignment.Center, ToolTip = "删除该数学通道"
-        };
-        Grid.SetColumn(del, 9); del.HorizontalAlignment = HorizontalAlignment.Right; del.Margin = new Thickness(8, 0, 2, 0); grid.Children.Add(del);
+        var rowCtl = new Controls.Cards.MathRow();
+        rowCtl.SetTitle("MATH" + n, "#0EA5E9", "#0369A1");
 
         var row = new ChanRow
         {
-            IsMath = true, Index = n, En = en, Oper = op, SrcA = sa, SrcB = sb,
-            Scale = sc, Offset = of, Inv = inv, Chip = chip, Dot = dot, Status = status, Panel = grid
+            IsMath = true, Index = n, En = rowCtl.EnCheck, Oper = rowCtl.OpCombo,
+            SrcA = rowCtl.SourceA, SrcB = rowCtl.SourceB,
+            Scale = rowCtl.ScaleBox, Offset = rowCtl.OffsetBox, Inv = rowCtl.InvertCheck,
+            Chip = rowCtl.StatusChip, Dot = rowCtl.StatusDot, Status = rowCtl.StatusText, Panel = rowCtl
         };
         _chanRows.Add(row);
-        del.Click += (_, _) => { ChannelRowsPanel.Children.Remove(grid); _chanRows.Remove(row); };
-        en.Checked += (_, _) => { status.Text = "待应用"; };
-        en.Unchecked += (_, _) => { status.Text = "待应用"; };
-        inv.Checked += (_, _) => { status.Text = "待应用"; };
-        inv.Unchecked += (_, _) => { status.Text = "待应用"; };
-        op.SelectionChanged += (_, _) => { status.Text = "待应用"; };
-        sa.SelectionChanged += (_, _) => { status.Text = "待应用"; };
-        sb.SelectionChanged += (_, _) => { status.Text = "待应用"; };
-        sc.TextChanged += (_, _) => { status.Text = "待应用"; };
-        of.TextChanged += (_, _) => { status.Text = "待应用"; };
 
-        ChannelRowsPanel.Children.Add(grid);
+        // ✕ 删除：整行从面板与登记表里移除（无 SCPI 下发，应用改动时才生效）
+        rowCtl.DelButton.Click += (_, _) => { ChannelRowsPanel.Children.Remove(rowCtl); _chanRows.Remove(row); };
+        // MATH 行任何改动 → 状态置"待应用"（CH 行走 MarkChannelPending，口径不同）
+        rowCtl.EnCheck.Checked += (_, _) => { rowCtl.StatusText.Text = "待应用"; };
+        rowCtl.EnCheck.Unchecked += (_, _) => { rowCtl.StatusText.Text = "待应用"; };
+        rowCtl.InvertCheck.Checked += (_, _) => { rowCtl.StatusText.Text = "待应用"; };
+        rowCtl.InvertCheck.Unchecked += (_, _) => { rowCtl.StatusText.Text = "待应用"; };
+        rowCtl.OpCombo.SelectionChanged += (_, _) => { rowCtl.StatusText.Text = "待应用"; };
+        rowCtl.SourceA.SelectionChanged += (_, _) => { rowCtl.StatusText.Text = "待应用"; };
+        rowCtl.SourceB.SelectionChanged += (_, _) => { rowCtl.StatusText.Text = "待应用"; };
+        rowCtl.ScaleBox.TextChanged += (_, _) => { rowCtl.StatusText.Text = "待应用"; };
+        rowCtl.OffsetBox.TextChanged += (_, _) => { rowCtl.StatusText.Text = "待应用"; };
+
+        ChannelRowsPanel.Children.Add(rowCtl);
     }
 
     private ChanRow? FindChRow(int ch)
