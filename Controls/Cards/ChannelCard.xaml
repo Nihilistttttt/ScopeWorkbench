@@ -33,10 +33,7 @@
             <StackPanel>
                 <WrapPanel>
                     <TextBlock Text="批量" Style="{StaticResource Label}" Margin="2,0,6,0"/>
-                    <TextBlock Text="带宽" Style="{StaticResource Label}" Margin="0,0,6,0"/>
-                    <ComboBox x:Name="BatchBw" SelectedIndex="1" Margin="0,0,10,6">
-                        <ComboBoxItem Content="OFF"/><ComboBoxItem Content="20M"/><ComboBoxItem Content="100M"/><ComboBoxItem Content="200M"/>
-                    </ComboBox>
+                    
                     <TextBlock Text="垂直" Style="{StaticResource Label}" Margin="0,0,6,0"/>
                     <ctrl:NumberUnitBox x:Name="BatchScale" Margin="0,0,10,6"
                                         AutoConvert="False"
@@ -45,6 +42,11 @@
                     <ctrl:NumberUnitBox x:Name="BatchOffset" Margin="0,0,10,6"
                                         AutoConvert="False"
                                         Units="V,mV,uV" BaseUnit="V" Unit="V" Text="0"/>
+                    <CheckBox x:Name="BatchInvert" Content="反相" Margin="0,0,10,6" VerticalAlignment="Center" ToolTip="勾选=批量设为反相"/>
+                    <TextBlock Text="带宽" Style="{StaticResource Label}" Margin="0,0,6,0"/>
+                    <ComboBox x:Name="BatchBw" SelectedIndex="1" Margin="0,0,10,6">
+                        <ComboBoxItem Content="OFF"/><ComboBoxItem Content="20M"/><ComboBoxItem Content="100M"/><ComboBoxItem Content="200M"/>
+                    </ComboBox>
                     <TextBlock Text="耦合" Style="{StaticResource Label}" Margin="0,0,6,0"/>
                     <ComboBox x:Name="BatchCoupling" SelectedIndex="0" Margin="0,0,10,6">
                         <ComboBoxItem Content="DC"/><ComboBoxItem Content="AC"/><ComboBoxItem Content="GND"/>
@@ -53,7 +55,6 @@
                     <ComboBox x:Name="BatchProbe" SelectedIndex="0" Margin="0,0,10,6">
                         <ComboBoxItem Content="1X"/><ComboBoxItem Content="10X"/><ComboBoxItem Content="100X"/>
                     </ComboBox>
-                    <CheckBox x:Name="BatchInvert" Content="反相" Margin="0,0,10,6" VerticalAlignment="Center" ToolTip="勾选=批量设为反相"/>
                     <CheckBox x:Name="BatchFollow" Content="跟随源" Margin="0,0,0,6" VerticalAlignment="Center" ToolTip="总设置：垂直挡位按信号源幅度自动选 1-2-5 标准挡位；信号源 Vpp 变化自动应用（作用于所有显示开的 CH）"/>
                 </WrapPanel>
                 <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
