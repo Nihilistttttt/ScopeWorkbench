@@ -31,32 +31,128 @@
             <StackPanel x:Name="ChannelRowsPanel"/>
             <Border Height="1" Background="{StaticResource BorderSubtle}" Margin="0,8,0,8"/>
             <StackPanel>
-                <WrapPanel>
-                    <TextBlock Text="批量" Style="{StaticResource Label}" Margin="2,0,6,0"/>
-                    
-                    <TextBlock Text="垂直" Style="{StaticResource Label}" Margin="0,0,6,0"/>
-                    <ctrl:NumberUnitBox x:Name="BatchScale" Margin="0,0,10,6"
-                                        AutoConvert="False"
-                                        Units="V,mV,uV" BaseUnit="V" Unit="V" Text="0.2"/>
-                    <TextBlock Text="偏移" Style="{StaticResource Label}" Margin="0,0,6,0"/>
-                    <ctrl:NumberUnitBox x:Name="BatchOffset" Margin="0,0,10,6"
-                                        AutoConvert="False"
-                                        Units="V,mV,uV" BaseUnit="V" Unit="V" Text="0"/>
-                    <CheckBox x:Name="BatchInvert" Content="反相" Margin="0,0,10,6" VerticalAlignment="Center" ToolTip="勾选=批量设为反相"/>
-                    <TextBlock Text="带宽" Style="{StaticResource Label}" Margin="0,0,6,0"/>
-                    <ComboBox x:Name="BatchBw" SelectedIndex="1" Margin="0,0,10,6">
-                        <ComboBoxItem Content="OFF"/><ComboBoxItem Content="20M"/><ComboBoxItem Content="100M"/><ComboBoxItem Content="200M"/>
-                    </ComboBox>
-                    <TextBlock Text="耦合" Style="{StaticResource Label}" Margin="0,0,6,0"/>
-                    <ComboBox x:Name="BatchCoupling" SelectedIndex="0" Margin="0,0,10,6">
-                        <ComboBoxItem Content="DC"/><ComboBoxItem Content="AC"/><ComboBoxItem Content="GND"/>
-                    </ComboBox>
-                    <TextBlock Text="探头" Style="{StaticResource Label}" Margin="0,0,6,0"/>
-                    <ComboBox x:Name="BatchProbe" SelectedIndex="0" Margin="0,0,10,6">
-                        <ComboBoxItem Content="1X"/><ComboBoxItem Content="10X"/><ComboBoxItem Content="100X"/>
-                    </ComboBox>
-                    <CheckBox x:Name="BatchFollow" Content="跟随源" Margin="0,0,0,6" VerticalAlignment="Center" ToolTip="总设置：垂直挡位按信号源幅度自动选 1-2-5 标准挡位；信号源 Vpp 变化自动应用（作用于所有显示开的 CH）"/>
-                </WrapPanel>
+                <!--
+                    批量条：与 ChannelRow.xaml 完全同构的 10 列 Grid，列宽令牌同源
+                    （Themes/DesignTokens.xaml 的 W_RowCol*），因此每个字段的 x 起点
+                    与上方 CH/MATH 行逐列重合。字段内部也复用行内结构：
+                    垂直/偏移 = Auto 标签槽 + MinWidth=W_RowNumBox 的数字框；
+                    带宽/耦合/探头 = W_RowFieldLabelSlot + Width=W_RowFieldCombo。
+                    控件顺序保持用户调整后的顺序不变：批量/垂直/偏移/反相/带宽/耦合/探头/跟随源。
+                -->
+                <Grid Margin="0,3,0,3">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="{StaticResource W_RowColName}"/>
+                        <ColumnDefinition Width="{StaticResource W_RowColEnable}"/>
+                        <ColumnDefinition Width="{StaticResource W_RowColScale}"/>
+                        <ColumnDefinition Width="{StaticResource W_RowColOffset}"/>
+                        <ColumnDefinition Width="{StaticResource W_RowColInvert}"/>
+                        <ColumnDefinition Width="{StaticResource W_RowColFieldA}"/>
+                        <ColumnDefinition Width="{StaticResource W_RowColFieldB}"/>
+                        <ColumnDefinition Width="{StaticResource W_RowColFieldC}"/>
+                        <ColumnDefinition Width="{StaticResource W_RowColAction}"/>
+                        <ColumnDefinition Width="{StaticResource W_RowColStatus}"/>
+                    </Grid.ColumnDefinitions>
+
+                    <!-- 0：批量（对齐上方名称列） -->
+                    <TextBlock Text="批量" Style="{StaticResource Label}" Margin="0" VerticalAlignment="Center"/>
+
+                    <!-- 1：（空，上方是显示开关） -->
+
+                    <!-- 2：垂直 -->
+                    <Grid Grid.Column="2" VerticalAlignment="Center" Margin="0,0,12,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="垂直" Style="{StaticResource Label}" FontSize="12"
+                                   Foreground="{StaticResource TextMuted}"
+                                   VerticalAlignment="Center" Margin="0,0,6,0"/>
+                        <ctrl:NumberUnitBox x:Name="BatchScale" Grid.Column="1" Margin="0"
+                                            HorizontalAlignment="Left" VerticalAlignment="Center"
+                                            AutoConvert="False"
+                                            Units="V,mV,uV" BaseUnit="V" Unit="V" Text="0.2"
+                                            FieldHeight="30" MinWidth="{StaticResource W_RowNumBox}"/>
+                    </Grid>
+
+                    <!-- 3：偏移 -->
+                    <Grid Grid.Column="3" VerticalAlignment="Center" Margin="0,0,12,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="偏移" Style="{StaticResource Label}" FontSize="12"
+                                   Foreground="{StaticResource TextMuted}"
+                                   VerticalAlignment="Center" Margin="0,0,6,0"/>
+                        <ctrl:NumberUnitBox x:Name="BatchOffset" Grid.Column="1" Margin="0"
+                                            HorizontalAlignment="Left" VerticalAlignment="Center"
+                                            AutoConvert="False"
+                                            Units="V,mV,uV" BaseUnit="V" Unit="V" Text="0"
+                                            FieldHeight="30" MinWidth="{StaticResource W_RowNumBox}"/>
+                    </Grid>
+
+                    <!-- 4：反相 -->
+                    <CheckBox x:Name="BatchInvert" Grid.Column="4" Content="反相"
+                              VerticalAlignment="Center" Margin="0,0,12,0"
+                              ToolTip="勾选=批量设为反相"/>
+
+                    <!-- 5：带宽 -->
+                    <Grid Grid.Column="5" VerticalAlignment="Center" Margin="0,0,12,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="{StaticResource W_RowFieldLabelSlot}"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="带宽" Style="{StaticResource Label}" FontSize="12"
+                                   Foreground="{StaticResource TextMuted}"
+                                   VerticalAlignment="Center" Margin="0,0,6,0"/>
+                        <ComboBox x:Name="BatchBw" Grid.Column="1" SelectedIndex="1" Height="30"
+                                  HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0"
+                                  Width="{StaticResource W_RowFieldCombo}"
+                                  ctrl:UiHelpers.AutoWidth="Off">
+                            <ComboBoxItem Content="OFF"/><ComboBoxItem Content="20M"/><ComboBoxItem Content="100M"/><ComboBoxItem Content="200M"/>
+                        </ComboBox>
+                    </Grid>
+
+                    <!-- 6：耦合 -->
+                    <Grid Grid.Column="6" VerticalAlignment="Center" Margin="0,0,12,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="{StaticResource W_RowFieldLabelSlot}"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="耦合" Style="{StaticResource Label}" FontSize="12"
+                                   Foreground="{StaticResource TextMuted}"
+                                   VerticalAlignment="Center" Margin="0,0,6,0"/>
+                        <ComboBox x:Name="BatchCoupling" Grid.Column="1" SelectedIndex="0" Height="30"
+                                  HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0"
+                                  Width="{StaticResource W_RowFieldCombo}"
+                                  ctrl:UiHelpers.AutoWidth="Off">
+                            <ComboBoxItem Content="DC"/><ComboBoxItem Content="AC"/><ComboBoxItem Content="GND"/>
+                        </ComboBox>
+                    </Grid>
+
+                    <!-- 7：探头 -->
+                    <Grid Grid.Column="7" VerticalAlignment="Center" Margin="0,0,12,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="{StaticResource W_RowFieldLabelSlot}"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="探头" Style="{StaticResource Label}" FontSize="12"
+                                   Foreground="{StaticResource TextMuted}"
+                                   VerticalAlignment="Center" Margin="0,0,6,0"/>
+                        <ComboBox x:Name="BatchProbe" Grid.Column="1" SelectedIndex="0" Height="30"
+                                  HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0"
+                                  Width="{StaticResource W_RowFieldCombo}"
+                                  ctrl:UiHelpers.AutoWidth="Off">
+                            <ComboBoxItem Content="1X"/><ComboBoxItem Content="10X"/><ComboBoxItem Content="100X"/>
+                        </ComboBox>
+                    </Grid>
+
+                    <!-- 8：（空，与上方 CH 行一致） -->
+
+                    <!-- 9：跟随源（跨 col8-9，避免 32 DIP 的 Action 槽把文字挤断） -->
+                    <CheckBox x:Name="BatchFollow" Grid.Column="8" Grid.ColumnSpan="2" Content="跟随源"
+                              VerticalAlignment="Center" Margin="0,0,12,0"
+                              ToolTip="总设置：垂直挡位按信号源幅度自动选 1-2-5 标准挡位；信号源 Vpp 变化自动应用（作用于所有显示开的 CH）"/>
+                </Grid>
                 <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
                     <Button x:Name="ChannelOverwriteButton" Content="覆盖并应用" MinWidth="104" ToolTip="把批量值写到所有「显示开」的通道（含 MATH）并立即下发"/>
                     <Button x:Name="ChannelApplyButton" Content="应用改动" Style="{StaticResource PrimaryButton}" MinWidth="104" ToolTip="只把当前表格的值下发到示波器（不读批量条）"/>
