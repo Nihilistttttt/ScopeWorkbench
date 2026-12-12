@@ -1,0 +1,139 @@
+<ctrl:CardFrame x:Class="ScopeWorkbench.Controls.Cards.MeasureCard"
+                xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                xmlns:ctrl="clr-namespace:ScopeWorkbench.Controls">
+    <!--
+        B4-3 卡片拆分：测量 / DVM / MATH1 卡（测量方案 + 测量项列表 + 统计 + SCPI + DVM/计数器）。
+        纯视图：MeasureItemsPanel 由 MainWindow 动态生成测量项行；
+        应用并读/存为方案/新建/删除/读取全部/+ 添加测量项/打开统计/复位/读取统计/发送/读 DVM/读频率
+        的 Click 特性已删除，由 MainWindow 构造函数挂接（MeasApplySetButton / MeasSaveSetButton /
+        MeasNewSetButton / MeasDeleteSetButton / MeasReadAllButton / MeasAddItemButton /
+        StatToggleButton / MeasResetStatButton / MeasReadStatButton / MeasSendScpiButton /
+        MeasReadDvmButton / MeasReadCounterButton）；SCPI 输入框的 KeyDown 同样挂接在 MainWindow。
+    -->
+    <GroupBox>
+        <GroupBox.Header>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="测量 / DVM / MATH1" Style="{StaticResource CardHeaderTitle}"/>
+                <Border Grid.Column="1" Style="{StaticResource HeaderChip}" ToolTip="MATH1 结果">
+                    <StackPanel Orientation="Horizontal">
+                        <Ellipse Style="{StaticResource ChipDot}"/>
+                        <TextBlock x:Name="MathResultText" Text="MATH 未读取" Style="{StaticResource ChipText}"/>
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </GroupBox.Header>
+        <StackPanel>
+            <!-- 测量方案（测量项集合） -->
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="测量方案" Style="{StaticResource Label}"/>
+                <ComboBox x:Name="MeasurePresetSelectBox" Grid.Column="1" Margin="0,0,8,0"
+                          ToolTip="测量项专用方案：一键切换整套测量项并读取"/>
+                <Button Grid.Column="2" x:Name="MeasApplySetButton" Content="应用并读" Style="{StaticResource PrimaryButton}"/>
+            </Grid>
+            <WrapPanel Margin="0,8,0,0">
+                <Button x:Name="MeasSaveSetButton" Content="存为方案" Margin="0,0,8,0"/>
+                <Button x:Name="MeasNewSetButton" Content="新建" MinWidth="60" Margin="0,0,8,0"/>
+                <Button x:Name="MeasDeleteSetButton" Content="删除" Style="{StaticResource DangerOutlineButton}" MinWidth="60" Margin="0"/>
+            </WrapPanel>
+
+            <Border Height="1" Background="{StaticResource BorderHair}" Margin="0,12,0,10"/>
+
+            <!-- 测量项列表（可增删，≤10） -->
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="测量项" Style="{StaticResource CardTitle}"/>
+                <TextBlock x:Name="MeasureCountText" Grid.Column="1" Text="0 / 10"
+                           Style="{StaticResource Meta}" HorizontalAlignment="Right" Margin="0,0,8,0"/>
+                <Button Grid.Column="2" x:Name="MeasReadAllButton" Content="读取全部" Style="{StaticResource PrimaryButton}"/>
+            </Grid>
+            <StackPanel x:Name="MeasureItemsPanel" Margin="0,8,0,0"/>
+            <TextBlock Style="{StaticResource Meta}" Margin="0,0,0,6"
+                       Text="↑↓ 或拖动调整顺序（上→下 = 屏幕左→右）"
+                       ToolTip="界面从上到下对应示波器 ITEM1→ITEM10 的屏幕从左到右；松手即按新顺序下发。"/>
+            <Button x:Name="MeasAddItemButton" Content="+ 添加测量项" MinWidth="104"
+                    HorizontalAlignment="Left" Margin="0,8,0,0"
+                    ToolTip="最多 10 项（示波器 ITEM1–ITEM10 上限，见手册 2-106）"/>
+
+            <!-- 统计（:MEASure:STATistic，手册 2-109）：统计自动覆盖所有已打开的测量项，
+                 不需要选「统计项/源」——写 ITEM 反而会额外打开一项测量、干扰已有测量。 -->
+            <StackPanel Margin="0,12,0,0">
+                <TextBlock Text="统计（覆盖全部已开测量项）" Style="{StaticResource Label}"/>
+                <WrapPanel Margin="0,6,0,0">
+                    <Button x:Name="StatToggleButton" Content="打开统计" Margin="0,0,8,6"
+                            ToolTip="开/关双向切换：当前开着就关，关着就开"/>
+                    <Button x:Name="MeasResetStatButton" Content="复位" MinWidth="52" Margin="0,0,8,6"
+                            ToolTip="清空历史数据（:MEASure:STATistic:RESet），统计保持开启"/>
+                    <Button x:Name="MeasReadStatButton" Content="读取统计" MinWidth="80" Margin="0,0,0,6"/>
+                </WrapPanel>
+            </StackPanel>
+            <TextBlock x:Name="StatResultText" Style="{StaticResource Meta}" Margin="0,6,0,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Height="32" VerticalAlignment="Center"
+                       Text="—" FontWeight="SemiBold"
+                       ToolTip="当前 / 最大 / 最小 / 平均 / 标准差 / 次数"/>
+
+            <Border Height="1" Background="{StaticResource BorderHair}" Margin="0,12,0,10"/>
+
+            <Grid Margin="0,10,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="SCPI" Style="{StaticResource Label}"/>
+                <!-- 长文本输入（自由命令）：不参与"按字数定量"，靠 * 列撑满 + 布局下限 240 -->
+                <TextBox x:Name="ScpiCommandBox" Grid.Column="1" Margin="0,0,8,0"
+                         ctrl:UiHelpers.AutoWidth="Off" MinWidth="{StaticResource W_CommandInput}"
+                         FontFamily="Consolas, Microsoft YaHei UI" FontSize="12"
+                         ToolTip="任意示波器命令：以 ? 结尾会读回响应，否则直接下发并回读 :SYST:ERR?（命令会立即执行，慎用）"/>
+                <Button Grid.Column="2" x:Name="MeasSendScpiButton" Content="发送" MinWidth="52"/>
+            </Grid>
+            <TextBlock x:Name="ScpiResultText" Style="{StaticResource Meta}" FontSize="12"
+                       Margin="0,6,0,0" TextTrimming="CharacterEllipsis"
+                       ToolTip="最近一条 SCPI 的响应"/>
+
+            <Grid Margin="0,10,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="DVM" Style="{StaticResource Label}"/>
+                <ComboBox x:Name="DvmSourceBox" Grid.Column="1" SelectedIndex="3" Margin="0,0,8,0">
+                    <ComboBoxItem Content="CH1"/><ComboBoxItem Content="CH2"/><ComboBoxItem Content="CH3"/><ComboBoxItem Content="CH4"/>
+                </ComboBox>
+                <ComboBox x:Name="DvmModeBox" Grid.Column="2" SelectedIndex="1">
+                    <ComboBoxItem Content="DC"/><ComboBoxItem Content="ACRMs"/><ComboBoxItem Content="DCRMs"/>
+                </ComboBox>
+                <Button Grid.Column="3" x:Name="MeasReadDvmButton" Content="读 DVM" MinWidth="76" Margin="8,0,0,0"/>
+            </Grid>
+            <Grid Margin="0,8,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <ComboBox x:Name="CounterSourceBox" SelectedIndex="2" Margin="0,0,8,0">
+                    <ComboBoxItem Content="CH1"/><ComboBoxItem Content="CH2"/><ComboBoxItem Content="CH3"/><ComboBoxItem Content="CH4"/>
+                </ComboBox>
+                <Button Grid.Column="1" x:Name="MeasReadCounterButton" Content="读频率" MinWidth="76" HorizontalAlignment="Left" Margin="0"/>
+            </Grid>
+            <TextBlock x:Name="DvmCounterText" Text="DVM / 计数器 未读取" Style="{StaticResource Meta}" FontSize="12"
+                       Margin="0,8,0,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Height="32" VerticalAlignment="Center" ToolTip="DVM / 计数器读数"/>
+        </StackPanel>
+    </GroupBox>
+</ctrl:CardFrame>

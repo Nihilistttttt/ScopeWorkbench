@@ -1,0 +1,69 @@
+<ctrl:CardFrame x:Class="ScopeWorkbench.Controls.Cards.ChannelCard"
+                xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                xmlns:ctrl="clr-namespace:ScopeWorkbench.Controls">
+    <!--
+        B4-3 卡片拆分：通道 / 数学通道卡（通道矩阵 + 批量条）。
+        纯视图：ChannelRowsPanel 由 MainWindow.BuildDefaultRows() 动态生成行；
+        覆盖并应用/应用改动/读取全部/+ 添加数学通道 四个按钮的 Click 特性已删除，
+        由 MainWindow 构造函数挂接（ChannelOverwriteButton / ChannelApplyButton /
+        ChannelReadButton / ChannelAddMathButton）。批量条的「跟随源」勾选事件同样挂接在 MainWindow。
+    -->
+    <GroupBox>
+        <GroupBox.Header>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="通道 / 数学通道" Style="{StaticResource CardHeaderTitle}"/>
+                <Border Grid.Column="1" Style="{StaticResource Chip}" HorizontalAlignment="Right"
+                        Background="{StaticResource AccentTint}" BorderBrush="{StaticResource AccentTint}">
+                    <StackPanel Orientation="Horizontal">
+                        <Ellipse Style="{StaticResource ChipDot}" Fill="{StaticResource Accent}"/>
+                        <TextBlock x:Name="PendingCountText" Text="表格已同步" Style="{StaticResource ChipText}"
+                                   Foreground="{StaticResource AccentHover}"/>
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </GroupBox.Header>
+        <StackPanel>
+            <StackPanel x:Name="ChannelRowsPanel"/>
+            <Border Height="1" Background="{StaticResource BorderSubtle}" Margin="0,8,0,8"/>
+            <StackPanel>
+                <WrapPanel>
+                    <TextBlock Text="批量" Style="{StaticResource Label}" Margin="2,0,6,0"/>
+                    <TextBlock Text="带宽" Style="{StaticResource Label}" Margin="0,0,6,0"/>
+                    <ComboBox x:Name="BatchBw" SelectedIndex="1" Margin="0,0,10,6">
+                        <ComboBoxItem Content="OFF"/><ComboBoxItem Content="20M"/><ComboBoxItem Content="100M"/><ComboBoxItem Content="200M"/>
+                    </ComboBox>
+                    <TextBlock Text="垂直" Style="{StaticResource Label}" Margin="0,0,6,0"/>
+                    <ctrl:NumberUnitBox x:Name="BatchScale" Margin="0,0,10,6"
+                                        AutoConvert="False"
+                                        Units="V,mV,uV" BaseUnit="V" Unit="V" Text="0.2"/>
+                    <TextBlock Text="偏移" Style="{StaticResource Label}" Margin="0,0,6,0"/>
+                    <ctrl:NumberUnitBox x:Name="BatchOffset" Margin="0,0,10,6"
+                                        AutoConvert="False"
+                                        Units="V,mV,uV" BaseUnit="V" Unit="V" Text="0"/>
+                    <TextBlock Text="耦合" Style="{StaticResource Label}" Margin="0,0,6,0"/>
+                    <ComboBox x:Name="BatchCoupling" SelectedIndex="0" Margin="0,0,10,6">
+                        <ComboBoxItem Content="DC"/><ComboBoxItem Content="AC"/><ComboBoxItem Content="GND"/>
+                    </ComboBox>
+                    <TextBlock Text="探头" Style="{StaticResource Label}" Margin="0,0,6,0"/>
+                    <ComboBox x:Name="BatchProbe" SelectedIndex="0" Margin="0,0,10,6">
+                        <ComboBoxItem Content="1X"/><ComboBoxItem Content="10X"/><ComboBoxItem Content="100X"/>
+                    </ComboBox>
+                    <CheckBox x:Name="BatchInvert" Content="反相" Margin="0,0,10,6" VerticalAlignment="Center" ToolTip="勾选=批量设为反相"/>
+                    <CheckBox x:Name="BatchFollow" Content="跟随源" Margin="0,0,0,6" VerticalAlignment="Center" ToolTip="总设置：垂直挡位按信号源幅度自动选 1-2-5 标准挡位；信号源 Vpp 变化自动应用（作用于所有显示开的 CH）"/>
+                </WrapPanel>
+                <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                    <Button x:Name="ChannelOverwriteButton" Content="覆盖并应用" MinWidth="104" ToolTip="把批量值写到所有「显示开」的通道（含 MATH）并立即下发"/>
+                    <Button x:Name="ChannelApplyButton" Content="应用改动" Style="{StaticResource PrimaryButton}" MinWidth="104" ToolTip="只把当前表格的值下发到示波器（不读批量条）"/>
+                    <Button x:Name="ChannelReadButton" Content="读取全部" Style="{StaticResource GhostButton}" MinWidth="88" Margin="0" ToolTip="从示波器回读所有通道当前值"/>
+                    <Button x:Name="ChannelAddMathButton" Content="+ 添加数学通道" MinWidth="120" Margin="8,0,0,0"
+                            ToolTip="增加 MATH2 / MATH3 / MATH4 行（示波器支持 MATH1-4）"/>
+                </StackPanel>
+            </StackPanel>
+        </StackPanel>
+    </GroupBox>
+</ctrl:CardFrame>

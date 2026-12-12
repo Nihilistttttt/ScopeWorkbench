@@ -142,6 +142,29 @@ public partial class MainWindow : Window
     private System.Windows.Controls.TextBox EspIpBox => DeviceCard.EspIpBox;
     private System.Windows.Controls.TextBlock EspDetailText => DeviceCard.EspDetailText;
 
+    private System.Windows.Controls.TextBlock PendingCountText => ChannelCard.PendingCountText;
+    private System.Windows.Controls.StackPanel ChannelRowsPanel => ChannelCard.ChannelRowsPanel;
+    private System.Windows.Controls.ComboBox BatchBw => ChannelCard.BatchBw;
+    private Controls.NumberUnitBox BatchScale => ChannelCard.BatchScale;
+    private Controls.NumberUnitBox BatchOffset => ChannelCard.BatchOffset;
+    private System.Windows.Controls.ComboBox BatchCoupling => ChannelCard.BatchCoupling;
+    private System.Windows.Controls.ComboBox BatchProbe => ChannelCard.BatchProbe;
+    private System.Windows.Controls.CheckBox BatchInvert => ChannelCard.BatchInvert;
+    private System.Windows.Controls.CheckBox BatchFollow => ChannelCard.BatchFollow;
+
+    private System.Windows.Controls.TextBlock MathResultText => MeasureCard.MathResultText;
+    private System.Windows.Controls.ComboBox MeasurePresetSelectBox => MeasureCard.MeasurePresetSelectBox;
+    private System.Windows.Controls.TextBlock MeasureCountText => MeasureCard.MeasureCountText;
+    private System.Windows.Controls.StackPanel MeasureItemsPanel => MeasureCard.MeasureItemsPanel;
+    private System.Windows.Controls.Button StatToggleButton => MeasureCard.StatToggleButton;
+    private System.Windows.Controls.TextBlock StatResultText => MeasureCard.StatResultText;
+    private System.Windows.Controls.TextBox ScpiCommandBox => MeasureCard.ScpiCommandBox;
+    private System.Windows.Controls.TextBlock ScpiResultText => MeasureCard.ScpiResultText;
+    private System.Windows.Controls.ComboBox DvmSourceBox => MeasureCard.DvmSourceBox;
+    private System.Windows.Controls.ComboBox DvmModeBox => MeasureCard.DvmModeBox;
+    private System.Windows.Controls.ComboBox CounterSourceBox => MeasureCard.CounterSourceBox;
+    private System.Windows.Controls.TextBlock DvmCounterText => MeasureCard.DvmCounterText;
+
     private static readonly Color IdleDot = Color.FromRgb(0x5A, 0x6B, 0x84);
     private static readonly Color OnlineDot = Color.FromRgb(0x15, 0x80, 0x3D);
 
@@ -189,8 +212,6 @@ public partial class MainWindow : Window
         EspFreqBox.TextChanged += (_, _) => UpdateEspIntervalPreview();
         EspCycleBox.TextChanged += (_, _) => UpdateEspIntervalPreview();
         EspIntervalBox.TextChanged += (_, _) => UpdateEspIntervalPreview();
-        BatchFollow.Checked += (_, _) => Fire(ApplyFollowAsync);
-        BatchFollow.Unchecked += (_, _) => { };
 
         // B4-3 卡片拆分：卡片 XAML 里的 Click/Checked 事件特性已全部删除，处理器留驻本文件，
         // 在这里挂到对应卡片的控件上（卡内 x:Name 生成 internal 字段，经转发属性访问）。
@@ -235,6 +256,25 @@ public partial class MainWindow : Window
         DeviceCard.DevDgStatusButton.Click += ReadDgStatus_Click;
         DeviceCard.DevScanEspButton.Click += DiscoverEsp_Click;
         DeviceCard.DevTestEspButton.Click += TestEsp_Click;
+        ChannelCard.ChannelOverwriteButton.Click += OverwriteChannels_Click;
+        ChannelCard.ChannelApplyButton.Click += ApplyAllChannels_Click;
+        ChannelCard.ChannelReadButton.Click += ReadChannels_Click;
+        ChannelCard.ChannelAddMathButton.Click += AddMathRow_Click;
+        ChannelCard.BatchFollow.Checked += (_, _) => Fire(ApplyFollowAsync);
+        ChannelCard.BatchFollow.Unchecked += (_, _) => { };
+        MeasureCard.MeasApplySetButton.Click += ApplyMeasureSet_Click;
+        MeasureCard.MeasSaveSetButton.Click += SaveMeasureSetCurrent_Click;
+        MeasureCard.MeasNewSetButton.Click += NewMeasureSet_Click;
+        MeasureCard.MeasDeleteSetButton.Click += DeleteMeasureSet_Click;
+        MeasureCard.MeasReadAllButton.Click += ReadAllMeasures_Click;
+        MeasureCard.MeasAddItemButton.Click += AddMeasureItem_Click;
+        MeasureCard.StatToggleButton.Click += ApplyStatistics_Click;
+        MeasureCard.MeasResetStatButton.Click += ResetStatistics_Click;
+        MeasureCard.MeasReadStatButton.Click += ReadStatistics_Click;
+        MeasureCard.ScpiCommandBox.KeyDown += ScpiCommandBox_KeyDown;
+        MeasureCard.MeasSendScpiButton.Click += SendScpi_Click;
+        MeasureCard.MeasReadDvmButton.Click += ReadDvm_Click;
+        MeasureCard.MeasReadCounterButton.Click += ReadCounter_Click;
 
         // Keep the log box from dragging the page scroll position to the bottom.
         LogBox.AddHandler(FrameworkElement.RequestBringIntoViewEvent,
