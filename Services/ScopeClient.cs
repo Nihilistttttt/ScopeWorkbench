@@ -16,7 +16,8 @@ public sealed class ScopeClient : IDisposable
 
     // SW-07: 心跳计。Ping 成功清零，失败累加；累计 5 次才判离线（1.5 s 轮询 ≈ 7.5 s 容忍），
     // 阈值取 5 是因为长采集/单次触发时设备可能几秒答不上状态查询，3 次（≈4.5 s）太容易假离线。
-    private int _failCount;
+    // P2: Ping 在 Task.Run 线程累加、UI 线程同步读 IsConnected，故必须 volatile。
+    private volatile int _failCount;
     // 最近一次成功 IO 的时间（UTC），供调试/后续判据使用。
     private DateTime _lastIoOkUtc = DateTime.MinValue;
 
@@ -35,25 +36,44 @@ public sealed class ScopeClient : IDisposable
     {
         Dispose();
         Host = host.Trim();
-        _client = new TcpClient();
-        var task = _client.ConnectAsync(Host, port);
-        if (!task.Wait(timeoutMs))
-            throw new TimeoutException($"连接示波器 {Host}:{port} 超时");
-        _stream = _client.GetStream();
-        _stream.ReadTimeout = timeoutMs;
-        _stream.WriteTimeout = timeoutMs;
-        _pending = -1;
-        _failCount = 0; // SW-07: 新连接的失败计数从零开始
-        var idn = Query("*IDN?");
-        if (string.IsNullOrWhiteSpace(idn))
-            throw new IOException("示波器未返回 *IDN?");
+        TcpClient client = new TcpClient();
+        try
+        {
+            var task = client.ConnectAsync(Host, port);
+            if (!task.Wait(timeoutMs))
+            {
+                // 超时后 connect 任务仍在跑，必须挂个观察者，否则它最终以
+                // SocketException 故障时会变成 UnobservedTaskException（crash.log 噪声）
+                _ = task.ContinueWith(t => _ = t.Exception,
+                    TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously);
+                throw new TimeoutException($"连接示波器 {Host}:{port} 超时");
+            }
+            _client = client;
+            _stream = client.GetStream();
+            _stream.ReadTimeout = timeoutMs;
+            _stream.WriteTimeout = timeoutMs;
+            _pending = -1;
+            _failCount = 0; // SW-07: 新连接的失败计数从零开始
+            var idn = Query("*IDN?");
+            if (string.IsNullOrWhiteSpace(idn))
+                throw new IOException("示波器未返回 *IDN?");
+        }
+        catch
+        {
+            // P2: 连接失败必须回滚。原来失败后 _client/_stream 仍指向"半条连接"，
+            // IsConnected 会在这瞬间返回 true，界面闪一下"在线"再跳回未连接。
+            Dispose();
+            throw;
+        }
     }
 
     public void Write(string command)
     {
-        Ensure();
         lock (_sync)
         {
+            // P2: 判空必须在锁内。放在锁外时，Ensure() 通过之后、进锁之前
+            // 另一线程 Dispose 会把 _stream 置空 → NullReferenceException（不是预期的异常类型）
+            Ensure();
             var data = Encoding.ASCII.GetBytes(command.Trim() + "\n");
             _stream!.Write(data, 0, data.Length);
             _stream.Flush();
@@ -363,11 +383,23 @@ public sealed class ScopeClient : IDisposable
 
     public void Dispose()
     {
-        try { _stream?.Dispose(); } catch { }
-        try { _client?.Dispose(); } catch { }
-        _stream = null;
-        _client = null;
-        _pending = -1;
-        _failCount = 0; // SW-07: 断开后计数归零，下次 Connect 不会一上来就被判离线
+        // P2: 与并发 IO 串行化。原来直接置空 _stream/_client，若写线程正卡在 _stream.Write 上，
+        // 会拿到 ObjectDisposedException（上面各层只 catch IOException）而逃出统一错误处理。
+        // 用 TryEnter 带短超时不无限等：万一有长任务（MATH 收敛约 6 s）占着锁，仍按旧行为直接释放。
+        bool locked = Monitor.TryEnter(_sync, 800);
+        try
+        {
+            try { _stream?.Dispose(); } catch { }
+            try { _client?.Dispose(); } catch { }
+            _stream = null;
+            _client = null;
+            _pending = -1;
+            _failCount = 0; // SW-07: 断开后计数归零，下次 Connect 不会一上来就被判离线
+        }
+        finally
+        {
+            if (locked)
+                Monitor.Exit(_sync);
+        }
     }
 }
