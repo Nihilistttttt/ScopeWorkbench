@@ -3565,11 +3565,11 @@ public partial class MainWindow : Window
 
     // ---------------- 测量项列表（可增删，≤10） ----------------
 
-    // 横排"格子"：拖动把手 + 类型下拉 + 源下拉 + ✕。
+    // 测量项"格子"（用户第 10 条起是竖直两行）：拖动把手 + 上=源下拉 + 下=令牌下拉 + ✕。
     // 用户第 9 条明确"控制面板不需要读值，只控制测量开关"，所以没有值列
     // （原来的 Value 文本块、ReadAll 读值链路、「读取全部」按钮都删了）；
-    // 也没有 ↑/↓ 两个按钮（横排里别扭，而且每格多占 60 DIP 就做不到 ≥4 格/行），
-    // 排序只靠拖动把手 —— 见下面 root.PreviewMouseMove 的说明。
+    // 也没有 ↑/↓ 两个按钮（横排里别扭，而且每格多占 60 DIP），排序只靠拖动把手
+    // —— 见下面 root.PreviewMouseMove 的说明。
     private sealed class MeasureRowUi
     {
         public FrameworkElement Root = null!;
@@ -3587,24 +3587,25 @@ public partial class MainWindow : Window
             return;
         }
 
-        // 横排格子：下拉里显示 **SCPI 令牌**（也就是真正下发的名字），完整中文名放 ToolTip。
-        // 用完整中文（如「RRDelay 上升-上升延迟」）会把每格撑到 ~230 DIP，一行只能放 2~3 格。
+        // 测量项格子（用户第 10 条）：**竖直两行** —— 上面一行是通道（源），下面一行是测量参数（令牌）。
+        // 一格结构（Grid 2 行 × 3 列）：
+        //   列 0 = 拖动把手 ⋮⋮（竖跨两行）    列 1 = 源▾ / 令牌▾（上下两个下拉）    列 2 = ✕（竖跨两行）
+        // 为什么竖排：横排一格要 187 DIP，10 项只能 4/4/2 三排；竖排一格 ~127 DIP，
+        //   10 项正好落 **两排**（实测 5+5），卡也因此变矮（对比：上一版 10 项时外框 824×440）。
         //
-        // ⚠ 两个下拉的宽度是**定值**，并且显式 AutoWidth="Off" 退出自动定宽：
-        //   格子宽度 = 2(内边距) + 1(边框) + 10(把手) + 86(类型) + 2 + 62(源) + 2 + 20(✕) + 2 + 1 = 188 DIP，
-        //   加 4 DIP 格间距 = 192 → 设计面积 782 放 4 格（768，余 14.4）。
-        //   为什么必须关掉自动定宽：UiHelpers.AutoSizeCombo 会把 Width 改写成"最长选项实测"，
-        //   实测第一格就是这样被改成 104/80 的（卡片宽不变，但一行只放 3 格），
-        //   于是"≥4 格/行"会随「界面微调」重算而失效。这里要的是**结构性**的 4 格/行。
-        //   代价：字号放大时令牌在框内省略（完整名称在 ToolTip、也是示波器上的短名）。
+        // ⚠ 宽度口径：两个下拉用 AutoWidthMode.Row（卡片行内选择框的统一口径：
+        //   RowComboWidth = 最长选项实测 + RowFieldComboChrome，贴边紧致），
+        //   再叠一个 MinWidth=90 把格宽钉在"每排正好 5 格"上（758.4 / 6 = 126.4 < 127 ≤ 758.4 / 5）。
+        //   不写死 Width：令牌最长的是 PSLewrate（9 字符），字号变大时框会自己变宽，
+        //   那时每排会掉到 4 格 —— 宁可 4+6 / 3+3+4，也不许把字截掉（用户明确要求 0 裁切）。
         var item = new ComboBox
         {
             Style = (Style)FindResource("RowFieldCombo"),
             Height = 28,
-            Width = 86,
+            MinWidth = 90,
             VerticalContentAlignment = VerticalAlignment.Center,
         };
-        UiHelpers.SetAutoWidth(item, UiHelpers.AutoWidthMode.Off);
+        UiHelpers.SetAutoWidth(item, UiHelpers.AutoWidthMode.Row);
         foreach (var e in MeasureCatalog.All)
             item.Items.Add(new ComboBoxItem { Content = e.Token, ToolTip = e.Label });
         int idx = 0;
@@ -3619,14 +3620,19 @@ public partial class MainWindow : Window
         {
             Style = (Style)FindResource("RowFieldCombo"),
             Height = 28,
-            Width = 62,
-            Margin = new Thickness(2, 0, 0, 0),
+            MinWidth = 90,
+            // 与下面的令牌之间留 2 DIP，两行才不糊在一起
+            Margin = new Thickness(0, 0, 0, 2),
             VerticalContentAlignment = VerticalAlignment.Center,
         };
-        UiHelpers.SetAutoWidth(src, UiHelpers.AutoWidthMode.Off);
+        UiHelpers.SetAutoWidth(src, UiHelpers.AutoWidthMode.Row);
         foreach (var s in new[] { "CH1", "CH2", "CH3", "CH4", "MATH1" })
             src.Items.Add(new ComboBoxItem { Content = s });
         SetComboText(src, SourceDisplay(seed?.Source));
+
+        // 先按统一口径算一遍宽度，避免第一帧按初始宽度布局后闪一下
+        UiHelpers.AutoSizeCombo(item);
+        UiHelpers.AutoSizeCombo(src);
 
         var del = new Button
         {
@@ -3635,9 +3641,10 @@ public partial class MainWindow : Window
             MinWidth = 20,
             Padding = new Thickness(0),
             Margin = new Thickness(2, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center,
             ToolTip = "删除该测量项",
         };
-        // 格首拖动把手：格子大部分宽度是下拉框，用把手拖动最稳（横排后每格都有）。
+        // 格首拖动把手：竖跨两行，格子大部分面积是下拉框，用把手拖动最稳。
         var grip = new TextBlock
         {
             Text = "⋮⋮",
@@ -3649,15 +3656,24 @@ public partial class MainWindow : Window
             ToolTip = "按住拖动可调整顺序（左→右 = 示波器 ITEM 从左到右）"
         };
 
-        // 一个"格子"：Border 包一行（把手 / 类型 / 源 / ✕），横向排进 MeasureItemsPanel。
-        var line = new StackPanel { Orientation = Orientation.Horizontal };
-        line.Children.Add(grip);
-        line.Children.Add(item);
-        line.Children.Add(src);
-        line.Children.Add(del);
+        // 一个"格子"：Border 包一个 2×3 的 Grid（把手 / 上=源 下=令牌 / ✕），排进 MeasureItemsPanel。
+        var cell = new Grid();
+        cell.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });   // 把手
+        cell.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });   // 两个下拉
+        cell.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });   // ✕
+        cell.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });        // 源
+        cell.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });        // 令牌
+        Grid.SetColumn(grip, 0); Grid.SetRow(grip, 0); Grid.SetRowSpan(grip, 2);
+        Grid.SetColumn(src, 1); Grid.SetRow(src, 0);
+        Grid.SetColumn(item, 1); Grid.SetRow(item, 1);
+        Grid.SetColumn(del, 2); Grid.SetRow(del, 0); Grid.SetRowSpan(del, 2);
+        cell.Children.Add(grip);
+        cell.Children.Add(src);
+        cell.Children.Add(item);
+        cell.Children.Add(del);
         var root = new Border
         {
-            Child = line,
+            Child = cell,
             Padding = new Thickness(2, 2, 2, 2),
             Margin = new Thickness(0, 0, 4, 8),
             CornerRadius = new CornerRadius(6),
@@ -3674,8 +3690,8 @@ public partial class MainWindow : Window
             UpdateMeasureCount();
         };
 
-        // 拖动排序：横排折行后，界面**从左到右、先行后列** = 示波器 ITEM1..ITEM10 从屏幕左到右。
-        // 拖动是二维的（同行左右、跨行上下），所以两个轴都留判据，但主判据是 X（横向为主）。
+        // 拖动排序：格子折成两排后，界面**从左到右、先上排后下排** = 示波器 ITEM1..ITEM10 从屏幕左到右。
+        // 拖动是二维的（同行左右、跨排上下），所以两个轴都留判据，但主判据是 X（横向为主）。
         // 松手后如果示波器在线，顺手按新顺序把测量项重新写进槽位，保证两边顺序一致。
         root.AllowDrop = true;
         Point? dragStart = null;

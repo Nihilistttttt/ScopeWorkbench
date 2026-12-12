@@ -164,8 +164,19 @@
                     <cards:TriggerCard x:Name="TrigCard"/>
 
                     <!-- Measurement（B4-3 拆分为 Controls/Cards/MeasureCard.xaml）
-                         用户第 9 条：测量卡与设备连接卡互换位置 —— 测量是控制面板，要占"触发卡右侧"那一整块。 -->
-                    <cards:MeasureCard x:Name="MeasureCard"/>
+                         用户第 9 条：测量卡与设备连接卡互换位置 —— 测量是控制面板，要占"触发卡右侧"那一整块。
+                         用户第 10 条：「卡片前端不要超过信号发生器卡片前端」。
+                         发生器卡左缘 = 通道卡外框右缘 = 616；测量卡排在触发卡（外框 584）之后，
+                         天生会左凸 32 DIP，所以这里补 32 DIP 左边距。
+                         **为什么用专用 wrapper 而不是改 CardFrame.Gutter 或撑宽触发卡**：
+                         · 触发卡是用户天天看的卡，不能为了对齐去改它的宽度（内容也没多）；
+                         · Gutter 是全局口径（16 DIP），动它会同时挪走 13 张卡。
+                         所以只给这一张卡一个只影响自己的定位包装：左边距 32 + 卡外框 800 = 832，
+                         触发卡 584 + 832 = 1416 ≤ 页内容右缘 1432.8（余 16.8）。
+                         窄视口折行时它也保持这个 32 缩进，和"发生器卡左缘"这一列对齐的口径一致。 -->
+                    <Border x:Name="MeasureSlot" Margin="32,0,0,0">
+                        <cards:MeasureCard x:Name="MeasureCard"/>
+                    </Border>
 
                     <!-- Log（B4-3 拆分为 Controls/Cards/LogCard.xaml） -->
                     <cards:LogCard x:Name="LogCard"/>
