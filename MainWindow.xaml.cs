@@ -1158,21 +1158,22 @@ public partial class MainWindow : Window
     /// 让控件在星号列里铺满，但宽度封顶在"内容宽度"（B1：不再传硬编码上限）。
     /// </summary>
     /// <param name="c">目标控件。</param>
+    /// <summary>
+    /// B3.1：卡片改"由内容定宽"后，行内控件不再做拉伸/封顶，只保证**不低于内容宽**。
+    /// 旧实现会 <c>ClearValue(Width)</c> + 设 <c>MaxWidth</c>，在星号列取消后会让控件缩到最小宽，
+    /// 进而把整张卡挤扁（1920 图里采样卡只剩 ~130px 就是这个原因）。
+    /// </summary>
+    /// <param name="c">目标控件。</param>
     private static void StretchCtl(FrameworkElement c)
     {
-        c.HorizontalAlignment = HorizontalAlignment.Stretch;
-        c.ClearValue(FrameworkElement.WidthProperty);
-        c.MinWidth = 0;
-
-        double natural = c switch
+        c.HorizontalAlignment = HorizontalAlignment.Left;
+        c.MinWidth = c switch
         {
             NumberUnitBox nub => nub.ContentWidth(),
             ComboBox cb => TextMetrics.ComboWidth(cb),
             TextBox tb => TextMetrics.InputWidth(TextMetrics.InputChars, tb),
-            _ => double.NaN,
+            _ => 0,
         };
-        if (double.IsNaN(natural)) c.ClearValue(FrameworkElement.MaxWidthProperty);
-        else c.MaxWidth = natural;
     }
 
     private static Grid MakeField(string label, FrameworkElement ctl)
@@ -1224,7 +1225,13 @@ public partial class MainWindow : Window
             Width = 6, Height = 6, VerticalAlignment = VerticalAlignment.Center,
             Fill = new SolidColorBrush(Color.FromRgb(0x94, 0xA3, 0xB8))
         };
-        var tx = new TextBlock { Text = "未读取", FontSize = 12, Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        // B3 防跳动：状态 chip 用固定宽度槽（W_RowStatusSlot=72）+ 省略号，文字变化不再把整行挤来挤去。
+        var tx = new TextBlock
+        {
+            Text = "未读取", FontSize = 12, Margin = new Thickness(6, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis,
+        };
         var sp = new StackPanel { Orientation = Orientation.Horizontal };
         sp.Children.Add(dot);
         sp.Children.Add(tx);
@@ -1236,6 +1243,7 @@ public partial class MainWindow : Window
             Background = new SolidColorBrush(Color.FromRgb(0xF1, 0xF5, 0xF9)),
             BorderThickness = new Thickness(0),
             VerticalAlignment = VerticalAlignment.Center,
+            Width = UiTokens.D("W_RowStatusSlot", 72),   // 固定宽度槽，防止状态文字变化导致行内抖动
             ToolTip = "未读取"
         };
         return (chip, dot, tx);
@@ -1246,7 +1254,8 @@ public partial class MainWindow : Window
         var grid = new Grid { Margin = new Thickness(0, 3, 0, 3) };
         // 2/3=垂直/偏移、5/6/7=带宽/耦合/探头 用星号列，控件拉伸填充，行内容铺满整行宽度，
         // 其余列按内容自适应，最后一列放状态/删除按钮并靠右。
-        var starCols = new[] { 2, 3, 5, 6, 7, 9 };
+        // B3.1：卡片按内容定宽 → 星号列在无限宽测量下只会塌成最小宽，全部改 Auto
+        var starCols = Array.Empty<int>();
         for (int i = 0; i < 10; i++)
         {
             bool star = Array.IndexOf(starCols, i) >= 0;
@@ -1315,7 +1324,8 @@ public partial class MainWindow : Window
         var grid = new Grid { Margin = new Thickness(0, 3, 0, 3) };
         // 2/3=垂直/偏移、5/6/7=带宽/耦合/探头 用星号列，控件拉伸填充，行内容铺满整行宽度，
         // 其余列按内容自适应，最后一列放状态/删除按钮并靠右。
-        var starCols = new[] { 2, 3, 5, 6, 7, 9 };
+        // B3.1：卡片按内容定宽 → 星号列在无限宽测量下只会塌成最小宽，全部改 Auto
+        var starCols = Array.Empty<int>();
         for (int i = 0; i < 10; i++)
         {
             bool star = Array.IndexOf(starCols, i) >= 0;
@@ -1689,11 +1699,47 @@ public partial class MainWindow : Window
 
     private void MainScroll_ScrollChanged(object sender, ScrollChangedEventArgs e)
     {
+        // 视口宽度变了（首次布局 / 窗口缩放）→ 重算页面宽度，让洞洞板栅格知道"哪里该换行"
+        if (e.ViewportWidthChange != 0) SyncPageWidth();
+
         if (e.VerticalChange == 0)
             return;
 
         if (DeviceDetailPopup.IsOpen)
             DeviceDetailPopup.IsOpen = false;
+    }
+
+    private void MainScroll_SizeChanged(object sender, SizeChangedEventArgs e) => SyncPageWidth();
+
+    /// <summary>
+    /// B3：给页面一个明确宽度，洞洞板栅格才知道"该在哪里换行"。
+    /// </summary>
+    /// <remarks>
+    /// 为什么要这段代码：横向滚动改成 <c>Auto</c> 之后，ScrollViewer 用**无限宽**去测量内容，
+    /// 于是 <c>WrapPanel</c> 永远不会换行（所有卡排成一行），右栏被推到屏幕外。
+    /// 这里按"优先填满视口，视口过窄时才允许横向滚动"给 PageGrid 定宽：
+    /// <c>宽度 = max(视口宽, 右栏 420 + 间距 16 + 左栏最宽的卡)</c>。
+    /// 右栏 420 是既定定宽（本轮不动），左栏最宽卡 = 通道/数学通道那张（取它的 DesiredSize）。
+    /// </remarks>
+    private void SyncPageWidth()
+    {
+        if (MainScroll == null || PageGrid == null) return;
+
+        double viewport = MainScroll.ViewportWidth;
+        if (viewport <= 0 || double.IsNaN(viewport)) return;   // 还没完成首次布局
+
+        // B3.1：取消左右两栏后，页面下限就是"最宽的那张卡"（= 通道卡，上限 960），
+        // 所以 1280 视口（1232）永远装得下，不会再出现横向滚动条。
+        double widestCard = 960;
+        if (ChannelCard != null)
+        {
+            var size = ChannelCard.CardSize();
+            if (size.Width > 0) widestCard = Math.Min(960, size.Width);
+        }
+
+        double minWidth = widestCard;
+        double target = Math.Max(viewport, minWidth);
+        if (!PageGrid.Width.Equals(target)) PageGrid.Width = target;
     }
 
     private void UpdateChannelSummaries()

@@ -93,26 +93,29 @@
         </Border>
 
         <!-- ===================== Page ===================== -->
+        <!--
+            B3：横向滚动改 Auto（窄窗不再直接裁掉），页边距 3U=24 挪到 ScrollViewer.Padding——
+            viewport 会自动扣掉 Padding，页面宽度由代码 SyncPageWidth() 统一给（见 .xaml.cs）。
+        -->
         <ScrollViewer x:Name="MainScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto"
-                      HorizontalScrollBarVisibility="Disabled"
+                      HorizontalScrollBarVisibility="Auto"
+                      Padding="{StaticResource G_PageMargin}"
+                      SizeChanged="MainScroll_SizeChanged"
                       ScrollChanged="MainScroll_ScrollChanged"
                       VerticalContentAlignment="Top">
-            <Grid x:Name="PageGrid" Margin="20,8,20,12" HorizontalAlignment="Stretch">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="420"/>
-                </Grid.ColumnDefinitions>
+            <!-- B3.1：单栏洞洞板（取消左右两栏，1280 永不横滚） -->
+            <WrapPanel x:Name="PageGrid" Orientation="Horizontal" HorizontalAlignment="Left">
 
-                <!-- ================= LEFT COLUMN ================= -->
-                <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                <!-- ===== 左栏原 7 张卡（顺序不变） ===== -->
 
                     <!-- Channel matrix (CH + MATH dynamic rows) -->
-                    <GroupBox>
+                    <ctrl:CardFrame x:Name="ChannelCard">
+                        <GroupBox>
                         <GroupBox.Header>
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Text="通道 / 数学通道" Style="{StaticResource CardHeaderTitle}"/>
                                 <Border Grid.Column="1" Style="{StaticResource Chip}" HorizontalAlignment="Right"
@@ -164,21 +167,18 @@
                             </StackPanel>
                         </StackPanel>
                     </GroupBox>
+                    </ctrl:CardFrame>
 
-                    <!-- Timebase + acquisition -->
-                    <Grid Margin="0,0,0,0">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="1.25*"/>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-
-                        <GroupBox Margin="{StaticResource CardMarginRight}" VerticalAlignment="Top">
+                    <!-- 时基 / 采样：竖排胶囊，填进通道卡右侧的空白列。
+                         作为一个整体参与 WrapPanel 换行（空间不足时整列下移，不会被拆散）。 -->
+                    <StackPanel>
+                        <ctrl:CardFrame>
+                        <GroupBox VerticalAlignment="Top">
                             <GroupBox.Header>
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Text="时基" Style="{StaticResource CardHeaderTitle}"/>
                                     <Border Grid.Column="1" Style="{StaticResource HeaderChip}" ToolTip="时基回读状态">
@@ -225,17 +225,19 @@
                                               FontSize="12.5" Margin="10,0,0,0" VerticalAlignment="Center"
                                               ToolTip="勾选后，上方频率自动等于信号发生器频率（改 DG 频率会同步）"/>
                                 </Grid>
-                                <TextBlock x:Name="TimebaseResultText" Style="{StaticResource Meta}" FontSize="12" Margin="0,6,0,0"
+                                <TextBlock x:Name="TimebaseResultText" Style="{StaticResource Meta}" FontSize="12" Margin="0,6,0,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Height="32" VerticalAlignment="Center"
                                            ToolTip="自动匹配后显示周期与时基"/>
                             </StackPanel>
                         </GroupBox>
+                        </ctrl:CardFrame>
 
-                        <GroupBox Grid.Column="1" Margin="{StaticResource CardMarginRight}" VerticalAlignment="Top">
+                        <ctrl:CardFrame>
+                        <GroupBox VerticalAlignment="Top">
                             <GroupBox.Header>
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Text="采样" Style="{StaticResource CardHeaderTitle}"/>
                                     <Border Grid.Column="1" Style="{StaticResource HeaderChip}" ToolTip="采样设置回读">
@@ -250,7 +252,7 @@
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Text="模式" Style="{StaticResource Label}"/>
                                     <ComboBox x:Name="AcqModeBox" Grid.Column="1" SelectedIndex="0" HorizontalAlignment="Stretch">
@@ -260,7 +262,7 @@
                                 <Grid Margin="0,8,0,0">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Text="深度" Style="{StaticResource Label}"/>
@@ -274,7 +276,7 @@
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Text="平均" Style="{StaticResource Label}"/>
@@ -282,20 +284,22 @@
                                              ToolTip="平均次数（仅模式 = AVER 生效，:ACQuire:AVERages）"/>
                                     <Button Grid.Column="3" Content="读取" Click="ReadAcquisition_Click" MinWidth="60"/>
                                 </Grid>
-                                <TextBlock x:Name="AcqInfoText" Style="{StaticResource Meta}" Margin="0,8,0,0"
-                                           Text="采样率 / 实际深度 / 平均次数 未读取" TextWrapping="Wrap"
+                                <TextBlock x:Name="AcqInfoText" Style="{StaticResource Meta}" Margin="0,8,0,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Height="32" VerticalAlignment="Center"
+                                           Text="采样率 / 实际深度 / 平均次数 未读取"
                                            ToolTip=":ACQuire:SRATe? / :ACQuire:MDEPth? / :ACQuire:AVERages?"/>
                             </StackPanel>
                         </GroupBox>
+                        </ctrl:CardFrame>
 
-                        <!-- 光标：手动光标 A/B + 差值读数（:CURSor 子系统），与时基/采样同一行 -->
-                        <GroupBox Grid.Column="2" Margin="0,0,0,16" Visibility="Collapsed"
+                        <!-- 光标：手动光标 A/B + 差值读数（:CURSor 子系统），默认折叠 -->
+                        <ctrl:CardFrame>
+                        <GroupBox Visibility="Collapsed"
                                   ToolTip="手动光标：A/B 为屏幕像素坐标（X 0–999、Y 0–479），读回 A/B 实际值与 ΔX/ΔY。">
                             <GroupBox.Header>
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Text="光标" Style="{StaticResource CardHeaderTitle}"/>
                                     <Border Grid.Column="1" Style="{StaticResource HeaderChip}" ToolTip="光标读数">
@@ -312,7 +316,7 @@
                                         <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Text="模式" Style="{StaticResource Label}"/>
                                     <ComboBox x:Name="CursorModeBox" Grid.Column="1" SelectedIndex="0" Margin="0,0,12,0">
@@ -329,7 +333,7 @@
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Text="源" Style="{StaticResource Label}"/>
@@ -359,15 +363,17 @@
                                            ToolTip="A/B 实际值与 ΔX / ΔY"/>
                             </StackPanel>
                         </GroupBox>
-                    </Grid>
+                        </ctrl:CardFrame>
+                    </StackPanel>
 
                     <!-- Trigger + reset -->
+                    <ctrl:CardFrame>
                     <GroupBox ToolTip="SINGLE 后先等触发，再发 ESP 复位脉冲，自动 STOP，触发源恢复 CH3；没有 ESP 时用 SINGLE 加手动复位。">
                         <GroupBox.Header>
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Text="触发与复位捕获" Style="{StaticResource CardHeaderTitle}"/>
                                 <Border Grid.Column="1" Style="{StaticResource HeaderChip}" ToolTip="触发状态">
@@ -411,15 +417,16 @@
                                     <ColumnDefinition Width="Auto"/>
                                     <ColumnDefinition Width="Auto"/>
                                     <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
-                                <Button Content="SINGLE" Style="{StaticResource GoodButton}" Height="36"
-                                        Width="90" Click="Single_Click"/>
+                                <!-- 三个动作按钮统一宽（104 = 最宽内容「自动捕获复位」ceil8），视觉齐平 -->
+                                <Button Content="SINGLE" Style="{StaticResource GoodButton}"
+                                        MinWidth="104" Click="Single_Click"/>
                                 <Button Grid.Column="1" Content="自动捕获复位" Style="{StaticResource WarnButton}"
-                                        Height="36" Width="100" Click="ResetCapture_Click"/>
+                                        MinWidth="104" Click="ResetCapture_Click"/>
                                 <Button Grid.Column="2" x:Name="RunStopButton" Content="STOP 采集" Style="{StaticResource DangerOutlineButton}"
-                                                       Height="36" Width="90" Click="RunStop_Click"
-                                                       ToolTip="切换示波器 :RUN / :STOP（按当前状态取反）"/>
+                                        MinWidth="104" Click="RunStop_Click"
+                                        ToolTip="切换示波器 :RUN / :STOP（按当前状态取反）"/>
                                 <TextBlock Grid.Column="3" x:Name="RunStopHint" Text="当前：—"
                                            Style="{StaticResource Meta}" Margin="12,0,0,0"/>
                             </Grid>
@@ -429,7 +436,7 @@
                                 <StackPanel>
                                     <Grid>
                                         <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
                                             <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
                                         <TextBlock Text="ESP8266 复位控制（可选）"
@@ -444,11 +451,11 @@
                                     <Grid Margin="0,8,0,0">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto"/>
-                                            <ColumnDefinition Width="*"/>
                                             <ColumnDefinition Width="Auto"/>
                                             <ColumnDefinition Width="Auto"/>
                                             <ColumnDefinition Width="Auto"/>
-                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="Auto"/>
                                             <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
                                         <TextBlock Text="频率" Style="{StaticResource Label}"/>
@@ -490,24 +497,26 @@
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto"/>
                                             <ColumnDefinition Width="Auto"/>
-                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
                                         <TextBlock Text="间隔覆盖" Style="{StaticResource Label}"/>
                                         <TextBox x:Name="EspIntervalBox" Grid.Column="1" Margin="4,0,10,0"
                                                  Style="{StaticResource TinyBox}"
                                                  ToolTip="填了就忽略频率×周期，直接按这个毫秒数生成间隔"/>
                                         <TextBlock Grid.Column="2" x:Name="EspInfoText" Text="ESP 可选：未连接时手动复位"
-                                                   Style="{StaticResource Meta}" TextTrimming="CharacterEllipsis"/>
+                                                   Style="{StaticResource Meta}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Height="32" VerticalAlignment="Center"/>
                                     </Grid>
                                 </StackPanel>
                             </Border>
 
                         </StackPanel>
                     </GroupBox>
+                    </ctrl:CardFrame>
 
                     <!-- Device connection (4th, compact row with both connect buttons) -->
+                    <ctrl:CardFrame x:Name="DeviceCard">
                     <Border Background="{StaticResource SurfaceCard}" BorderBrush="{StaticResource BorderSubtle}"
-                            BorderThickness="1" CornerRadius="10" Padding="12,10" Margin="0,0,0,16">
+                            BorderThickness="1" CornerRadius="10" Padding="12,10">
                         <StackPanel>
                             <Grid>
                                 <Grid.ColumnDefinitions>
@@ -588,6 +597,7 @@
                             </StackPanel>
                         </StackPanel>
                     </Border>
+                    </ctrl:CardFrame>
 
                     <!-- ESP / device detail popup -->
                     <Popup x:Name="DeviceDetailPopup" Placement="Bottom" PlacementTarget="{Binding ElementName=DeviceDetailBtn}"
@@ -618,12 +628,13 @@
                     </Popup>
 
                     <!-- Log -->
+                    <ctrl:CardFrame>
                     <GroupBox>
                         <GroupBox.Header>
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Text="运行日志" Style="{StaticResource CardHeaderTitle}"/>
                                 <TextBlock Grid.Column="1" Text="最近操作与设备回读" Style="{StaticResource Meta}"
@@ -635,18 +646,18 @@
                                  FontFamily="Consolas, Microsoft YaHei UI" FontSize="12"
                                  Background="{StaticResource SurfaceField}" Padding="8,6"/>
                     </GroupBox>
-                </StackPanel>
+                    </ctrl:CardFrame>
 
-                <!-- ================= RIGHT COLUMN ================= -->
-                <StackPanel Grid.Column="1">
+                <!-- ===== 原右栏 6 张卡（顺序不变，改为流式） ===== -->
 
                     <!-- Preset 方案组 -->
+                    <ctrl:CardFrame>
                     <GroupBox ToolTip="把多套通道/时基/触发/信号源/测量项存成方案，一键来回切换。">
                         <GroupBox.Header>
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Text="方案组（一键切换）" Style="{StaticResource CardHeaderTitle}"/>
                                 <Border Grid.Column="1" Style="{StaticResource HeaderChip}" ToolTip="已保存方案数量">
@@ -660,7 +671,7 @@
                         <StackPanel>
                             <Grid>
                                 <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <ComboBox x:Name="PresetSelectBox" Grid.Column="0" Margin="0,0,8,0"
@@ -676,14 +687,16 @@
                             </WrapPanel>
                         </StackPanel>
                     </GroupBox>
+                    </ctrl:CardFrame>
 
                     <!-- Generator -->
+                    <ctrl:CardFrame>
                     <GroupBox>
                         <GroupBox.Header>
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Text="信号发生器 DG4102" Style="{StaticResource CardHeaderTitle}"/>
                                 <Border Grid.Column="1" Style="{StaticResource HeaderChip}" ToolTip="信号源回读">
@@ -698,9 +711,9 @@
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Text="频率" Style="{StaticResource Label}"/>
                                 <ctrl:NumberUnitBox x:Name="GenFreqBox" Grid.Column="1" Margin="0,0,10,0"
@@ -712,9 +725,9 @@
                             <Grid Margin="0,8,0,0">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Text="Vpp" Style="{StaticResource Label}"/>
                                 <ctrl:NumberUnitBox x:Name="GenVppBox" Grid.Column="1" Margin="0,0,10,0"
@@ -727,9 +740,9 @@
                             <Grid Margin="0,8,0,0">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Text="高" Style="{StaticResource Label}"/>
                                 <ctrl:NumberUnitBox x:Name="GenHighBox" Grid.Column="1" Margin="0,0,10,0"
@@ -751,14 +764,16 @@
                             </StackPanel>
                         </StackPanel>
                     </GroupBox>
+                    </ctrl:CardFrame>
 
                     <!-- Measurement -->
+                    <ctrl:CardFrame>
                     <GroupBox>
                         <GroupBox.Header>
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Text="测量 / DVM / MATH1" Style="{StaticResource CardHeaderTitle}"/>
                                 <Border Grid.Column="1" Style="{StaticResource HeaderChip}" ToolTip="MATH1 结果">
@@ -774,7 +789,7 @@
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Text="测量方案" Style="{StaticResource Label}"/>
@@ -795,7 +810,7 @@
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Text="测量项" Style="{StaticResource CardTitle}"/>
@@ -824,8 +839,8 @@
                                     <Button Content="读取统计" Click="ReadStatistics_Click" MinWidth="80" Margin="0,0,0,6"/>
                                 </WrapPanel>
                             </StackPanel>
-                            <TextBlock x:Name="StatResultText" Style="{StaticResource Meta}" Margin="0,6,0,0"
-                                       Text="—" TextWrapping="Wrap" FontWeight="SemiBold"
+                            <TextBlock x:Name="StatResultText" Style="{StaticResource Meta}" Margin="0,6,0,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Height="32" VerticalAlignment="Center"
+                                       Text="—" FontWeight="SemiBold"
                                        ToolTip="当前 / 最大 / 最小 / 平均 / 标准差 / 次数"/>
 
                             <Border Height="1" Background="{StaticResource BorderHair}" Margin="0,12,0,10"/>
@@ -833,7 +848,7 @@
                             <Grid Margin="0,10,0,0">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Text="SCPI" Style="{StaticResource Label}"/>
@@ -855,7 +870,7 @@
                                     <ColumnDefinition Width="Auto"/>
                                     <ColumnDefinition Width="Auto"/>
                                     <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Text="DVM" Style="{StaticResource Label}"/>
                                 <ComboBox x:Name="DvmSourceBox" Grid.Column="1" SelectedIndex="3" Margin="0,0,8,0">
@@ -869,7 +884,7 @@
                             <Grid Margin="0,8,0,0">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <ComboBox x:Name="CounterSourceBox" SelectedIndex="2" Margin="0,0,8,0">
@@ -878,17 +893,19 @@
                                 <Button Grid.Column="1" Content="读频率" Click="ReadCounter_Click" MinWidth="76" HorizontalAlignment="Left" Margin="0"/>
                             </Grid>
                             <TextBlock x:Name="DvmCounterText" Text="DVM / 计数器 未读取" Style="{StaticResource Meta}" FontSize="12"
-                                       Margin="0,8,0,0" ToolTip="DVM / 计数器读数"/>
+                                       Margin="0,8,0,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Height="32" VerticalAlignment="Center" ToolTip="DVM / 计数器读数"/>
                         </StackPanel>
                     </GroupBox>
+                    </ctrl:CardFrame>
 
                     <!-- Save -->
+                    <ctrl:CardFrame>
                     <GroupBox>
                         <GroupBox.Header>
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Text="保存" Style="{StaticResource CardHeaderTitle}"/>
                                 <Border Grid.Column="1" Style="{StaticResource HeaderChip}" ToolTip="保存结果">
@@ -903,7 +920,7 @@
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Text="目录" Style="{StaticResource Label}"/>
@@ -915,7 +932,7 @@
                             <Grid Margin="0,8,0,0">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Text="前缀" Style="{StaticResource Label}"/>
                                 <!-- 路径/前缀类：不参与按字数定量，交给 * 列撑满，不设下限 -->
@@ -931,14 +948,16 @@
                             </StackPanel>
                         </StackPanel>
                     </GroupBox>
+                    </ctrl:CardFrame>
 
                     <!-- Self calibration (irreversible, isolated) -->
+                    <ctrl:CardFrame>
                     <GroupBox>
                         <GroupBox.Header>
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Text="自校正" Style="{StaticResource CardHeaderTitle}"/>
                                 <Border Grid.Column="1" Style="{StaticResource HeaderChip}" ToolTip="自校正状态">
@@ -955,7 +974,7 @@
                                     <ColumnDefinition Width="Auto"/>
                                     <ColumnDefinition Width="Auto"/>
                                     <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <CheckBox x:Name="SelfCalAllowCheck" Content="允许" IsChecked="True"/>
@@ -970,14 +989,16 @@
                                        ToolTip="面板路径：Utility → 系统 → 自校正 → 开始；完成信号是 :TRIG:STAT? 恢复响应。"/>
                         </StackPanel>
                     </GroupBox>
+                    </ctrl:CardFrame>
 
                     <!-- Mobile -->
+                    <ctrl:CardFrame>
                     <GroupBox>
                         <GroupBox.Header>
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Text="手机控制" Style="{StaticResource CardHeaderTitle}"/>
                                 <Border Grid.Column="1" Style="{StaticResource HeaderChip}" ToolTip="手机服务状态">
@@ -999,8 +1020,8 @@
                             </StackPanel>
                         </StackPanel>
                     </GroupBox>
-                </StackPanel>
-            </Grid>
+                    </ctrl:CardFrame>
+            </WrapPanel>
         </ScrollViewer>
 
 
