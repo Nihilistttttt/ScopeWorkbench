@@ -20,12 +20,16 @@
           行 4：删除（跨两列，危险操作单独一行更醒目）
         实测 136×216（外框 152×232），宽高都在空区里，还留出 9 / 24 DIP 余量。
         ⚠ 竖排/双列下不能再让按钮吃默认样式里的 MinWidth=66（那是为横排对齐定的），
-          两个 66 并排要 140 宽就塞不下了。这里显式 MinWidth="0" + Padding="4,0"，
-          按钮宽度由文字实测决定（"保存当前" 64、"应用/新建/编辑" 38），不写死像素。
+          两个 66 并排要 140 宽就塞不下了。这里显式 MinWidth="0" + Padding="2,0"，
+          按钮宽度由文字实测决定（"保存当前" 59.2、"应用/新建/编辑" 32），不写死像素。
+        ⚠ Padding 为什么是 2 而不是 4：卡内可用宽 110.4（136 − 2×12.8），
+          Padding=4 时按钮行 36 + 8 + 63.2 = 107.2，只剩 3.2 DIP —— 字号/字体/文案任何一点变化
+          都会把这行顶破，卡一撑宽（1424 → 1424+Δ）就会被 SyncGenBand 判为"塞不进列组"而弹回
+          PageGrid，用户看到的就是"红框又空了"。收到 2 后是 32 + 8 + 59.2 = 99.2，余量 11.2 DIP。
         ⚠ PresetSelectBox 宽度不要写死：UiHelpers.ApplyTo → AutoSizeCombo 会按最长选项
-          （方案1…方案10）实测出 Width，条目再多也不会截断。
-        ⚠ 卡头标题从「方案组（一键切换）」收成「方案组」：加上"0 套"徽标后卡头要 175 宽，
-          会反超按钮列成为宽度驱动者（实测会顶到 184 外框，超过空区 161）。
+          （方案1…方案10）实测出 Width，条目再多、界面字号调大都不会截断（实测字号 20 时框宽 88）。
+        ⚠ 卡头标题从「方案组（一键切换）」收成「方案组」：原卡头文字 121.5 + 间隙 8 + 徽标 52
+          = 181.5，卡头会成为宽度驱动者（卡需 197.6 → 外框 ceil8 = 200，超过空区 161）。
           "一键切换"的含义本来就在 GroupBox 的 ToolTip 里写着，没丢信息。
         x:Name 一个都没改：MainWindow 的构造函数挂 Click、方案组仓储、UpdatePresetChrome 全按名字取控件。
     -->
@@ -64,19 +68,19 @@
 
                 <Button Grid.Row="0" Grid.Column="0" x:Name="PresetApplyButton" Content="应用"
                         Style="{StaticResource PrimaryButton}"
-                        MinWidth="0" Padding="4,0" HorizontalAlignment="Stretch" Margin="0"/>
+                        MinWidth="0" Padding="2,0" HorizontalAlignment="Stretch" Margin="0"/>
                 <Button Grid.Row="0" Grid.Column="2" x:Name="PresetSaveButton" Content="保存当前"
-                        MinWidth="0" Padding="4,0" HorizontalAlignment="Stretch" Margin="0"
+                        MinWidth="0" Padding="2,0" HorizontalAlignment="Stretch" Margin="0"
                         ToolTip="用界面现有参数覆盖当前方案；编辑可增删测量项（最多 10 项）"/>
 
                 <Button Grid.Row="1" Grid.Column="0" x:Name="PresetNewButton" Content="新建"
-                        MinWidth="0" Padding="4,0" HorizontalAlignment="Stretch" Margin="0,8,0,0"/>
+                        MinWidth="0" Padding="2,0" HorizontalAlignment="Stretch" Margin="0,8,0,0"/>
                 <Button Grid.Row="1" Grid.Column="2" x:Name="PresetEditButton" Content="编辑"
-                        MinWidth="0" Padding="4,0" HorizontalAlignment="Stretch" Margin="0,8,0,0"/>
+                        MinWidth="0" Padding="2,0" HorizontalAlignment="Stretch" Margin="0,8,0,0"/>
 
                 <Button Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="3" x:Name="PresetDeleteButton"
                         Content="删除" Style="{StaticResource DangerOutlineButton}"
-                        MinWidth="0" Padding="4,0" HorizontalAlignment="Stretch" Margin="0,8,0,0"/>
+                        MinWidth="0" Padding="2,0" HorizontalAlignment="Stretch" Margin="0,8,0,0"/>
             </Grid>
         </StackPanel>
     </GroupBox>
