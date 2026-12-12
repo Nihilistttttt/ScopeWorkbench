@@ -69,47 +69,25 @@
                   ToolTip="运算结果反相（对 FFT 无效）"/>
 
         <!-- 5：源A（标签已由用户删除：保留空占位列，不补回文字；框宽与 CH 统一） -->
-        <Grid Grid.Column="5" VerticalAlignment="Center" Margin="0,0,12,0">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="{StaticResource W_RowFieldLabelSlot}"/>
-                <ColumnDefinition Width="Auto"/>
-            </Grid.ColumnDefinitions>
-            <ComboBox x:Name="SourceA" Grid.Column="1" SelectedIndex="0" Height="30"
-                      HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0"
-                      Width="{StaticResource W_RowFieldCombo}"
-                      ctrl:UiHelpers.AutoWidth="Off">
-                <ComboBoxItem Content="CH1"/><ComboBoxItem Content="CH2"/><ComboBoxItem Content="CH3"/><ComboBoxItem Content="CH4"/>
-            </ComboBox>
-        </Grid>
-
+        <ComboBox x:Name="SourceA" Grid.Column="5" SelectedIndex="0" Height="30"
+                  HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0"
+                  Width="{StaticResource W_RowFieldCombo}"
+                  ctrl:UiHelpers.AutoWidth="Off">
+            <ComboBoxItem Content="CH1"/><ComboBoxItem Content="CH2"/><ComboBoxItem Content="CH3"/><ComboBoxItem Content="CH4"/>
+        </ComboBox>
         <!-- 6：运算（同上：空占位列 + 统一框宽） -->
-        <Grid Grid.Column="6" VerticalAlignment="Center" Margin="0,0,12,0">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="{StaticResource W_RowFieldLabelSlot}"/>
-                <ColumnDefinition Width="Auto"/>
-            </Grid.ColumnDefinitions>
-            <ComboBox x:Name="OpCombo" Grid.Column="1" SelectedIndex="0" Height="30"
-                      HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0"
-                      Width="{StaticResource W_RowFieldCombo}"
-                      ctrl:UiHelpers.AutoWidth="Off">
-                <ComboBoxItem Content="+"/><ComboBoxItem Content="−"/><ComboBoxItem Content="×"/><ComboBoxItem Content="÷"/>
-            </ComboBox>
-        </Grid>
-
-        <!-- 7：源B（同上：空占位列 + 统一框宽） -->
-        <Grid Grid.Column="7" VerticalAlignment="Center" Margin="0,0,12,0">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="{StaticResource W_RowFieldLabelSlot}"/>
-                <ColumnDefinition Width="Auto"/>
-            </Grid.ColumnDefinitions>
-            <ComboBox x:Name="SourceB" Grid.Column="1" SelectedIndex="1" Height="30"
-                      HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0"
-                      Width="{StaticResource W_RowFieldCombo}"
-                      ctrl:UiHelpers.AutoWidth="Off">
-                <ComboBoxItem Content="CH1"/><ComboBoxItem Content="CH2"/><ComboBoxItem Content="CH3"/><ComboBoxItem Content="CH4"/>
-            </ComboBox>
-        </Grid>
-
+        <ComboBox x:Name="OpCombo" Grid.Column="6" SelectedIndex="0" Height="30"
+                  HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0"
+                  Width="{StaticResource W_RowFieldCombo}"
+                  ctrl:UiHelpers.AutoWidth="Off">
+            <ComboBoxItem Content="+"/><ComboBoxItem Content="−"/><ComboBoxItem Content="×"/><ComboBoxItem Content="÷"/>
+        </ComboBox>
+        <ComboBox x:Name="SourceB" Grid.Column="7" SelectedIndex="1" Height="30"
+                  HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0"
+                  Width="{StaticResource W_RowFieldCombo}"
+                  ctrl:UiHelpers.AutoWidth="Off">
+            <ComboBoxItem Content="CH1"/><ComboBoxItem Content="CH2"/><ComboBoxItem Content="CH3"/><ComboBoxItem Content="CH4"/>
+        </ComboBox>
         <!-- 9：状态 chip（固定宽槽 W_RowColStatus，靠右；与 CH 行同一 x 坐标） -->
         <Border x:Name="StatusChip" Grid.Column="9" CornerRadius="9" Padding="8,2,8,2"
                 Background="{StaticResource SurfaceChip}" BorderThickness="0"
