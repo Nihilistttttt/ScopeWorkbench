@@ -1,0 +1,154 @@
+<ctrl:CardFrame x:Class="ScopeWorkbench.Controls.Cards.TriggerCard"
+                xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                xmlns:ctrl="clr-namespace:ScopeWorkbench.Controls">
+    <!--
+        B4-3 卡片拆分：触发与复位捕获卡（含 ESP8266 复位控制子面板）。
+        纯视图：应用触发 / SINGLE / 自动捕获复位 / STOP采集 / 输出低电平(Checked+Unchecked) /
+        读电平 / 连按 的事件特性已删除，由 MainWindow 构造函数挂接
+        （TrigApplyButton / TrigSingleButton / TrigResetCaptureButton / RunStopButton /
+        EspOutputToggle / EspReadLevelButton / EspBurstButton）。
+    -->
+    <GroupBox ToolTip="SINGLE 后先等触发，再发 ESP 复位脉冲，自动 STOP，触发源恢复 CH3；没有 ESP 时用 SINGLE 加手动复位。">
+        <GroupBox.Header>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="触发与复位捕获" Style="{StaticResource CardHeaderTitle}"/>
+                <Border Grid.Column="1" Style="{StaticResource HeaderChip}" ToolTip="触发状态">
+                    <StackPanel Orientation="Horizontal">
+                        <Ellipse Style="{StaticResource ChipDot}"/>
+                        <TextBlock x:Name="TriggerStatusText" Text="待连接" Style="{StaticResource ChipText}"/>
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </GroupBox.Header>
+        <StackPanel>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="源" Style="{StaticResource Label}"/>
+                <ComboBox x:Name="TrigSourceBox" Grid.Column="1" SelectedIndex="3">
+                    <ComboBoxItem Content="CH1"/><ComboBoxItem Content="CH2"/><ComboBoxItem Content="CH3"/><ComboBoxItem Content="CH4"/>
+                </ComboBox>
+                <TextBlock Grid.Column="2" Text="边沿" Style="{StaticResource Label}" Margin="10,0,6,0"/>
+                <ComboBox x:Name="TrigEdgeBox" Grid.Column="3" SelectedIndex="0">
+                    <ComboBoxItem Content="POS"/><ComboBoxItem Content="NEG"/>
+                </ComboBox>
+                <TextBlock Grid.Column="4" Text="电平" Style="{StaticResource Label}" Margin="10,0,6,0"/>
+                <ctrl:NumberUnitBox x:Name="TrigLevelBox" Grid.Column="5"
+                                    AutoConvert="False"
+                                    Units="V,mV,uV" BaseUnit="V" Unit="V" Text="0.3658"
+                                    ToolTip="上升沿触发电平"/>
+                <Button Grid.Column="6" x:Name="TrigApplyButton" Content="应用触发"
+                        HorizontalAlignment="Left" Margin="10,0,0,0" MinWidth="76"/>
+            </Grid>
+            <Grid Margin="0,8,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <!-- 三个动作按钮统一宽（104 = 最宽内容「自动捕获复位」ceil8），视觉齐平 -->
+                <Button x:Name="TrigSingleButton" Content="SINGLE" Style="{StaticResource GoodButton}"
+                        MinWidth="104"/>
+                <Button Grid.Column="1" x:Name="TrigResetCaptureButton" Content="自动捕获复位" Style="{StaticResource WarnButton}"
+                        MinWidth="104"/>
+                <Button Grid.Column="2" x:Name="RunStopButton" Content="STOP 采集" Style="{StaticResource DangerOutlineButton}"
+                        MinWidth="104"
+                        ToolTip="切换示波器 :RUN / :STOP（按当前状态取反）"/>
+                <TextBlock Grid.Column="3" x:Name="RunStopHint" Text="当前：—"
+                           Style="{StaticResource Meta}" Margin="12,0,0,0"/>
+            </Grid>
+            <!-- ESP8266 复位控制：协议见 ESP.ino 的 handlePulse / handleCommand -->
+            <Border Background="{StaticResource SurfaceField}" BorderBrush="{StaticResource BorderSubtle}"
+                    BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,10,0,0">
+                <StackPanel>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="ESP8266 复位控制（可选）"
+                                   FontSize="12.5" FontWeight="SemiBold" Foreground="{StaticResource TextSecondary}"/>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal">
+                            <Ellipse x:Name="EspLevelDot" Width="8" Height="8" VerticalAlignment="Center"
+                                     Fill="#5A6B84"/>
+                            <TextBlock x:Name="EspLevelText" Text="GPIO0 = LOW" Style="{StaticResource Meta}"
+                                       Margin="6,0,0,0"/>
+                        </StackPanel>
+                    </Grid>
+                    <Grid Margin="0,8,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="频率" Style="{StaticResource Label}"/>
+                        <ctrl:NumberUnitBox x:Name="EspFreqBox" Grid.Column="1" Margin="4,0,10,0"
+                                            Units="Hz,kHz" BaseUnit="Hz" Unit="Hz" Text="10"/>
+
+                        <TextBlock Grid.Column="2" Text="周期数" Style="{StaticResource Label}"/>
+                        <TextBox x:Name="EspCycleBox" Grid.Column="3" Text="1"
+                                 Style="{StaticResource TinyBox}" Margin="4,0,10,0"/>
+                        <TextBlock Grid.Column="6" Text="间隔 ms（留空则用频率×周期）" Style="{StaticResource Meta}"/>
+                        <CheckBox x:Name="EspFollowFreqCheck" Grid.Column="4" Content="跟随源" FontSize="12.5"
+                                  VerticalAlignment="Center" Margin="0,0,10,0"
+                                  ToolTip="勾选后频率自动等于信号发生器频率"/>
+                    </Grid>
+                    <Grid Margin="0,8,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <ToggleButton x:Name="EspOutputToggle" Content="输出低电平" Height="{StaticResource H_FieldSm}"
+                                      ToolTip="切换 GPIO0：开=HIGH(命令 1)，关=LOW(命令 2)"/>
+                        <Button Grid.Column="1" x:Name="EspReadLevelButton" Content="读电平" MinWidth="64" Margin="8,0,0,0"
+                                ToolTip="发送 S 查询当前 GPIO0 电平"/>
+                        <Button Grid.Column="2" x:Name="EspBurstButton" Content="连按" Margin="8,0,0,0"
+                                Style="{StaticResource PrimaryButton}" ToolTip="按下方参数发送一次 P 脉冲"/>
+                        <TextBlock Grid.Column="3" Text="等效间隔" Style="{StaticResource Label}" Margin="12,0,6,0"/>
+                        <TextBlock Grid.Column="4" x:Name="EspIntervalPreview" Text="100 ms" Style="{StaticResource Meta}"
+                                   MinWidth="90"/>
+                        <CheckBox Grid.Column="5" x:Name="AutoSaveResetCheck" Content="捕获后自动保存"
+                                  FontSize="12.5" Margin="10,0,0,0"/>
+                    </Grid>
+                    <Grid Margin="0,8,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="间隔覆盖" Style="{StaticResource Label}"/>
+                        <TextBox x:Name="EspIntervalBox" Grid.Column="1" Margin="4,0,10,0"
+                                 Style="{StaticResource TinyBox}"
+                                 ToolTip="填了就忽略频率×周期，直接按这个毫秒数生成间隔"/>
+                        <TextBlock Grid.Column="2" x:Name="EspInfoText" Text="ESP 可选：未连接时手动复位"
+                                   Style="{StaticResource Meta}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Height="32" VerticalAlignment="Center"/>
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+        </StackPanel>
+    </GroupBox>
+</ctrl:CardFrame>

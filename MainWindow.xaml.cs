@@ -100,6 +100,33 @@ public partial class MainWindow : Window
     private System.Windows.Controls.TextBlock AcqInfoText => AcqCard.AcqInfoText;
     private System.Windows.Controls.WrapPanel AcqFieldsPanel => AcqCard.AcqFieldsPanel;
 
+    private System.Windows.Controls.TextBlock TriggerStatusText => TrigCard.TriggerStatusText;
+    private System.Windows.Controls.ComboBox TrigSourceBox => TrigCard.TrigSourceBox;
+    private System.Windows.Controls.ComboBox TrigEdgeBox => TrigCard.TrigEdgeBox;
+    private Controls.NumberUnitBox TrigLevelBox => TrigCard.TrigLevelBox;
+    private System.Windows.Controls.Button RunStopButton => TrigCard.RunStopButton;
+    private System.Windows.Controls.TextBlock RunStopHint => TrigCard.RunStopHint;
+    private System.Windows.Shapes.Ellipse EspLevelDot => TrigCard.EspLevelDot;
+    private System.Windows.Controls.TextBlock EspLevelText => TrigCard.EspLevelText;
+    private Controls.NumberUnitBox EspFreqBox => TrigCard.EspFreqBox;
+    private System.Windows.Controls.TextBox EspCycleBox => TrigCard.EspCycleBox;
+    private System.Windows.Controls.TextBlock EspIntervalPreview => TrigCard.EspIntervalPreview;
+    private System.Windows.Controls.CheckBox EspFollowFreqCheck => TrigCard.EspFollowFreqCheck;
+    private System.Windows.Controls.Primitives.ToggleButton EspOutputToggle => TrigCard.EspOutputToggle;
+    private System.Windows.Controls.CheckBox AutoSaveResetCheck => TrigCard.AutoSaveResetCheck;
+    private System.Windows.Controls.TextBox EspIntervalBox => TrigCard.EspIntervalBox;
+    private System.Windows.Controls.TextBlock EspInfoText => TrigCard.EspInfoText;
+
+    private System.Windows.Controls.TextBlock CursorStatusText => CursorCard.CursorStatusText;
+    private System.Windows.Controls.ComboBox CursorModeBox => CursorCard.CursorModeBox;
+    private System.Windows.Controls.ComboBox CursorTypeBox => CursorCard.CursorTypeBox;
+    private System.Windows.Controls.ComboBox CursorSourceBox => CursorCard.CursorSourceBox;
+    private System.Windows.Controls.TextBox CurAXBox => CursorCard.CurAXBox;
+    private System.Windows.Controls.TextBox CurAYBox => CursorCard.CurAYBox;
+    private System.Windows.Controls.TextBox CurBXBox => CursorCard.CurBXBox;
+    private System.Windows.Controls.TextBox CurBYBox => CursorCard.CurBYBox;
+    private System.Windows.Controls.TextBlock CursorResultText => CursorCard.CursorResultText;
+
     private static readonly Color IdleDot = Color.FromRgb(0x5A, 0x6B, 0x84);
     private static readonly Color OnlineDot = Color.FromRgb(0x15, 0x80, 0x3D);
 
@@ -175,6 +202,16 @@ public partial class MainWindow : Window
         TimebaseCard.TbSetButton.Click += SetTimebase_Click;
         AcqCard.AcqReadButton.Click += ReadAcquisition_Click;
         AcqCard.AcqApplyButton.Click += ApplyAcquisition_Click;
+        TrigCard.TrigApplyButton.Click += ApplyTrigger_Click;
+        TrigCard.TrigSingleButton.Click += Single_Click;
+        TrigCard.TrigResetCaptureButton.Click += ResetCapture_Click;
+        TrigCard.RunStopButton.Click += RunStop_Click;
+        TrigCard.EspOutputToggle.Checked += EspOutputToggled;
+        TrigCard.EspOutputToggle.Unchecked += EspOutputToggled;
+        TrigCard.EspReadLevelButton.Click += TestEsp_Click;
+        TrigCard.EspBurstButton.Click += EspBurst_Click;
+        CursorCard.CursorApplyButton.Click += ApplyCursor_Click;
+        CursorCard.CursorReadButton.Click += ReadCursor_Click;
 
         // Keep the log box from dragging the page scroll position to the bottom.
         LogBox.AddHandler(FrameworkElement.RequestBringIntoViewEvent,
