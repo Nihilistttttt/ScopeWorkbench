@@ -27,6 +27,9 @@ public sealed class UiSettingsWindow : Window
         Background = new SolidColorBrush(Color.FromRgb(0xF6, 0xF8, 0xFB));
         FontFamily = new FontFamily("Segoe UI, Microsoft YaHei UI");
         FontSize = 13;
+        // B0（样式上移）守卫：同 PresetEditorWindow——本窗历史上只吃到 App 级"无箭头 ComboBox"，
+        // 其余控件（Button/TextBlock）是 WPF 默认外观，这里恢复到旧口径。
+        WindowStyleScope.PreserveLegacyLook(this);
         Build();
     }
 

@@ -21,7 +21,7 @@
                   Height="{Binding FieldHeight, ElementName=Root}"
                   MinWidth="{Binding UnitMinWidth, ElementName=Root}"
                   FontSize="{Binding UnitFontSize, ElementName=Root}"
-                  Margin="2,0,0,0" Padding="4,0,2,0" VerticalContentAlignment="Center"
+                  Margin="5,0,0,0" Padding="4,0,2,0" VerticalContentAlignment="Center"
                   SelectionChanged="UnitBox_SelectionChanged"/>
     </Grid>
 </UserControl>

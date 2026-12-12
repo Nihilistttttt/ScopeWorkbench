@@ -36,20 +36,20 @@
     <sys:Double x:Key="H_Button">34</sys:Double>
 
     <!-- 控件宽度 -->
-    <sys:Double x:Key="W_ComboXs">52</sys:Double>
-    <sys:Double x:Key="W_ComboSm">84</sys:Double>
-    <sys:Double x:Key="W_ComboMd">104</sys:Double>
-    <sys:Double x:Key="W_ComboLg">150</sys:Double>
-    <sys:Double x:Key="W_InputSm">96</sys:Double>
-    <sys:Double x:Key="W_InputMd">116</sys:Double>
-    <sys:Double x:Key="W_InputLg">210</sys:Double>
-    <sys:Double x:Key="W_BatchInput">120</sys:Double>
+    <sys:Double x:Key="W_ComboXs">63</sys:Double>
+    <sys:Double x:Key="W_ComboSm">63</sys:Double>
+    <sys:Double x:Key="W_ComboMd">78</sys:Double>
+    <sys:Double x:Key="W_ComboLg">112</sys:Double>
+    <sys:Double x:Key="W_InputSm">48</sys:Double>
+    <sys:Double x:Key="W_InputMd">58</sys:Double>
+    <sys:Double x:Key="W_InputLg">105</sys:Double>
+    <sys:Double x:Key="W_BatchInput">60</sys:Double>
 
     <!-- NumberUnitBox 组成宽度 -->
     <sys:Double x:Key="N_NumberW">64</sys:Double>
-    <sys:Double x:Key="N_UnitW">52</sys:Double>
-    <sys:Double x:Key="N_UnitMinW">40</sys:Double>
-    <sys:Double x:Key="N_Height">32</sys:Double>
+    <sys:Double x:Key="N_UnitW">26</sys:Double>
+    <sys:Double x:Key="N_UnitMinW">20</sys:Double>
+    <sys:Double x:Key="N_Height">16</sys:Double>
 
     <!-- 通道行 / 测量行 -->
     <sys:Double x:Key="W_RowNumber">132</sys:Double>

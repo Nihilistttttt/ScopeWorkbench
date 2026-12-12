@@ -6,6 +6,22 @@
         WindowStartupLocation="Manual" Background="#F5F7FB"
         ShowActivated="False" ShowInTaskbar="False">
     <Window.Resources>
+        <!--
+            ================= B0（卡片拆分前置批次）窗口守卫 =================
+            原 <MainWindow.Resources> 已整体上移到 App 级（Themes/Controls.xaml），
+            那些隐式样式（TextBox/Button/CheckBox/ComboBoxItem/TextBlock）历史上只作用于主窗口，
+            本窗口用的是 WPF 默认外观 + 老 App 级的"无箭头 ComboBox"。
+            在窗口级放空隐式样式即可先命中、屏蔽 App 级同名样式 → 观感与 B0 之前完全一致。
+            ComboBox 例外：本窗口（含 NumberUnitBox 内部的单位下拉）必须保持老口径，
+            故不屏蔽，而是显式 BasedOn 到 Themes/Controls.xaml 的 NoArrowComboBox。
+        -->
+        <Style TargetType="ComboBox" BasedOn="{StaticResource NoArrowComboBox}"/>
+        <Style TargetType="ComboBoxItem"/>
+        <Style TargetType="TextBox"/>
+        <Style TargetType="Button"/>
+        <Style TargetType="CheckBox"/>
+        <Style TargetType="TextBlock"/>
+
         <SolidColorBrush x:Key="T1" Color="#0F172A"/>
         <SolidColorBrush x:Key="T2" Color="#475569"/>
         <SolidColorBrush x:Key="T3" Color="#64748B"/>
@@ -52,7 +68,7 @@
             <Setter Property="VerticalContentAlignment" Value="Center"/>
             <Setter Property="Margin" Value="0,0,8,0"/>
         </Style>
-        <Style x:Key="Combo" TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
+        <Style x:Key="Combo" TargetType="ComboBox" BasedOn="{StaticResource NoArrowComboBox}">
             <Setter Property="Height" Value="28"/>
             <Setter Property="Margin" Value="0,0,8,0"/>
             <Setter Property="VerticalContentAlignment" Value="Center"/>

@@ -6,75 +6,33 @@
     <Application.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
+                <!--
+                  B0（卡片拆分前置批次）：原来这三层是"DesignTokens 在 App 级 + 其余全在 MainWindow 级"。
+                  现在全部上移到 App 级，因为 Views/Cards/*.xaml 拆成 UserControl 后解析期看不到
+                  Window 级资源，会抛 XamlParseException。
+                  ⚠ 顺序不可调整，三者是单向依赖（后一个引用前一个的键）：
+                    DesignTokens（double / Thickness / CornerRadius）
+                      → Palette（SolidColorBrush）
+                        → Controls（Style / ControlTemplate，用 {StaticResource} 引用上面两者）
+                  若 Controls 排到 Palette 之前，Controls 里的 {StaticResource SurfaceCard} 解析不到，
+                  启动即崩（DispatcherUnhandledException 被吞掉后表现为空白窗口）。
+                -->
                 <!-- 设计令牌：所有间距/尺寸/字号/圆角的唯一来源（改界面先看这里） -->
                 <ResourceDictionary Source="Themes/DesignTokens.xaml"/>
+                <!-- 纯视觉令牌：颜色 / 画刷（原 MainWindow.xaml Window.Resources 的 21 个 Brush） -->
+                <ResourceDictionary Source="Themes/Palette.xaml"/>
+                <!-- 全部样式与模板（原 MainWindow.xaml Window.Resources 的 Style / ControlTemplate） -->
+                <ResourceDictionary Source="Themes/Controls.xaml"/>
             </ResourceDictionary.MergedDictionaries>
 
-        <!-- 全局无箭头 ComboBox（供独立窗口如方案编辑窗等使用；主窗口有更具体的隐式样式） -->
-        <Style TargetType="ComboBox">
-            <Setter Property="Foreground" Value="#0F172A"/>
-            <Setter Property="Background" Value="#F8FAFD"/>
-            <Setter Property="BorderBrush" Value="#CBD5E1"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="Padding" Value="9,0"/>
-            <Setter Property="Height" Value="32"/>
-            <Setter Property="MinHeight" Value="32"/>
-            <Setter Property="FontSize" Value="13"/>
-            <Setter Property="VerticalContentAlignment" Value="Center"/>
-            <Setter Property="HorizontalContentAlignment" Value="Center"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="ComboBox">
-                        <Grid>
-                            <Border x:Name="bd" Background="{TemplateBinding Background}"
-                                    BorderBrush="{TemplateBinding BorderBrush}"
-                                    BorderThickness="{TemplateBinding BorderThickness}"
-                                    CornerRadius="6" SnapsToDevicePixels="True"/>
-                            <ContentPresenter Margin="{TemplateBinding Padding}"
-                                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                              Content="{TemplateBinding SelectionBoxItem}"
-                                              ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
-                                              VerticalAlignment="Center" IsHitTestVisible="False"/>
-                            <ToggleButton x:Name="toggle" Focusable="False" ClickMode="Press"
-                                          Background="Transparent" BorderThickness="0"
-                                          IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
-                                <ToggleButton.Template>
-                                    <ControlTemplate TargetType="ToggleButton">
-                                        <Border Background="Transparent"/>
-                                    </ControlTemplate>
-                                </ToggleButton.Template>
-                            </ToggleButton>
-                            <Popup x:Name="PART_Popup" IsOpen="{TemplateBinding IsDropDownOpen}"
-                                   Placement="Bottom" AllowsTransparency="True" Focusable="False"
-                                   PopupAnimation="Fade">
-                                <Border Background="#FFFFFF" BorderBrush="#CBD5E1" BorderThickness="1"
-                                        CornerRadius="6" Margin="0,2,0,0" Padding="0,2"
-                                        MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}"
-                                        MaxHeight="300">
-                                    <ScrollViewer VerticalScrollBarVisibility="Auto">
-                                        <ItemsPresenter/>
-                                    </ScrollViewer>
-                                </Border>
-                            </Popup>
-                        </Grid>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="bd" Property="BorderBrush" Value="#94A3B8"/>
-                            </Trigger>
-                            <Trigger Property="IsKeyboardFocusWithin" Value="True">
-                                <Setter TargetName="bd" Property="BorderBrush" Value="#2563EB"/>
-                            </Trigger>
-                            <Trigger Property="IsDropDownOpen" Value="True">
-                                <Setter TargetName="bd" Property="BorderBrush" Value="#2563EB"/>
-                            </Trigger>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter TargetName="bd" Property="Opacity" Value="0.55"/>
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
+            <!--
+              ⚠ 这里不要放任何隐式样式（无 x:Key 的 <Style TargetType="...">）。
+              WPF 中 Application.Resources 的**直接条目优先于 MergedDictionaries**，
+              放一个隐式 ComboBox 在这里就会盖住 Themes/Controls.xaml 里的同名隐式样式，
+              主窗口下拉会静默换版（B0 的已知坑）。
+              原"全局无箭头 ComboBox（供独立窗口使用）"已搬为 Themes/Controls.xaml 的
+              x:Key="NoArrowComboBox"，由独立窗口显式引用。
+            -->
         </ResourceDictionary>
     </Application.Resources>
 </Application>

@@ -4,6 +4,16 @@
         Title="波形预览" Height="560" Width="960"
         WindowStartupLocation="CenterOwner"
         Background="#0E1528">
+    <Window.Resources>
+        <!--
+            B0（卡片拆分前置批次）窗口守卫：原 <MainWindow.Resources> 已上移到 App 级，
+            其中 TextBlock / Button 的隐式样式会泄漏进本窗口。本窗口历史上是 WPF 默认外观
+            （深色底 + 默认按钮），这里放空隐式样式屏蔽之，保证观感与 B0 之前完全一致。
+        -->
+        <Style TargetType="TextBlock"/>
+        <Style TargetType="Button"/>
+    </Window.Resources>
+
     <Grid Margin="12">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>

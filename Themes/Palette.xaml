@@ -1,0 +1,38 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!--
+      ============================================================================
+       Palette：纯视觉令牌（颜色 / 画刷）。唯一来源，任何样式不得再写死颜色值。
+      ============================================================================
+       B0（卡片拆分前置批次）产出：本文件内容 = 原 MainWindow.xaml <Window.Resources>
+       里的 21 个 SolidColorBrush，**逐字搬出、未改任何色值**。
+       上移原因：Views/Cards/*.xaml 拆成 UserControl 后，解析期看不到 Window 级资源，
+       会抛 XamlParseException；因此画刷必须落在 App 级（由 App.xaml 合并）。
+       合并顺序约束：DesignTokens → Palette → Controls（Controls 引用 Palette）。
+      ============================================================================
+    -->
+
+    <SolidColorBrush x:Key="SurfaceCard" Color="#FFFFFF"/>
+    <SolidColorBrush x:Key="SurfaceField" Color="#F8FAFD"/>
+    <SolidColorBrush x:Key="SurfaceChip" Color="#F1F5F9"/>
+    <SolidColorBrush x:Key="TextPrimary" Color="#0F172A"/>
+    <SolidColorBrush x:Key="TextSecondary" Color="#475569"/>
+    <SolidColorBrush x:Key="TextMuted" Color="#5A6B84"/>
+    <SolidColorBrush x:Key="BorderSubtle" Color="#E2E8F0"/>
+    <SolidColorBrush x:Key="BorderHair" Color="#F1F5F9"/>
+    <SolidColorBrush x:Key="BorderControl" Color="#8490A0"/>
+    <SolidColorBrush x:Key="Accent" Color="#2563EB"/>
+    <SolidColorBrush x:Key="AccentHover" Color="#1D4ED8"/>
+    <SolidColorBrush x:Key="AccentTint" Color="#EFF6FF"/>
+    <SolidColorBrush x:Key="OkFg" Color="#166534"/>
+    <SolidColorBrush x:Key="OkBg" Color="#DCFCE7"/>
+    <SolidColorBrush x:Key="OkSolid" Color="#15803D"/>
+    <SolidColorBrush x:Key="WarnFg" Color="#92400E"/>
+    <SolidColorBrush x:Key="WarnBg" Color="#FEF3C7"/>
+    <SolidColorBrush x:Key="WarnBorder" Color="#B45309"/>
+    <SolidColorBrush x:Key="ErrFg" Color="#991B1B"/>
+    <SolidColorBrush x:Key="ErrBg" Color="#FEE2E2"/>
+    <SolidColorBrush x:Key="ErrSolid" Color="#B91C1C"/>
+
+</ResourceDictionary>

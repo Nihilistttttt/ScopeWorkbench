@@ -62,6 +62,10 @@ public sealed class PresetEditorWindow : Window
         Background = new SolidColorBrush(Color.FromRgb(0xF6, 0xF8, 0xFB));
         FontFamily = new FontFamily("Segoe UI, Microsoft YaHei UI");
         FontSize = 13;
+        // B0（样式上移）守卫：本窗是纯代码构建。历史上它只吃到 App 级那个"无箭头 ComboBox"，
+        // 其余控件（TextBox/Button/CheckBox/TextBlock/ComboBoxItem）都是 WPF 默认外观。
+        // 这些样式上移到 App 级后会"顺带改版"本窗，故在构建 UI 之前先恢复旧口径。
+        WindowStyleScope.PreserveLegacyLook(this);
         BuildUi();
         Populate();
         Loaded += (_, _) => UiHelpers.ApplyTo(this, UiSettings.Load());

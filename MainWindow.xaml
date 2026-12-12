@@ -19,537 +19,6 @@
         「探头/状态」两列必被裁掉。代码里没有"保存/恢复窗口尺寸"的逻辑（AppSettings/UiSettings
         都不存 Width/Height），所以不需要额外的"上次最大化"分支来保护 Maximized 状态。
     -->
-    <Window.Resources>
-        <!-- ============ Palette ============ -->
-        <SolidColorBrush x:Key="SurfaceCard" Color="#FFFFFF"/>
-        <SolidColorBrush x:Key="SurfaceField" Color="#F8FAFD"/>
-        <SolidColorBrush x:Key="SurfaceChip" Color="#F1F5F9"/>
-        <SolidColorBrush x:Key="TextPrimary" Color="#0F172A"/>
-        <SolidColorBrush x:Key="TextSecondary" Color="#475569"/>
-        <SolidColorBrush x:Key="TextMuted" Color="#5A6B84"/>
-        <SolidColorBrush x:Key="BorderSubtle" Color="#E2E8F0"/>
-        <SolidColorBrush x:Key="BorderHair" Color="#F1F5F9"/>
-        <SolidColorBrush x:Key="BorderControl" Color="#8490A0"/>
-        <SolidColorBrush x:Key="Accent" Color="#2563EB"/>
-        <SolidColorBrush x:Key="AccentHover" Color="#1D4ED8"/>
-        <SolidColorBrush x:Key="AccentTint" Color="#EFF6FF"/>
-        <SolidColorBrush x:Key="OkFg" Color="#166534"/>
-        <SolidColorBrush x:Key="OkBg" Color="#DCFCE7"/>
-        <SolidColorBrush x:Key="OkSolid" Color="#15803D"/>
-        <SolidColorBrush x:Key="WarnFg" Color="#92400E"/>
-        <SolidColorBrush x:Key="WarnBg" Color="#FEF3C7"/>
-        <SolidColorBrush x:Key="WarnBorder" Color="#B45309"/>
-        <SolidColorBrush x:Key="ErrFg" Color="#991B1B"/>
-        <SolidColorBrush x:Key="ErrBg" Color="#FEE2E2"/>
-        <SolidColorBrush x:Key="ErrSolid" Color="#B91C1C"/>
-
-        <!-- ============ Typography ============ -->
-        <Style TargetType="TextBlock">
-            <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
-            <Setter Property="VerticalAlignment" Value="Center"/>
-            <Setter Property="FontSize" Value="13.5"/>
-            <Setter Property="TextOptions.TextFormattingMode" Value="Display"/>
-        </Style>
-
-        <Style x:Key="Label" TargetType="TextBlock">
-            <Setter Property="Foreground" Value="{StaticResource TextSecondary}"/>
-            <Setter Property="FontSize" Value="{StaticResource F_Label}"/>
-            <Setter Property="VerticalAlignment" Value="Center"/>
-            <Setter Property="Margin" Value="0,0,6,0"/>
-        </Style>
-        <Style x:Key="Meta" TargetType="TextBlock">
-            <Setter Property="Foreground" Value="{StaticResource TextMuted}"/>
-            <Setter Property="FontSize" Value="{StaticResource F_Caption}"/>
-            <Setter Property="TextWrapping" Value="Wrap"/>
-            <Setter Property="VerticalAlignment" Value="Center"/>
-        </Style>
-        <Style x:Key="Mono" TargetType="TextBlock">
-            <Setter Property="FontFamily" Value="Consolas, Microsoft YaHei UI"/>
-            <Setter Property="FontSize" Value="12"/>
-            <Setter Property="Foreground" Value="{StaticResource TextSecondary}"/>
-            <Setter Property="VerticalAlignment" Value="Center"/>
-            <Setter Property="TextWrapping" Value="Wrap"/>
-        </Style>
-        <Style x:Key="CardTitle" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="{StaticResource F_Body}"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
-            <Setter Property="VerticalAlignment" Value="Center"/>
-        </Style>
-        <Style x:Key="StatusLine" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="12"/>
-            <Setter Property="Foreground" Value="{StaticResource TextMuted}"/>
-            <Setter Property="VerticalAlignment" Value="Center"/>
-            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
-        </Style>
-        <Style x:Key="Numeral" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="20"/>
-            <Setter Property="FontWeight" Value="Bold"/>
-            <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
-            <Setter Property="VerticalAlignment" Value="Center"/>
-            <Setter Property="TextWrapping" Value="Wrap"/>
-            <Setter Property="Typography.NumeralAlignment" Value="Tabular"/>
-        </Style>
-
-        <!-- ============ Card / GroupBox ============ -->
-        <Style TargetType="GroupBox">
-            <Setter Property="Margin" Value="{StaticResource CardMargin}"/>
-            <Setter Property="Padding" Value="{StaticResource CardPadding}"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="GroupBox">
-                        <Border Background="{StaticResource SurfaceCard}"
-                                BorderBrush="{StaticResource BorderSubtle}" BorderThickness="1"
-                                CornerRadius="{StaticResource R_Card}" Padding="{TemplateBinding Padding}">
-                            <DockPanel>
-                                <ContentPresenter DockPanel.Dock="Top" ContentSource="Header"
-                                                  Margin="{StaticResource CardHeaderGap}"/>
-                                <ContentPresenter/>
-                            </DockPanel>
-                        </Border>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <!-- header: title left, status right -->
-        <Style x:Key="CardHeaderTitle" TargetType="TextBlock" BasedOn="{StaticResource CardTitle}"/>
-
-        <!-- ============ TextBox ============ -->
-        <Style TargetType="TextBox">
-            <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
-            <Setter Property="Background" Value="{StaticResource SurfaceField}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource BorderControl}"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="Padding" Value="10,0"/>
-            <Setter Property="Margin" Value="0"/>
-            <Setter Property="Height" Value="32"/>
-            <Setter Property="FontSize" Value="13.5"/>
-            <Setter Property="VerticalContentAlignment" Value="Center"/>
-            <Setter Property="SnapsToDevicePixels" Value="True"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="TextBox">
-                        <Border x:Name="bd" Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="6">
-                            <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}"
-                                          VerticalAlignment="Center"/>
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsKeyboardFocusWithin" Value="True">
-                                <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource Accent}"/>
-                                <Setter TargetName="bd" Property="BorderThickness" Value="2"/>
-                                <Setter Property="Padding" Value="9,0"/>
-                            </Trigger>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter Property="Foreground" Value="{StaticResource TextMuted}"/>
-                                <Setter TargetName="bd" Property="Opacity" Value="0.55"/>
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <!-- ============ ComboBox ============ -->
-        <Style TargetType="ComboBoxItem">
-            <Setter Property="Padding" Value="10,5"/>
-            <Setter Property="FontSize" Value="13"/>
-            <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="ComboBoxItem">
-                        <Border x:Name="bd" Background="Transparent" CornerRadius="4"
-                                Margin="2,1" Padding="{TemplateBinding Padding}">
-                            <ContentPresenter/>
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsHighlighted" Value="True">
-                                <Setter TargetName="bd" Property="Background" Value="{StaticResource AccentTint}"/>
-                                <Setter Property="Foreground" Value="{StaticResource AccentHover}"/>
-                            </Trigger>
-                            <Trigger Property="IsSelected" Value="True">
-                                <Setter TargetName="bd" Property="Background" Value="{StaticResource AccentTint}"/>
-                                <Setter Property="Foreground" Value="{StaticResource AccentHover}"/>
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <Style TargetType="ComboBox">
-            <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
-            <Setter Property="Background" Value="{StaticResource SurfaceField}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource BorderControl}"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="Padding" Value="9,0"/>
-            <Setter Property="Margin" Value="0"/>
-            <Setter Property="Height" Value="32"/>
-            <Setter Property="MinHeight" Value="32"/>
-            <Setter Property="FontSize" Value="13"/>
-            <Setter Property="VerticalContentAlignment" Value="Center"/>
-            <Setter Property="HorizontalContentAlignment" Value="Center"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="ComboBox">
-                        <Grid>
-                            <Border x:Name="bd" Background="{TemplateBinding Background}"
-                                    BorderBrush="{TemplateBinding BorderBrush}"
-                                    BorderThickness="{TemplateBinding BorderThickness}"
-                                    CornerRadius="6" SnapsToDevicePixels="True"/>
-                            <Grid Margin="{TemplateBinding Padding}">
-                                <ContentPresenter x:Name="content"
-                                                  HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                                  Content="{TemplateBinding SelectionBoxItem}"
-                                                  ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
-                                                  VerticalAlignment="Center" IsHitTestVisible="False"/>
-                            </Grid>
-                            <ToggleButton x:Name="toggle" Focusable="False" ClickMode="Press"
-                                          Background="Transparent" BorderThickness="0"
-                                          IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
-                                <ToggleButton.Template>
-                                    <ControlTemplate TargetType="ToggleButton">
-                                        <Border Background="Transparent"/>
-                                    </ControlTemplate>
-                                </ToggleButton.Template>
-                            </ToggleButton>
-                            <Popup x:Name="PART_Popup" IsOpen="{TemplateBinding IsDropDownOpen}"
-                                   Placement="Bottom" AllowsTransparency="True" Focusable="False"
-                                   PopupAnimation="Fade">
-                                <Border Background="{StaticResource SurfaceCard}"
-                                        BorderBrush="{StaticResource BorderControl}" BorderThickness="1"
-                                        CornerRadius="6" Margin="0,2,0,0" Padding="0,2"
-                                        MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}"
-                                        MaxHeight="300">
-                                    <ScrollViewer VerticalScrollBarVisibility="Auto">
-                                        <ItemsPresenter/>
-                                    </ScrollViewer>
-                                </Border>
-                            </Popup>
-                        </Grid>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource TextMuted}"/>
-                            </Trigger>
-                            <Trigger Property="IsKeyboardFocusWithin" Value="True">
-                                <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource Accent}"/>
-                            </Trigger>
-                            <Trigger Property="IsDropDownOpen" Value="True">
-                                <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource Accent}"/>
-                            </Trigger>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter TargetName="bd" Property="Opacity" Value="0.55"/>
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <!-- ============ CheckBox ============ -->
-        <Style TargetType="CheckBox">
-            <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
-            <Setter Property="FontSize" Value="12.5"/>
-            <Setter Property="VerticalAlignment" Value="Center"/>
-            <Setter Property="VerticalContentAlignment" Value="Center"/>
-            <Setter Property="Margin" Value="0"/>
-            <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="CheckBox">
-                        <StackPanel Orientation="Horizontal" Background="Transparent">
-                            <Border x:Name="box" Width="16" Height="16" CornerRadius="4"
-                                    Background="{StaticResource SurfaceField}"
-                                    BorderBrush="{StaticResource BorderControl}" BorderThickness="1"
-                                    VerticalAlignment="Center">
-                                <Path x:Name="tick" Data="M 0 0 L 3.4 3.6 L 9 0" Stroke="#FFFFFF"
-                                      StrokeThickness="1.8" StrokeEndLineCap="Round" StrokeStartLineCap="Round"
-                                      HorizontalAlignment="Center" VerticalAlignment="Center"
-                                      Visibility="Collapsed"/>
-                            </Border>
-                            <ContentPresenter Margin="8,0,0,0" VerticalAlignment="Center" RecognizesAccessKey="True"/>
-                        </StackPanel>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="box" Property="Background" Value="{StaticResource Accent}"/>
-                                <Setter TargetName="box" Property="BorderBrush" Value="{StaticResource Accent}"/>
-                                <Setter TargetName="tick" Property="Visibility" Value="Visible"/>
-                            </Trigger>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="box" Property="BorderBrush" Value="{StaticResource TextMuted}"/>
-                            </Trigger>
-                            <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Setter TargetName="box" Property="BorderBrush" Value="{StaticResource AccentHover}"/>
-                                <Setter TargetName="box" Property="BorderThickness" Value="2"/>
-                            </Trigger>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter Property="Opacity" Value="0.5"/>
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <!-- narrow numeric field used inside dense rows -->
-        <Style x:Key="TinyBox" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
-            <Setter Property="Padding" Value="6,0"/>
-            <Setter Property="TextAlignment" Value="Right"/>
-            <Setter Property="Typography.NumeralAlignment" Value="Tabular"/>
-        </Style>
-
-        <!-- ============ Button ============ -->
-        <ControlTemplate x:Key="BtnTemplate" TargetType="Button">
-            <Grid x:Name="root">
-                <Border x:Name="bd" Background="{TemplateBinding Background}"
-                        BorderBrush="{TemplateBinding BorderBrush}"
-                        BorderThickness="{TemplateBinding BorderThickness}"
-                        CornerRadius="8"/>
-                <Border x:Name="veil" Background="#0F172A" Opacity="0" CornerRadius="8"/>
-                <ContentPresenter Margin="{TemplateBinding Padding}"
-                                  HorizontalAlignment="Center" VerticalAlignment="Center"/>
-            </Grid>
-            <ControlTemplate.Triggers>
-                <Trigger Property="IsMouseOver" Value="True">
-                    <Setter TargetName="veil" Property="Opacity" Value="0.07"/>
-                </Trigger>
-                <Trigger Property="IsPressed" Value="True">
-                    <Setter TargetName="veil" Property="Opacity" Value="0.14"/>
-                </Trigger>
-                <Trigger Property="IsKeyboardFocused" Value="True">
-                    <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource AccentHover}"/>
-                    <Setter TargetName="bd" Property="BorderThickness" Value="2"/>
-                </Trigger>
-                <Trigger Property="IsEnabled" Value="False">
-                    <Setter TargetName="root" Property="Opacity" Value="0.45"/>
-                </Trigger>
-            </ControlTemplate.Triggers>
-        </ControlTemplate>
-
-        <Style TargetType="Button">
-            <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
-            <Setter Property="Background" Value="{StaticResource SurfaceCard}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource BorderControl}"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="Padding" Value="12,0"/>
-            <Setter Property="Margin" Value="0,0,8,0"/>
-            <Setter Property="Height" Value="32"/>
-            <Setter Property="MinWidth" Value="66"/>
-            <Setter Property="FontSize" Value="13"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="Template" Value="{StaticResource BtnTemplate}"/>
-        </Style>
-
-        <Style x:Key="PrimaryButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-            <Setter Property="Background" Value="{StaticResource Accent}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource Accent}"/>
-            <Setter Property="Foreground" Value="#FFFFFF"/>
-        </Style>
-        <Style x:Key="GoodButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-            <Setter Property="Background" Value="{StaticResource OkSolid}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource OkSolid}"/>
-            <Setter Property="Foreground" Value="#FFFFFF"/>
-        </Style>
-        <Style x:Key="DangerButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-            <Setter Property="Background" Value="{StaticResource ErrSolid}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource ErrSolid}"/>
-            <Setter Property="Foreground" Value="#FFFFFF"/>
-        </Style>
-        <Style x:Key="WarnButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-            <Setter Property="Background" Value="{StaticResource WarnBg}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource WarnBorder}"/>
-            <Setter Property="Foreground" Value="{StaticResource WarnFg}"/>
-        </Style>
-        <Style x:Key="OutlineAccentButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-            <Setter Property="Background" Value="{StaticResource SurfaceCard}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource Accent}"/>
-            <Setter Property="Foreground" Value="{StaticResource AccentHover}"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Grid x:Name="root">
-                            <Border x:Name="bd" Background="{TemplateBinding Background}"
-                                    BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="8"/>
-                            <Border x:Name="veil" Margin="1" Background="{StaticResource AccentTint}" Opacity="0" CornerRadius="7"/>
-                            <ContentPresenter Margin="{TemplateBinding Padding}"
-                                              HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        </Grid>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="veil" Property="Opacity" Value="1"/>
-                            </Trigger>
-                            <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Setter TargetName="bd" Property="BorderThickness" Value="2"/>
-                            </Trigger>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter TargetName="root" Property="Opacity" Value="0.45"/>
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <Style x:Key="DangerOutlineButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-            <Setter Property="Background" Value="{StaticResource SurfaceCard}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource ErrSolid}"/>
-            <Setter Property="Foreground" Value="{StaticResource ErrSolid}"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Grid x:Name="root">
-                            <Border x:Name="bd" Background="{TemplateBinding Background}"
-                                    BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="8"/>
-                            <Border x:Name="veil" Margin="1" Background="{StaticResource ErrBg}" Opacity="0" CornerRadius="7"/>
-                            <ContentPresenter Margin="{TemplateBinding Padding}"
-                                              HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        </Grid>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="veil" Property="Opacity" Value="1"/>
-                            </Trigger>
-                            <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Setter TargetName="bd" Property="BorderThickness" Value="2"/>
-                            </Trigger>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter TargetName="root" Property="Opacity" Value="0.45"/>
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <Style x:Key="GoodOutlineButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-            <Setter Property="Background" Value="{StaticResource SurfaceCard}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource OkSolid}"/>
-            <Setter Property="Foreground" Value="{StaticResource OkFg}"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Grid x:Name="root">
-                            <Border x:Name="bd" Background="{TemplateBinding Background}"
-                                    BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="8"/>
-                            <Border x:Name="veil" Margin="1" Background="{StaticResource OkBg}" Opacity="0" CornerRadius="7"/>
-                            <ContentPresenter Margin="{TemplateBinding Padding}"
-                                              HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        </Grid>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="veil" Property="Opacity" Value="1"/>
-                            </Trigger>
-                            <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Setter TargetName="bd" Property="BorderThickness" Value="2"/>
-                            </Trigger>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter TargetName="root" Property="Opacity" Value="0.45"/>
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <Style x:Key="HeadLabel" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="12"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Foreground" Value="{StaticResource TextSecondary}"/>
-            <Setter Property="VerticalAlignment" Value="Center"/>
-        </Style>
-
-        <Style x:Key="HeaderChip" TargetType="Border">
-            <Setter Property="Background" Value="{StaticResource SurfaceChip}"/>
-            <Setter Property="CornerRadius" Value="12"/>
-            <Setter Property="Padding" Value="9,0"/>
-            <Setter Property="Height" Value="24"/>
-            <Setter Property="BorderThickness" Value="0"/>
-            <Setter Property="VerticalAlignment" Value="Center"/>
-            <Setter Property="HorizontalAlignment" Value="Right"/>
-            <Setter Property="Margin" Value="12,0,0,0"/>
-        </Style>
-
-        <Style x:Key="GhostButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-            <Setter Property="Background" Value="Transparent"/>
-            <Setter Property="BorderBrush" Value="Transparent"/>
-            <Setter Property="Foreground" Value="{StaticResource TextSecondary}"/>
-            <Setter Property="FontWeight" Value="Normal"/>
-        </Style>
-
-        <!-- ============ Row detail (⋯) ToggleButton ============ -->
-        <Style x:Key="RowDetailButton" TargetType="ToggleButton">
-            <Setter Property="Width" Value="28"/>
-            <Setter Property="Height" Value="32"/>
-            <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="Focusable" Value="True"/>
-            <Setter Property="IsTabStop" Value="True"/>
-            <Setter Property="ToolTipService.InitialShowDelay" Value="400"/>
-            <Setter Property="ToolTipService.ShowDuration" Value="20000"/>
-            <Setter Property="ToolTipService.Placement" Value="Right"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="ToggleButton">
-                        <Border x:Name="bd" Background="Transparent" BorderBrush="Transparent"
-                                BorderThickness="1" CornerRadius="6">
-                            <TextBlock x:Name="glyph" Text="⋯" FontSize="17" FontWeight="SemiBold"
-                                       Foreground="{StaticResource TextSecondary}"
-                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="bd" Property="Background" Value="{StaticResource SurfaceChip}"/>
-                                <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource BorderControl}"/>
-                            </Trigger>
-                            <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="bd" Property="Background" Value="{StaticResource AccentTint}"/>
-                                <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource Accent}"/>
-                                <Setter TargetName="glyph" Property="Foreground" Value="{StaticResource AccentHover}"/>
-                            </Trigger>
-                            <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource AccentHover}"/>
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <!-- status chip -->
-        <Style x:Key="Chip" TargetType="Border">
-            <Setter Property="Background" Value="{StaticResource SurfaceChip}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource BorderSubtle}"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="CornerRadius" Value="12"/>
-            <Setter Property="Padding" Value="9,0"/>
-            <Setter Property="Height" Value="24"/>
-            <Setter Property="VerticalAlignment" Value="Center"/>
-            <Setter Property="Margin" Value="0,0,6,0"/>
-        </Style>
-        <Style x:Key="ChipText" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="12"/>
-            <Setter Property="Foreground" Value="{StaticResource TextMuted}"/>
-            <Setter Property="VerticalAlignment" Value="Center"/>
-            <Setter Property="Margin" Value="6,0,0,0"/>
-        </Style>
-        <Style x:Key="ChipDot" TargetType="Ellipse">
-            <Setter Property="Width" Value="6"/>
-            <Setter Property="Height" Value="6"/>
-            <Setter Property="Fill" Value="{StaticResource TextMuted}"/>
-            <Setter Property="VerticalAlignment" Value="Center"/>
-        </Style>
-        <Style x:Key="RowStatusChip" TargetType="Border">
-            <Setter Property="Background" Value="{StaticResource SurfaceChip}"/>
-            <Setter Property="CornerRadius" Value="9"/>
-            <Setter Property="Padding" Value="8,0"/>
-            <Setter Property="Height" Value="22"/>
-            <Setter Property="Margin" Value="8,0,0,0"/>
-            <Setter Property="VerticalAlignment" Value="Center"/>
-            <Setter Property="HorizontalAlignment" Value="Left"/>
-        </Style>
-    </Window.Resources>
 
     <Grid>
         <Grid.RowDefinitions>
@@ -662,7 +131,8 @@
                             <StackPanel>
                                 <WrapPanel>
                                     <TextBlock Text="批量" Style="{StaticResource Label}" Margin="2,0,6,0"/>
-                                    <ComboBox x:Name="BatchBw" Width="60" SelectedIndex="1" Margin="0,0,10,6">
+                                    <TextBlock Text="带宽" Style="{StaticResource Label}" Margin="0,0,6,0"/>
+                                    <ComboBox x:Name="BatchBw" Width="50" SelectedIndex="1" Margin="0,0,10,6">
                                         <ComboBoxItem Content="OFF"/><ComboBoxItem Content="20M"/><ComboBoxItem Content="100M"/><ComboBoxItem Content="200M"/>
                                     </ComboBox>
                                     <TextBlock Text="垂直" Style="{StaticResource Label}" Margin="0,0,6,0"/>
@@ -721,15 +191,15 @@
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Text="频率" Style="{StaticResource Label}"/>
-                                    <ctrl:NumberUnitBox x:Name="FreqBox" Grid.Column="1" Margin="0,0,8,0" MaxWidth="210" HorizontalAlignment="Stretch"
-                                                        Units="Hz,kHz,MHz" BaseUnit="Hz" Unit="Hz" Text="10"/>
+                                    <ctrl:NumberUnitBox x:Name="FreqBox" Grid.Column="1" Margin="0,0,8,0" MaxWidth="110" HorizontalAlignment="Stretch"
+                                                        Units="Hz,kHz,MHz" BaseUnit="Hz" Unit="Hz" Text="1000"/>
                                     <TextBlock Text="周期数" Grid.Column="2" Style="{StaticResource Label}" Margin="0,0,6,0"/>
                                     <TextBox x:Name="PeriodsBox" Grid.Column="3" Width="{StaticResource W_ComboXs}" Text="5"/>
                                     <Button Grid.Column="4" Content="自动匹配" Click="AutoTimebase_Click" Margin="8,0,0,0" MinWidth="{StaticResource W_ComboSm}"/>
@@ -737,18 +207,18 @@
                                 <Grid Margin="0,8,0,0">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Text="时基" Style="{StaticResource Label}"/>
-                                    <ctrl:NumberUnitBox x:Name="TimebaseBox" Grid.Column="1" Margin="0,0,8,0" MaxWidth="210" HorizontalAlignment="Stretch"
+                                    <ctrl:NumberUnitBox x:Name="TimebaseBox" Grid.Column="1" Margin="0,0,8,0" MaxWidth="110" HorizontalAlignment="Stretch"
                                                         Units="s,ms,us,ns" BaseUnit="s" Unit="s" Text="0.05"/>
-                                    <Button Grid.Column="2" Content="设置" Click="SetTimebase_Click" MinWidth="{StaticResource W_ComboXs}"/>
-                                    <Button Grid.Column="3" Content="−" Click="NudgeTimebaseMinus_Click" MinWidth="36" Width="36"/>
-                                    <Button Grid.Column="4" Content="+" Click="NudgeTimebasePlus_Click" MinWidth="36" Width="36" Margin="0"/>
+                                    <Button Grid.Column="2" Content="−" Click="NudgeTimebaseMinus_Click" MinWidth="36" Width="36"/>
+                                    <Button Grid.Column="3" Content="+" Click="NudgeTimebasePlus_Click" MinWidth="36" Width="36"/>
+                                    <Button Grid.Column="4" Content="设置" Click="SetTimebase_Click" MinWidth="{StaticResource W_ComboXs}"/>
                                     <CheckBox x:Name="FollowDgFreqCheck" Grid.Column="5" Content="跟随源"
                                               FontSize="12.5" Margin="10,0,0,0" VerticalAlignment="Center"
                                               ToolTip="勾选后，上方频率自动等于信号发生器频率（改 DG 频率会同步）"/>
@@ -915,19 +385,19 @@
                                     <ColumnDefinition Width="Auto"/>
                                     <ColumnDefinition Width="Auto"/>
                                     <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Text="源" Style="{StaticResource Label}"/>
-                                <ComboBox x:Name="TrigSourceBox" Grid.Column="1" Width="82" SelectedIndex="3">
+                                <ComboBox x:Name="TrigSourceBox" Grid.Column="1" Width="60" SelectedIndex="3">
                                     <ComboBoxItem Content="CH1"/><ComboBoxItem Content="CH2"/><ComboBoxItem Content="CH3"/><ComboBoxItem Content="CH4"/>
                                 </ComboBox>
                                 <TextBlock Grid.Column="2" Text="边沿" Style="{StaticResource Label}" Margin="10,0,6,0"/>
-                                <ComboBox x:Name="TrigEdgeBox" Grid.Column="3" Width="82" SelectedIndex="0">
+                                <ComboBox x:Name="TrigEdgeBox" Grid.Column="3" Width="60" SelectedIndex="0">
                                     <ComboBoxItem Content="POS"/><ComboBoxItem Content="NEG"/>
                                 </ComboBox>
                                 <TextBlock Grid.Column="4" Text="电平" Style="{StaticResource Label}" Margin="10,0,6,0"/>
-                                <ctrl:NumberUnitBox x:Name="TrigLevelBox" Grid.Column="5" Width="148"
+                                <ctrl:NumberUnitBox x:Name="TrigLevelBox" Grid.Column="5" Width="120"
                                                     Units="V,mV,uV" BaseUnit="V" Unit="V" Text="0.3658"
                                                     ToolTip="上升沿触发电平"/>
                                 <Button Grid.Column="6" Content="应用触发" Click="ApplyTrigger_Click"
@@ -937,23 +407,17 @@
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto"/>
                                     <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
                                     <ColumnDefinition Width="*"/>
                                 </Grid.ColumnDefinitions>
                                 <Button Content="SINGLE" Style="{StaticResource GoodButton}" Height="36"
-                                        MinWidth="140" Click="Single_Click"/>
-                                <Button Grid.Column="1" Content="连按复位捕获" Style="{StaticResource WarnButton}"
-                                        Height="36" MinWidth="120" Click="ResetCapture_Click"/>
-                            </Grid>
-                            <Grid Margin="0,8,0,0">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="*"/>
-                                </Grid.ColumnDefinitions>
-                                <Button x:Name="RunStopButton" Content="STOP 采集" Style="{StaticResource DangerOutlineButton}"
-                                        Height="36" MinWidth="120" Click="RunStop_Click"
-                                        ToolTip="切换示波器 :RUN / :STOP（按当前状态取反）"/>
-                                <TextBlock Grid.Column="1" x:Name="RunStopHint" Text="当前：—"
+                                        Width="90" Click="Single_Click"/>
+                                <Button Grid.Column="1" Content="自动捕获复位" Style="{StaticResource WarnButton}"
+                                        Height="36" Width="100" Click="ResetCapture_Click"/>
+                                <Button Grid.Column="2" x:Name="RunStopButton" Content="STOP 采集" Style="{StaticResource DangerOutlineButton}"
+                                                       Height="36" Width="90" Click="RunStop_Click"
+                                                       ToolTip="切换示波器 :RUN / :STOP（按当前状态取反）"/>
+                                <TextBlock Grid.Column="3" x:Name="RunStopHint" Text="当前：—"
                                            Style="{StaticResource Meta}" Margin="12,0,0,0"/>
                             </Grid>
                             <!-- ESP8266 复位控制：协议见 ESP.ino 的 handlePulse / handleCommand -->
@@ -974,9 +438,28 @@
                                                        Margin="6,0,0,0"/>
                                         </StackPanel>
                                     </Grid>
-                                    <TextBlock Text="开=拉高(1) 关=拉低(2)；连按 = P &lt;频率&gt; &lt;周期数&gt;"
-                                               Style="{StaticResource Meta}" TextWrapping="Wrap" Margin="0,3,0,0"
-                                               ToolTip="ESP 内部把 周期数×1e6/频率 换算成微秒脉宽；也可以在「间隔覆盖」里直接填微秒。"/>
+                                    <Grid Margin="0,8,0,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="频率" Style="{StaticResource Label}"/>
+                                        <ctrl:NumberUnitBox x:Name="EspFreqBox" Grid.Column="1" Margin="4,0,10,0"
+                                                            Units="Hz,kHz" BaseUnit="Hz" Unit="Hz" Text="10"/>
+
+                                        <TextBlock Grid.Column="2" Text="周期数" Style="{StaticResource Label}"/>
+                                        <TextBox x:Name="EspCycleBox" Grid.Column="3" Width="52" Text="1"
+                                                 Style="{StaticResource TinyBox}" Margin="4,0,10,0"/>
+                                        <TextBlock Grid.Column="6" Text="间隔 ms（留空则用频率×周期）" Style="{StaticResource Meta}"/>                                        
+                                        <CheckBox x:Name="EspFollowFreqCheck" Grid.Column="4" Content="跟随源" FontSize="12.5"
+                                                  VerticalAlignment="Center" Margin="0,0,10,0"
+                                                  ToolTip="勾选后频率自动等于信号发生器频率"/>
+                                    </Grid>
                                     <Grid Margin="0,8,0,0">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto"/>
@@ -999,27 +482,6 @@
                                                    MinWidth="90"/>
                                         <CheckBox Grid.Column="5" x:Name="AutoSaveResetCheck" Content="捕获后自动保存"
                                                   FontSize="12.5" Margin="10,0,0,0"/>
-                                    </Grid>
-                                    <Grid Margin="0,8,0,0">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto"/>
-                                            <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="Auto"/>
-                                            <ColumnDefinition Width="Auto"/>
-                                            <ColumnDefinition Width="Auto"/>
-                                            <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="Auto"/>
-                                        </Grid.ColumnDefinitions>
-                                        <TextBlock Text="频率" Style="{StaticResource Label}"/>
-                                        <ctrl:NumberUnitBox x:Name="EspFreqBox" Grid.Column="1" Margin="4,0,10,0"
-                                                            Units="Hz,kHz" BaseUnit="Hz" Unit="Hz" Text="10"/>
-                                        <CheckBox x:Name="EspFollowFreqCheck" Grid.Column="2" Content="跟随源" FontSize="12.5"
-                                                  VerticalAlignment="Center" Margin="0,0,10,0"
-                                                  ToolTip="勾选后频率自动等于信号发生器频率"/>
-                                        <TextBlock Grid.Column="3" Text="周期" Style="{StaticResource Label}"/>
-                                        <TextBox x:Name="EspCycleBox" Grid.Column="4" Width="52" Text="1"
-                                                 Style="{StaticResource TinyBox}" Margin="4,0,10,0"/>
-                                        <TextBlock Grid.Column="6" Text="间隔 ms（留空则用频率×周期）" Style="{StaticResource Meta}"/>
                                     </Grid>
                                     <Grid Margin="0,8,0,0">
                                         <Grid.ColumnDefinitions>
