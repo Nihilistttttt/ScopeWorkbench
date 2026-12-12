@@ -16,4 +16,11 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
   </ItemGroup>
+
+  <!-- tools\ 下是独立的自检/工具工程（各自带 Main），不能卷进主工程的默认编译项，
+       否则会出现"多个入口点"错误 -->
+  <ItemGroup>
+    <Compile Remove="tools\**\*.cs" />
+  </ItemGroup>
+
 </Project>

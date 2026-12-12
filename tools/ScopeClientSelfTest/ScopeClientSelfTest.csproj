@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- 硬件无关的 ScopeClient 自检：用本地假 SCPI 服务器复现连接失败/并发释放等边界，
+       不占用真机，也不用起 WPF。源码直接引 Services\ScopeClient.cs，保证测的就是产品代码。
+       跑法见 docs\HANDOVER.md 第 6 节。 -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <AssemblyName>ScopeClientSelfTest</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="..\..\Services\ScopeClient.cs" Link="ScopeClient.cs" />
+  </ItemGroup>
+
+</Project>
