@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- 信号发生器命令组装器的离线断言：不连仪器、不起 WPF，直接引产品源码。
+       DG 走 USB VISA（当前离线），新加的波形参数命令无法实机验证，
+       所以"哪个波形发哪些命令"必须靠这里的序列断言兜住。
+       跑法见 docs\HANDOVER.md（dotnet run 指定本工程即可）。 -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <AssemblyName>GenCommandSelfTest</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <!-- DgController 只为拿 MaxVpp（断言 4 V 钳位用的是同一个常量，不另立数值） -->
+    <Compile Include="..\..\Services\DgController.cs" Link="DgController.cs" />
+    <Compile Include="..\..\Services\DgCommandBuilder.cs" Link="DgCommandBuilder.cs" />
+  </ItemGroup>
+
+</Project>

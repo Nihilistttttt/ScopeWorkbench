@@ -78,13 +78,19 @@ public partial class MainWindow : Window
     private System.Windows.Controls.TextBox SavePrefixBox => SaveCard.SavePrefixBox;
 
     private System.Windows.Controls.TextBlock GenStatusText => GeneratorCard.GenStatusText;
+    private System.Windows.Controls.ComboBox GenWaveCombo => GeneratorCard.GenWaveCombo;
     private Controls.NumberUnitBox GenFreqBox => GeneratorCard.GenFreqBox;
     private Controls.NumberUnitBox GenPhaseBox => GeneratorCard.GenPhaseBox;
     private Controls.NumberUnitBox GenVppBox => GeneratorCard.GenVppBox;
     private Controls.NumberUnitBox GenOffsetBox => GeneratorCard.GenOffsetBox;
     private Controls.NumberUnitBox GenHighBox => GeneratorCard.GenHighBox;
     private Controls.NumberUnitBox GenLowBox => GeneratorCard.GenLowBox;
+    private Controls.NumberUnitBox GenDutyBox => GeneratorCard.GenDutyBox;
+    private Controls.NumberUnitBox GenPulseWidthBox => GeneratorCard.GenPulseWidthBox;
+    private Controls.NumberUnitBox GenSymmetryBox => GeneratorCard.GenSymmetryBox;
+    private Controls.NumberUnitBox GenLeadBox => GeneratorCard.GenLeadBox;
     private System.Windows.Controls.Button GenOutputButton => GeneratorCard.GenOutputButton;
+    private System.Windows.Controls.Button GenReadButton => GeneratorCard.GenReadButton;
 
     private System.Windows.Controls.TextBlock TimebaseStatusText => TimebaseCard.TimebaseStatusText;
     private Controls.NumberUnitBox FreqBox => TimebaseCard.FreqBox;
@@ -205,6 +211,18 @@ public partial class MainWindow : Window
         GenLowBox.Maximum = 5;
         ApplyDgOffsetRange(D(GenVppBox, 1));
 
+        // 波形专属参数钳位（与 DgCommandBuilder 里的夹取范围同源，界面先夹住，纯函数再兜一次）。
+        GenDutyBox.Minimum = DgCommandBuilder.MinDutyPct;
+        GenDutyBox.Maximum = DgCommandBuilder.MaxDutyPct;
+        GenSymmetryBox.Minimum = 0;
+        GenSymmetryBox.Maximum = 100;
+        GenPulseWidthBox.Minimum = 1e-9;
+        GenLeadBox.Minimum = 0;
+
+        // 切换波形只更新灰化矩阵，不发任何 SCPI（下发只在「应用」里发生）。
+        GenWaveCombo.SelectionChanged += (_, _) => UpdateGenFieldEnable();
+        UpdateGenFieldEnable();
+
         // 时基频率 / ESP 频率都可选跟随信号源频率。
         GenFreqBox.TextChanged += (_, _) => { SyncFollowFreq(); SyncEspFollowFreq(); };
         FollowDgFreqCheck.Checked += (_, _) => { SyncFollowFreq(); Fire(ApplyFollowAsync); };
@@ -231,7 +249,8 @@ public partial class MainWindow : Window
         SaveCard.SaveRefreshPrefixButton.Click += RefreshPrefix_Click;
         GeneratorCard.GenApplyButton.Click += ApplyGenerator_Click;
         GeneratorCard.GenOutputButton.Click += GenOutputButton_Click;
-        GeneratorCard.GenReadButton.Click += ReadDgStatus_Click;
+        GeneratorCard.GenReadButton.Click += ReadDgWave_Click;
+        GeneratorCard.GenOpenFullButton.Click += OpenSignalGenerator_Click;
         TimebaseCard.TbAutoButton.Click += AutoTimebase_Click;
         TimebaseCard.TbMinusButton.Click += NudgeTimebaseMinus_Click;
         TimebaseCard.TbPlusButton.Click += NudgeTimebasePlus_Click;
@@ -2369,34 +2388,233 @@ public partial class MainWindow : Window
         finally { _dgLinking = false; }
     }
 
+    // ---------------- 信号发生器：波形类型与波形参数 ----------------
+
+    /// <summary>当前下拉选中的波形 SCPI 关键字（SIN/SQU/RAMP/PULS/NOIS/DC）。</summary>
+    /// <remarks>
+    /// 取 <see cref="ComboBoxItem.Tag"/> 而不是解析 Content：Content 是"正弦 SIN"这种给人看的
+    /// 中英对照串，逐字解析会在改文案时静默错位。
+    /// </remarks>
+    private string GenShapeKey()
+    {
+        var tag = (GenWaveCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString();
+        return string.IsNullOrWhiteSpace(tag) ? DgCommandBuilder.ShapeSin : tag.Trim();
+    }
+
+    /// <summary>把回读到的波形关键字选回下拉（不触发灰化之外的动作）。</summary>
+    /// <param name="shapeKey">规范关键字。</param>
+    private void SelectGenShape(string shapeKey)
+    {
+        foreach (var item in GenWaveCombo.Items)
+        {
+            if (item is ComboBoxItem cbi &&
+                string.Equals(cbi.Tag?.ToString(), shapeKey, StringComparison.OrdinalIgnoreCase))
+            {
+                GenWaveCombo.SelectedItem = cbi;
+                return;
+            }
+        }
+    }
+
+    /// <summary>
+    /// 按当前波形刷新字段灰化（灰化矩阵）。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// 矩阵唯一真源是 <see cref="DgCommandBuilder.IsUsed"/> —— 和「应用」时决定发不发哪条命令
+    /// 用的是同一张表，所以不可能出现"界面上能填、实际不发"或反之。
+    /// </para>
+    /// <para>
+    /// 灰化用被禁用控件自己的 <c>IsEnabled</c>：<see cref="Controls.NumberUnitBox"/> 是整个
+    /// UserControl 被禁用，内部的数字 TextBox 与单位 ComboBox 一起变灰（不是只灰外壳）。
+    /// </para>
+    /// <para>
+    /// 切换波形**不发任何 SCPI**，只改 <c>IsEnabled</c> 与 <c>ToolTip</c>。
+    /// </para>
+    /// </remarks>
+    private void UpdateGenFieldEnable()
+    {
+        var shape = GenShapeKey();
+
+        SetGenField(GenFreqBox, DgCommandBuilder.IsUsed(shape, GenField.Freq), "噪声/直流波形没有频率参数");
+        SetGenField(GenPhaseBox, DgCommandBuilder.IsUsed(shape, GenField.Phase), "噪声/直流波形没有相位参数");
+        SetGenField(GenVppBox, DgCommandBuilder.IsUsed(shape, GenField.Vpp), "直流波形的电平由「偏置」决定，没有 Vpp");
+        SetGenField(GenOffsetBox, DgCommandBuilder.IsUsed(shape, GenField.Offset), "噪声波形没有直流偏置");
+        SetGenField(GenHighBox, DgCommandBuilder.IsUsed(shape, GenField.HighLow), "直流波形没有高低电平");
+        SetGenField(GenLowBox, DgCommandBuilder.IsUsed(shape, GenField.HighLow), "直流波形没有高低电平");
+        SetGenField(GenDutyBox, DgCommandBuilder.IsUsed(shape, GenField.Duty), "仅在方波下有效");
+        SetGenField(GenPulseWidthBox, DgCommandBuilder.IsUsed(shape, GenField.PulseWidth), "仅在脉冲下有效");
+        SetGenField(GenSymmetryBox, DgCommandBuilder.IsUsed(shape, GenField.Symmetry), "仅在锯齿下有效");
+        SetGenField(GenLeadBox, DgCommandBuilder.IsUsed(shape, GenField.Lead), "仅在脉冲下有效");
+    }
+
+    /// <summary>置灰/启用单个字段，并在灰掉时挂上原因提示。</summary>
+    /// <param name="box">目标控件。</param>
+    /// <param name="enabled">是否有效。</param>
+    /// <param name="reason">灰掉的原因（启用时会被清空）。</param>
+    private static void SetGenField(FrameworkElement box, bool enabled, string reason)
+    {
+        box.IsEnabled = enabled;
+        // 卡根上挂了 ToolTipService.ShowOnDisabled，否则禁用元素的 ToolTip 不会弹出。
+        box.ToolTip = enabled ? null : reason;
+    }
+
+    /// <summary>
+    /// 采集当前界面上的波形参数，灰掉的一律传 null（= 不下发，也不把旧值当"要写"的值）。
+    /// </summary>
+    /// <param name="shape">当前波形。</param>
+    private (double freq, double phase, double vpp, double offset, double high, double low,
+             double? duty, double? width, double? sym, double? lead) CollectGenInputs(string shape)
+    {
+        double? Used(GenField field, Controls.NumberUnitBox box, double fallback)
+            => DgCommandBuilder.IsUsed(shape, field) ? D(box, fallback) : null;
+
+        return (
+            D(GenFreqBox, 10),
+            D(GenPhaseBox, 0),
+            D(GenVppBox, 1),
+            D(GenOffsetBox, 0),
+            D(GenHighBox, 0.5),
+            D(GenLowBox, -0.5),
+            Used(GenField.Duty, GenDutyBox, 50),
+            Used(GenField.PulseWidth, GenPulseWidthBox, 0.0005),
+            Used(GenField.Symmetry, GenSymmetryBox, 50),
+            Used(GenField.Lead, GenLeadBox, 1e-9));
+    }
+
+    /// <summary>
+    /// 信号源相关的界面操作统一走这里：异常只进日志 + 状态 chip，不弹模态框。
+    /// </summary>
+    /// <remarks>
+    /// 仪器离线（DG 走 USB VISA）时点「应用」「读取」是很常见的误操作，
+    /// 连点几下就是好几个模态框叠在一起；把它们降级成"日志一行 + chip 变红"更符合实际使用，
+    /// 也让离线自动化验收（点按钮 → 看日志）不被对话框卡住。
+    /// </remarks>
+    /// <param name="action">动作。</param>
+    /// <param name="what">动作名（写进日志/状态）。</param>
+    private async Task RunGenUiAsync(Func<Task> action, string what)
+    {
+        try
+        {
+            await action();
+        }
+        catch (Exception ex)
+        {
+            Log($"信号源{what}失败: {ex.Message}");
+            if (GenStatusText != null) GenStatusText.Text = "失败: " + ex.Message;
+        }
+    }
+
+    /// <summary>
+    /// 「应用」：按当前波形组装命令序列并逐条下发。
+    /// </summary>
+    /// <remarks>
+    /// 命令序列由纯函数 <see cref="DgCommandBuilder.BuildApplyCommands"/> 决定（可离线断言），
+    /// 这里只负责取界面值 + 逐条写仪器 + 回读刷新。灰掉的字段传 null，不会出现在命令列表里。
+    /// </remarks>
     private async void ApplyGenerator_Click(object sender, RoutedEventArgs e)
     {
-        await RunUiAsync(async () =>
+        var shape = GenShapeKey();
+        IReadOnlyList<string> cmds;
+        try
+        {
+            var (freq, phase, vpp, offset, high, low, duty, width, sym, lead) = CollectGenInputs(shape);
+            cmds = DgCommandBuilder.BuildApplyCommands(
+                shape, freq, phase, vpp, offset, high, low, duty, width, sym, lead);
+        }
+        catch (Exception ex)
+        {
+            // 组装阶段就失败（波形未知 / 频率≤0 / 幅度缺失）：不碰仪器，直接报出来。
+            Log($"信号源应用失败: {ex.Message}");
+            GenStatusText.Text = "失败: " + ex.Message;
+            return;
+        }
+
+        await RunGenUiAsync(async () =>
         {
             var dg = RequireDg();
-            var freq = D(GenFreqBox, 10);
-            var phase = D(GenPhaseBox, 0);
-            // 两组输入已双向联动且始终一致，统一用 Vpp/偏置下发（含频率、相位）。
-            var vpp = D(GenVppBox, 1);
-            var offset = D(GenOffsetBox, 0);
-            if (vpp <= 0 || vpp > DgController.MaxVpp)
-                throw new InvalidOperationException($"Vpp 必须在 0.001 ~ {DgController.MaxVpp} V 之间（当前 {vpp:G6}）");
-            await Task.Run(() => dg.SetSine(freq, vpp, offset, phase));
-            await ReadDgStatusCoreAsync();
-            Log("信号源设置已应用（输出状态不变）");
+            await Task.Run(() =>
+            {
+                // 逐条写：与 DgController 内部一样的"整组进锁"由 Write 自己的锁保证顺序，
+                // 中途失败就抛出、后面的不再发（避免只写了一半的幅度/偏置）。
+                foreach (var cmd in cmds) dg.Write(cmd);
+            });
+            await ReadDgWaveCoreAsync();
+            Log($"信号源已应用（{shape}）：{string.Join(" | ", cmds)}");
             await ApplyFollowAsync();
-        });
+        }, "应用");
     }
+
+    /// <summary>「读取」：回读波形 + 该波形下有效的参数，并回填界面（离线只报错不崩）。</summary>
+    private async void ReadDgWave_Click(object sender, RoutedEventArgs e)
+        => await RunGenUiAsync(ReadDgWaveCoreAsync, "读取");
+
+    /// <summary>
+    /// 回读当前波形与该波形下的参数。
+    /// </summary>
+    /// <remarks>
+    /// 顺序很重要：先读 <c>:FUNC?</c> 定波形，再只查这个波形有效的参数 ——
+    /// 对无效参数发查询（例如正弦下查 <c>:PULS:WIDT?</c>）会把错误压进仪器错误队列，
+    /// 让后续真正的错误排查出现假阳性。
+    /// </remarks>
+    private async Task ReadDgWaveCoreAsync()
+    {
+        var dg = RequireDg();
+        var raw = await Task.Run(() => dg.Query(DgCommandBuilder.QueryFunction).Trim());
+        var supported = DgCommandBuilder.TryNormalizeShape(raw, out var shape);
+
+        // 基础六项（频率/相位/Vpp/偏置/输出状态/高低电平）沿用既有回读口径。
+        await ReadDgStatusCoreAsync();
+
+        if (!supported)
+        {
+            Log($"当前波形 {raw} 不在本卡支持范围（SIN/SQU/RAMP/PULS/NOIS/DC），波形专属参数未回读");
+            GenStatusText.Text += $" · {raw}";
+            return;
+        }
+
+        SelectGenShape(shape);
+        UpdateGenFieldEnable();
+
+        var extra = await Task.Run(() =>
+        {
+            var map = new Dictionary<GenField, double>();
+            foreach (var field in new[]
+                     { GenField.Duty, GenField.Symmetry, GenField.PulseWidth, GenField.Lead })
+            {
+                var query = DgCommandBuilder.QueryCommandFor(shape, field);
+                if (query == null) continue;
+                var text = dg.Query(query).Trim().Trim('"');
+                if (double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var v))
+                    map[field] = v;
+            }
+            return map;
+        });
+
+        // 波形专属参数回填（只在有效时写；数值与单位都按基准单位给）。
+        if (extra.TryGetValue(GenField.Duty, out var duty)) GenDutyBox.SetBaseValue(duty, silent: true, preferredUnit: "%");
+        if (extra.TryGetValue(GenField.Symmetry, out var sym)) GenSymmetryBox.SetBaseValue(sym, silent: true, preferredUnit: "%");
+        if (extra.TryGetValue(GenField.PulseWidth, out var width)) GenPulseWidthBox.SetBaseValue(width, silent: true, preferredUnit: "us");
+        if (extra.TryGetValue(GenField.Lead, out var lead)) GenLeadBox.SetBaseValue(lead, silent: true, preferredUnit: "ns");
+
+        GenStatusText.Text += $" · {shape}";
+        Log($"信号源已回读：{shape}" + (extra.Count == 0
+            ? ""
+            : " / " + string.Join(" ", extra.Select(kv => $"{kv.Key}={kv.Value:G6}"))));
+    }
+
 
     // 单一切换按钮：关闭时开启、开启时关闭；状态由回读统一刷新。
     private async void GenOutputButton_Click(object sender, RoutedEventArgs e)
     {
         bool turnOn = !_dgOutputOn;
-        await RunUiAsync(async () =>
+        // 与「应用」「读取」同一套离线口径：失败只进日志 + chip，不弹模态框（连点不会叠一堆对话框）。
+        await RunGenUiAsync(async () =>
         {
             await Task.Run(() => RequireDg().SetOutput(turnOn));
             await ReadDgStatusCoreAsync();
-        }, "信号源输出 " + (turnOn ? "ON" : "OFF"));
+            Log("信号源输出 " + (turnOn ? "ON" : "OFF"));
+        }, "输出切换");
     }
 
     // ---------------- 方案组 Presets ----------------
