@@ -2,6 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:ctrl="clr-namespace:ScopeWorkbench.Controls"
+        xmlns:cards="clr-namespace:ScopeWorkbench.Controls.Cards"
         Title="ScopeWorkbench" Height="860" Width="1240"
         MinHeight="800" MinWidth="1280"
         WindowState="Maximized"
@@ -628,26 +629,8 @@
                         </Border>
                     </Popup>
 
-                    <!-- Log -->
-                    <ctrl:CardFrame>
-                    <GroupBox>
-                        <GroupBox.Header>
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Text="运行日志" Style="{StaticResource CardHeaderTitle}"/>
-                                <TextBlock Grid.Column="1" Text="最近操作与设备回读" Style="{StaticResource Meta}"
-                                           FontSize="12" HorizontalAlignment="Right"/>
-                            </Grid>
-                        </GroupBox.Header>
-                        <TextBox x:Name="LogBox" Height="96" IsReadOnly="True" AcceptsReturn="True"
-                                 VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
-                                 FontFamily="Consolas, Microsoft YaHei UI" FontSize="12"
-                                 Background="{StaticResource SurfaceField}" Padding="8,6"/>
-                    </GroupBox>
-                    </ctrl:CardFrame>
+                    <!-- Log（B4-3 拆分为 Controls/Cards/LogCard.xaml） -->
+                    <cards:LogCard x:Name="LogCard"/>
 
                 <!-- ===== 原右栏 6 张卡（顺序不变，改为流式） ===== -->
 
@@ -951,77 +934,11 @@
                     </GroupBox>
                     </ctrl:CardFrame>
 
-                    <!-- Self calibration (irreversible, isolated) -->
-                    <ctrl:CardFrame>
-                    <GroupBox>
-                        <GroupBox.Header>
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Text="自校正" Style="{StaticResource CardHeaderTitle}"/>
-                                <Border Grid.Column="1" Style="{StaticResource HeaderChip}" ToolTip="自校正状态">
-                                    <StackPanel Orientation="Horizontal">
-                                        <Ellipse Style="{StaticResource ChipDot}"/>
-                                        <TextBlock x:Name="SelfCalStatusText" Text="未执行" Style="{StaticResource ChipText}"/>
-                                    </StackPanel>
-                                </Border>
-                            </Grid>
-                        </GroupBox.Header>
-                        <StackPanel>
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <CheckBox x:Name="SelfCalAllowCheck" Content="允许" IsChecked="True"/>
-                                <TextBlock Grid.Column="1" Text="超时" Style="{StaticResource Label}" Margin="10,0,6,0" ToolTip="校准实测约 17 分钟；期间仪器不响应状态查询，完成以 TRIG:STAT 恢复响应为准"/>
-                                <ctrl:NumberUnitBox x:Name="SelfCalWaitBox" Grid.Column="2"
-                                                    Units="min,s" BaseUnit="min" Unit="min" Text="30"/>
-                                <Button Grid.Column="4" Content="执行自校正" Style="{StaticResource WarnButton}"
-                                        Click="SelfCal_Click" MinWidth="112" Margin="0"/>
-                            </Grid>
-                            <TextBlock Text="须先关闭全部通道 · 实测约 17 分钟 · 期间勿操作仪器"
-                                       Style="{StaticResource Meta}" Margin="0,10,0,0"
-                                       ToolTip="面板路径：Utility → 系统 → 自校正 → 开始；完成信号是 :TRIG:STAT? 恢复响应。"/>
-                        </StackPanel>
-                    </GroupBox>
-                    </ctrl:CardFrame>
+                    <!-- Self calibration (irreversible, isolated；B4-3 拆分为 Controls/Cards/SelfCalCard.xaml) -->
+                    <cards:SelfCalCard x:Name="SelfCalCard"/>
 
-                    <!-- Mobile -->
-                    <ctrl:CardFrame>
-                    <GroupBox>
-                        <GroupBox.Header>
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Text="手机控制" Style="{StaticResource CardHeaderTitle}"/>
-                                <Border Grid.Column="1" Style="{StaticResource HeaderChip}" ToolTip="手机服务状态">
-                                    <StackPanel Orientation="Horizontal">
-                                        <Ellipse Style="{StaticResource ChipDot}"/>
-                                        <TextBlock x:Name="RemoteStatusText" Text="—" Style="{StaticResource ChipText}"/>
-                                    </StackPanel>
-                                </Border>
-                            </Grid>
-                        </GroupBox.Header>
-                        <StackPanel>
-                            <TextBlock x:Name="RemoteUrlText" Text="http://192.168.137.1:8765/mobile"
-                                       Style="{StaticResource Mono}" FontSize="12" Foreground="{StaticResource AccentHover}"/>
-                            <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
-                                <Button Content="启动" Click="StartRemote_Click" MinWidth="64"/>
-                                <Button Content="停止" Style="{StaticResource DangerOutlineButton}" Click="StopRemote_Click"
-                                        MinWidth="64" Margin="12,0,8,0"/>
-                                <Button Content="复制" Click="CopyRemoteUrl_Click" MinWidth="64" Margin="0"/>
-                            </StackPanel>
-                        </StackPanel>
-                    </GroupBox>
-                    </ctrl:CardFrame>
+                    <!-- Mobile（B4-3 拆分为 Controls/Cards/RemoteCard.xaml） -->
+                    <cards:RemoteCard x:Name="RemoteCard"/>
             </WrapPanel>
             </Grid>
         </ScrollViewer>

@@ -58,6 +58,18 @@ public partial class MainWindow : Window
 
     private enum ChState { NotRead, Pending, Writing, Ok, Fail }
 
+    // ---------------- B4-3 卡片拆分：卡内控件转发属性 ----------------
+    // 卡片拆到 Controls/Cards/*.xaml 后，x:Name 生成的 internal 字段归属各卡片类。
+    // MainWindow 既有代码通过下列同名私有属性继续按原名访问控件（_xxxCard.控件名 的浅封装），零改动迁移。
+    private System.Windows.Controls.TextBox LogBox => LogCard.LogBox;
+
+    private System.Windows.Controls.TextBlock SelfCalStatusText => SelfCalCard.SelfCalStatusText;
+    private System.Windows.Controls.CheckBox SelfCalAllowCheck => SelfCalCard.SelfCalAllowCheck;
+    private Controls.NumberUnitBox SelfCalWaitBox => SelfCalCard.SelfCalWaitBox;
+
+    private System.Windows.Controls.TextBlock RemoteStatusText => RemoteCard.RemoteStatusText;
+    private System.Windows.Controls.TextBlock RemoteUrlText => RemoteCard.RemoteUrlText;
+
     private static readonly Color IdleDot = Color.FromRgb(0x5A, 0x6B, 0x84);
     private static readonly Color OnlineDot = Color.FromRgb(0x15, 0x80, 0x3D);
 
@@ -107,6 +119,13 @@ public partial class MainWindow : Window
         EspIntervalBox.TextChanged += (_, _) => UpdateEspIntervalPreview();
         BatchFollow.Checked += (_, _) => Fire(ApplyFollowAsync);
         BatchFollow.Unchecked += (_, _) => { };
+
+        // B4-3 卡片拆分：卡片 XAML 里的 Click/Checked 事件特性已全部删除，处理器留驻本文件，
+        // 在这里挂到对应卡片的控件上（卡内 x:Name 生成 internal 字段，经转发属性访问）。
+        SelfCalCard.SelfCalRunButton.Click += SelfCal_Click;
+        RemoteCard.RemoteStartButton.Click += StartRemote_Click;
+        RemoteCard.RemoteStopButton.Click += StopRemote_Click;
+        RemoteCard.RemoteCopyButton.Click += CopyRemoteUrl_Click;
 
         // Keep the log box from dragging the page scroll position to the bottom.
         LogBox.AddHandler(FrameworkElement.RequestBringIntoViewEvent,

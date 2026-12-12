@@ -1,0 +1,27 @@
+<ctrl:CardFrame x:Class="ScopeWorkbench.Controls.Cards.LogCard"
+                xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                xmlns:ctrl="clr-namespace:ScopeWorkbench.Controls">
+    <!--
+        B4-3 卡片拆分（样板批次）：运行日志卡。
+        纯视图：根节点 = CardFrame（洞洞板口径由 CardFrame 保证），GroupBox 原样搬入；
+        x:Name 保持原名（生成的 internal 字段归本卡类）；事件一律留驻 MainWindow.xaml.cs。
+    -->
+    <GroupBox>
+        <GroupBox.Header>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="运行日志" Style="{StaticResource CardHeaderTitle}"/>
+                <TextBlock Grid.Column="1" Text="最近操作与设备回读" Style="{StaticResource Meta}"
+                           FontSize="12" HorizontalAlignment="Right"/>
+            </Grid>
+        </GroupBox.Header>
+        <TextBox x:Name="LogBox" Height="96" IsReadOnly="True" AcceptsReturn="True"
+                 VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                 FontFamily="Consolas, Microsoft YaHei UI" FontSize="12"
+                 Background="{StaticResource SurfaceField}" Padding="8,6"/>
+    </GroupBox>
+</ctrl:CardFrame>

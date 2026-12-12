@@ -16,6 +16,11 @@ namespace ScopeWorkbench.Controls;
 /// 所以里面的 <c>GroupBox</c> 不再用自己的 <c>Margin</c>（改由这里统一负责，避免 12 这种非 8 倍数把网格顶歪）。
 /// </para>
 /// <para>
+/// B4-3 卡片拆分：本类改为 partial（去 sealed）——
+/// <c>Controls/Cards/*.xaml</c> 以 <c>&lt;ctrl:CardFrame x:Class="...XxxCard"&gt;</c> 为根节点，
+/// 生成的 partial 类直接继承 CardFrame，"卡片根节点 = CardFrame" 的口径由 XAML 编译器保证。
+/// </para>
+/// <para>
 /// 为什么不做成"设置 Width/Height"：卡片的宽高必须由内容决定（内容变了高度跟着变，还要求是 8 的倍数），
 /// 只能重写 <see cref="MeasureOverride"/> 把 <c>DesiredSize</c> 向上取整，再在 <see cref="ArrangeOverride"/>
 /// 里把子元素放在左上角。
@@ -25,7 +30,7 @@ namespace ScopeWorkbench.Controls;
 /// 一旦有人给外框设了固定 Width/Height 或被父容器强行拉伸（HorizontalAlignment != Left），就会立刻在输出窗口报出来。
 /// </para>
 /// </remarks>
-public sealed class CardFrame : Decorator
+public partial class CardFrame : Decorator
 {
     /// <summary>栅格单位 U = 8px。</summary>
     public const double Unit = 8;
