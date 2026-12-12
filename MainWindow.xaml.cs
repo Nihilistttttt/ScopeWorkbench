@@ -3611,30 +3611,26 @@ public partial class MainWindow : Window
             return;
         }
 
-        // 测量项格子（用户第 10 条）：**竖直两行** —— 上面一行是通道（源），下面一行是测量参数（令牌）。
+        // 测量项格子（用户第 10 条）：**竖直两行** —— 上面一行是通道（源）+ ✕，下面一行是测量参数（令牌）。
         // 一格结构（Grid 2 行 × 3 列）：
-        //   列 0 = 拖动把手 ⋮⋮（竖跨两行）    列 1 = 源▾ / 令牌▾（上下两个下拉）    列 2 = ✕（竖跨两行）
+        //   列 0 = 拖动把手 ⋮⋮（竖跨两行）  列 1 = 源▾（Star 拉伸）/ 令牌▾（跨列 1+2）  列 2 = ✕（上行右缘）
         // 为什么竖排：横排一格要 187 DIP，10 项只能 4/4/2 三排；竖排一格 ~127 DIP，
         //   10 项正好落 **两排**（实测 5+5），卡也因此变矮（对比：上一版 10 项时外框 824×440）。
         //
-        // ⚠ 宽度口径：两个下拉用 AutoWidthMode.Row（卡片行内选择框的统一口径：
-        //   RowComboWidth = 最长选项实测 + RowFieldComboChrome，贴边紧致），**不再叠 MinWidth**
-        //   ——之前钉过 90，短令牌（VMAX 内容 ~50）在 90 宽的框里居中，左右各空 20 DIP，
-        //   就是用户说的"选择框内部两侧留白"。现在框贴着字。
-        //   "每排正好 5 格"改由**格子边框**钉：root.MinWidth=160（见下），5×164=820 ≤ 面板 822 < 6×164。
-        //   显示名改中文后最长的是"上升-上升延迟"（7 个汉字 ~98），格子 160 宽的中列
-        //   （160 − 4 内边距 − 10 把手 − 22 ✕ ≈ 124）装得下；字号变大时框自己变宽，
-        //   若超过中列宽会顶出格子 —— 宁可那时把 MinWidth 调小掉排，也不截字。
-        // 用户第 12 条：格内内容居中。两个下拉同处中列（Star），都设 Center 后共用同一根中轴，
-        // 框宽不同（56 vs 96）也左右对称；把手/✕ 仍钉在格子两缘。
+        // ⚠ 宽度口径（用户第 12 条改版）：✕ 与通道同行，"通道 + ✕" 与令牌下拉左右缘对齐 ——
+        //   令牌下拉 ColumnSpan=2 横跨「通道列 + ✕ 列」，宽度恰好相等。
+        //   两个下拉都改 AutoWidthMode.Off（Row 会按文本写死 Width，拉伸失效），
+        //   宽度完全由格子决定，文本过长的情形由格子 MinWidth 兜底。
+        //   "每排正好 5 格"仍由**格子边框**钉：root.MinWidth=160（见下），5×164=820 ≤ 面板 822 < 6×164。
+        //   令牌显示中文后最长的是"上升-上升延迟"（7 个汉字 ~98），160 格内装得下；
+        //   字号调大导致文本超过列宽时会截字 —— 宁可那时调 MinWidth 掉排也不截字。
         var item = new ComboBox
         {
             Style = (Style)FindResource("RowFieldCombo"),
             Height = 28,
-            HorizontalAlignment = HorizontalAlignment.Center,
             VerticalContentAlignment = VerticalAlignment.Center,
         };
-        UiHelpers.SetAutoWidth(item, UiHelpers.AutoWidthMode.Row);
+        UiHelpers.SetAutoWidth(item, UiHelpers.AutoWidthMode.Off);
         // 用户第 11 条：显示中文（MeasureCatalog.Label），下发用 Token —— 存方案/发命令
         // 全部走 SelectedIndex → Token（见 ApplyMeasureItems / CaptureCurrentAsPreset），
         // 改显示文案不影响任何已存方案。ToolTip 留 SCPI 令牌，方便对仪器手册。
@@ -3652,12 +3648,11 @@ public partial class MainWindow : Window
         {
             Style = (Style)FindResource("RowFieldCombo"),
             Height = 28,
-            // 与下面的令牌之间留 2 DIP，两行才不糊在一起；水平与令牌下拉共用中轴（格内居中）
+            // 与下面的令牌之间留 2 DIP，两行才不糊在一起；拉伸占满 Star 列，右缘经 ✕ 列与令牌对齐
             Margin = new Thickness(0, 0, 0, 2),
-            HorizontalAlignment = HorizontalAlignment.Center,
             VerticalContentAlignment = VerticalAlignment.Center,
         };
-        UiHelpers.SetAutoWidth(src, UiHelpers.AutoWidthMode.Row);
+        UiHelpers.SetAutoWidth(src, UiHelpers.AutoWidthMode.Off);
         foreach (var s in new[] { "CH1", "CH2", "CH3", "CH4", "MATH1" })
             src.Items.Add(new ComboBoxItem { Content = s });
         SetComboText(src, SourceDisplay(seed?.Source));
@@ -3688,9 +3683,9 @@ public partial class MainWindow : Window
             ToolTip = "按住拖动可调整顺序（左→右 = 示波器 ITEM 从左到右）"
         };
 
-        // 一个"格子"：Border 包一个 2×3 的 Grid（把手 / 上=源 下=令牌 / ✕），排进 MeasureItemsPanel。
-        // 中列用 Star：格子被 root.MinWidth 钉到 160 后，两个下拉在中列内共用中轴居中（用户第 12 条），
-        // ✕ 永远贴格子右缘，把手贴左缘。
+        // 一个"格子"：Border 包一个 2×3 的 Grid（把手竖跨两行 / 上=通道+✕ 同行、下=令牌跨两列），
+        // 排进 MeasureItemsPanel。中列用 Star、✕ 列 Auto：
+        // 令牌下拉 ColumnSpan=2 → 宽度 = 通道列 + ✕ 列，两行左右缘逐像素对齐（用户第 12 条改版）。
         var cell = new Grid();
         cell.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });               // 把手
         cell.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }); // 两个下拉
@@ -3699,8 +3694,8 @@ public partial class MainWindow : Window
         cell.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });        // 令牌
         Grid.SetColumn(grip, 0); Grid.SetRow(grip, 0); Grid.SetRowSpan(grip, 2);
         Grid.SetColumn(src, 1); Grid.SetRow(src, 0);
-        Grid.SetColumn(item, 1); Grid.SetRow(item, 1);
-        Grid.SetColumn(del, 2); Grid.SetRow(del, 0); Grid.SetRowSpan(del, 2);
+        Grid.SetColumnSpan(item, 2); Grid.SetColumn(item, 1); Grid.SetRow(item, 1);
+        Grid.SetColumn(del, 2); Grid.SetRow(del, 0);
         cell.Children.Add(grip);
         cell.Children.Add(src);
         cell.Children.Add(item);
