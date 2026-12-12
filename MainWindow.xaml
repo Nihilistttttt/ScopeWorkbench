@@ -137,9 +137,11 @@
                                     </ComboBox>
                                     <TextBlock Text="垂直" Style="{StaticResource Label}" Margin="0,0,6,0"/>
                                     <ctrl:NumberUnitBox x:Name="BatchScale" Margin="0,0,10,6"
+                                                        AutoConvert="False"
                                                         Units="V,mV,uV" BaseUnit="V" Unit="V" Text="0.2"/>
                                     <TextBlock Text="偏移" Style="{StaticResource Label}" Margin="0,0,6,0"/>
                                     <ctrl:NumberUnitBox x:Name="BatchOffset" Margin="0,0,10,6"
+                                                        AutoConvert="False"
                                                         Units="V,mV,uV" BaseUnit="V" Unit="V" Text="0"/>
                                     <TextBlock Text="耦合" Style="{StaticResource Label}" Margin="0,0,6,0"/>
                                     <ComboBox x:Name="BatchCoupling" SelectedIndex="0" Margin="0,0,10,6">
