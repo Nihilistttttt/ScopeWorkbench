@@ -1349,6 +1349,11 @@ public partial class MainWindow : Window
         rowCtl.EnCheck.Unchecked += (_, _) => { if (!_suppressChannelDirty) UpdateChannelSummaries(); };
 
         ChannelRowsPanel.Children.Add(rowCtl);
+
+        // 与 BuildMathRow 末尾同理（见那里的长注释）：行入树后要在 Loaded 时自己走一遍
+        // "界面参数 + 定宽"。CH 行目前都在启动时建、会被 Loaded 里那次整树 ApplyTo 覆盖，
+        // 这里补上是为了让"建行"的两条路径口径一致，将来动态加 CH 行不会踩同一个坑。
+        rowCtl.Loaded += (_, _) => UiHelpers.ApplyTo(rowCtl, _uiSettings);
     }
 
     private void BuildMathRow(int n)
@@ -1379,6 +1384,18 @@ public partial class MainWindow : Window
         rowCtl.OffsetBox.TextChanged += (_, _) => { rowCtl.StatusText.Text = "待应用"; };
 
         ChannelRowsPanel.Children.Add(rowCtl);
+
+        // 运行期新增的行必须自己走一遍"界面参数 + 定宽"口径：
+        // 启动时 Loaded 里那句 UiHelpers.ApplyTo(this, _uiSettings) 只遍历当时已在树中的行
+        // （CH1-4 + MATH1）。此后点「+ 添加数学通道」或恢复方案新增的 MATH2-4 从未被遍历，
+        // 四个 ComboBox 会一直保持 XAML 初值 Width=W_RowFieldCombo(40)（运算框本该 16），
+        // 源A/运算/源B/✕ 合计 160 > col5~col8 的可用区间 136 → 溢出 24 DIP，✕ 被卡片右缘裁掉。
+        //
+        // ⚠ 必须在 **Loaded** 里做，不能在 Children.Add 之后立即调：UserControl 的可视子树
+        // 要等第一次布局才建出来，此刻 UiHelpers.ApplyTo 内部的 FindVisualChildren 一个
+        // ComboBox 都找不到（实测：立即调用后 MATH2-4 四框仍是 40）。Loaded 时元素已进树、
+        // 已量过一轮，TextMetrics 也能取到真实 DPI（96 DPI 兜底会算窄）。
+        rowCtl.Loaded += (_, _) => UiHelpers.ApplyTo(rowCtl, _uiSettings);
     }
 
     private ChanRow? FindChRow(int ch)
