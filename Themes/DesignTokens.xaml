@@ -38,6 +38,16 @@
     <GridLength x:Key="W_RowColStatus">72</GridLength>
 
     <!--
+      MATH 行专属：源A / 运算 / 源B / 删除按钮 四控件的等宽槽位。
+      4 × 98 = 392 DIP ≡ 原 FieldA+FieldB+FieldC+Action (120+120+120+32)，
+      因此 col9 的起点完全不变，状态 chip 仍与 CH1~CH4 行像素级对齐；
+      四控件在各自槽内居中 → 中心间距恒为 98 DIP，均匀舒展，
+      删除按钮独占末槽，不再挤在 32 DIP 的窄 Action 列里。
+    -->
+    <GridLength x:Key="W_RowMathSlot">98</GridLength>
+    <sys:Double x:Key="W_RowMathDelButton">40</sys:Double>
+
+    <!--
       字段组内“标签占位”与“选择框统一宽”：
       MATH 行用户已删掉 源A/运算/源B 的 TextBlock，不把标签加回来，
       改用一个空的等宽占位列，使 ComboBox 起点与 CH 行“标签+框”后的起点重合；

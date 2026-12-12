@@ -4,25 +4,27 @@
              xmlns:ctrl="clr-namespace:ScopeWorkbench.Controls"
              xmlns:cards="clr-namespace:ScopeWorkbench.Controls.Cards">
     <!--
-        B4-3 追加：MATH 数学通道行（原 MainWindow.BuildMathRow 的代码拼列翻译成 XAML，视觉逐像素不变）。
-        10 列：名称 / 显示开关 / 垂直 / 偏移 / 反相 / 源A / 运算 / 源B / 删除按钮 / 状态chip。
-        列宽来自 Themes/DesignTokens.xaml 的 W_RowCol* 令牌，与 ChannelRow.xaml 逐列一致；
-        用户已删掉源A/运算/源B 的标签——不补回，靠统一列宽留白对齐第三字段组。
-        用户已把状态 chip 与删除按钮的列对调（chip=9、删除=8）——保持不变。
+        MATH 数学通道行：10 列 = 名称 / 显示开关 / 垂直 / 偏移 / 反相 / 源A / 运算 / 源B / 删除按钮 / 状态chip。
+        布局口径（关键）：chip 的 x 只取决于 col0~col4 列宽之和 + col9 的列宽/对齐，
+          与 col5~col8 内部如何分配无关。因此 col0~col4 与 col9 逐列沿用 CH 行的 W_RowCol* 令牌，完全不动。
+        col5~col8 改为四个等宽槽 W_RowMathSlot（4×98=392 DIP，恰等于原 FieldA+FieldB+FieldC+Action 的 392 DIP）：
+          四个控件在各自槽内居中 → 中心间距恒为 98 DIP，均匀舒展；删除按钮独占末槽，不再被挤。
+          总宽未变 → col9 起点不变 → 状态 chip 与 CH1~CH4 行仍像素级对齐。
+        用户已删掉源A/运算/源B 的标签——不补回；chip 在 col9、删除按钮在 col8——保持不变。
         动态部分：名称列由 MainWindow.SetTitle 设置；事件（含 ✕ 删除）挂接留在 MainWindow。
     -->
     <Grid Margin="0,3,0,3">
-        <!-- 列宽口径与 ChannelRow.xaml 完全相同（令牌来源：Themes/DesignTokens.xaml） -->
+        <!-- col0~col4 与 col9 与 ChannelRow.xaml 完全相同；col5~col8 仅内部重分为四等宽槽，总宽仍 392 DIP -->
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="{StaticResource W_RowColName}"/>
             <ColumnDefinition Width="{StaticResource W_RowColEnable}"/>
             <ColumnDefinition Width="{StaticResource W_RowColScale}"/>
             <ColumnDefinition Width="{StaticResource W_RowColOffset}"/>
             <ColumnDefinition Width="{StaticResource W_RowColInvert}"/>
-            <ColumnDefinition Width="{StaticResource W_RowColFieldA}"/>
-            <ColumnDefinition Width="{StaticResource W_RowColFieldB}"/>
-            <ColumnDefinition Width="{StaticResource W_RowColFieldC}"/>
-            <ColumnDefinition Width="{StaticResource W_RowColAction}"/>
+            <ColumnDefinition Width="{StaticResource W_RowMathSlot}"/>
+            <ColumnDefinition Width="{StaticResource W_RowMathSlot}"/>
+            <ColumnDefinition Width="{StaticResource W_RowMathSlot}"/>
+            <ColumnDefinition Width="{StaticResource W_RowMathSlot}"/>
             <ColumnDefinition Width="{StaticResource W_RowColStatus}"/>
         </Grid.ColumnDefinitions>
 
@@ -68,22 +70,23 @@
                   VerticalAlignment="Center" Margin="0,0,12,0"
                   ToolTip="运算结果反相（对 FFT 无效）"/>
 
-        <!-- 5：源A（标签已由用户删除：保留空占位列，不补回文字；框宽与 CH 统一） -->
+        <!-- 5：源A（标签已由用户删除，不补回；本列为中心均匀的等宽槽之一） -->
         <ComboBox x:Name="SourceA" Grid.Column="5" SelectedIndex="0" Height="30"
-                  HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0"
+                  HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0"
                   Width="{StaticResource W_RowFieldCombo}"
                   ctrl:UiHelpers.AutoWidth="Off">
             <ComboBoxItem Content="CH1"/><ComboBoxItem Content="CH2"/><ComboBoxItem Content="CH3"/><ComboBoxItem Content="CH4"/>
         </ComboBox>
-        <!-- 6：运算（同上：空占位列 + 统一框宽） -->
+        <!-- 6：运算（同上：等宽槽居中） -->
         <ComboBox x:Name="OpCombo" Grid.Column="6" SelectedIndex="0" Height="30"
-                  HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0"
+                  HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0"
                   Width="{StaticResource W_RowFieldCombo}"
                   ctrl:UiHelpers.AutoWidth="Off">
             <ComboBoxItem Content="+"/><ComboBoxItem Content="−"/><ComboBoxItem Content="×"/><ComboBoxItem Content="÷"/>
         </ComboBox>
+        <!-- 7：源B（同上：等宽槽居中） -->
         <ComboBox x:Name="SourceB" Grid.Column="7" SelectedIndex="1" Height="30"
-                  HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0"
+                  HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0"
                   Width="{StaticResource W_RowFieldCombo}"
                   ctrl:UiHelpers.AutoWidth="Off">
             <ComboBoxItem Content="CH1"/><ComboBoxItem Content="CH2"/><ComboBoxItem Content="CH3"/><ComboBoxItem Content="CH4"/>
@@ -101,9 +104,10 @@
             </StackPanel>
         </Border>
 
-        <!-- 8：删除按钮（✕，靠右；与 CH 行同一槽位宽） -->
-        <Button x:Name="DelButton" Grid.Column="8" Content="✕" Width="30" MinWidth="30" Padding="0"
-                VerticalAlignment="Center" HorizontalAlignment="Right" 
+        <!-- 8：删除按钮（✕，独占末槽居中；不再挤在 32 DIP 窄列里，与前一框保持均匀间距） -->
+        <Button x:Name="DelButton" Grid.Column="8" Content="✕"
+                Width="{StaticResource W_RowMathDelButton}" MinWidth="{StaticResource W_RowMathDelButton}" Padding="0"
+                VerticalAlignment="Center" HorizontalAlignment="Center"
                 ToolTip="删除该数学通道"/>
     </Grid>
 </UserControl>
