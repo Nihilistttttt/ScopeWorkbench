@@ -253,6 +253,25 @@
 
         <!--
             ===================================================================
+             卡片行内选择框（CH / MATH 行 + 批量条专用）：在隐式样式之上只收紧内边距。
+             动机（用户两次反馈「选择框太宽、内部两边留白、挤占相邻文字」）：
+             隐式样式 Padding="9,0" 是给通用卡片用的（要给箭头位留呼吸空间），
+             行内框宽度按文字实测（TextMetrics.RowComboWidth）只有 40 DIP，
+             再叠 9+9 内边距会把 40 DIP 里塞进 18 DIP 空白——文字两侧各约 7.7 DIP 的
+             空白全部来自 Padding + 居中余量。这里只改 Padding 到 "1,0"（边框 1 不变），
+             配合 TextMetrics.RowComboChrome = 6（2 padding + 2 边框 + 2 余量），
+             使框宽 ≈ 最长选项文字 + 最小必要内边距。
+             不改隐式样式本身：其它卡片（采样/触发/测量…）的框宽口径是 ComboChrome 33，
+             与 Padding 9,0 匹配，动了会连带改变十几张卡的宽度。
+             也不与 NoArrowComboBox 合并（B0 结论：那套是独立窗口专用的另一份模板）。
+            ===================================================================
+        -->
+        <Style x:Key="RowFieldCombo" TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
+            <Setter Property="Padding" Value="1,0"/>
+        </Style>
+
+        <!--
+            ===================================================================
              旧 App.xaml 的"全局无箭头 ComboBox"（逐字搬入，色值/模板/触发器一字未改）。
              原来靠 Application.Resources 直接条目生效；B0 把隐式 ComboBox 换成了主窗口口径，
              因此改为带 Key，由独立窗口显式引用（见文件头注释）。

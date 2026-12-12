@@ -24,6 +24,10 @@ namespace ScopeWorkbench.Controls;
 /// <list type="bullet">
 ///   <item><see cref="ComboChrome"/> = 9(Padding 左) + 9(Padding 右) + 20(箭头位，模板里 ToggleButton 覆盖整框但
 ///   文字区要给圆角和箭头留白) + 2(边框) + 2(安全余量) = 33；</item>
+///   <item><see cref="UnitComboChrome"/> = 4(Padding 左) + 2(Padding 右) + 2(边框) + 2(安全余量) = 10
+///   （<see cref="NumberUnitBox"/> 内单位下拉的模板口径，Padding 比通用选择框小）；</item>
+///   <item><see cref="RowComboChrome"/> = 1(Padding 左) + 1(Padding 右) + 2(边框) + 2(安全余量) = 6
+///   （卡片行内选择框 RowFieldCombo，贴边紧致，不留两侧空白）；</item>
 ///   <item><see cref="InputChrome"/> = 10 + 10(Padding 10,0) + 2(边框) + 2(光标/闪烁余量) = 24。</item>
 /// </list>
 /// </para>
@@ -34,11 +38,20 @@ public static class TextMetrics
     public const double ComboChrome = 33;
 
     /// <summary>
-    /// 行内选择框的非文字宽度：Padding(9+9) + 边框 2 + 余量 2。
-    /// 行内两套 ComboBox 模板的 ToggleButton 都是透明无箭头的，不需要给箭头留 20 DIP，
-    /// 故比 <see cref="ComboChrome"/> 少 11 DIP；文字居中后左右留白自然收紧。
+    /// 卡片行内选择框的非文字宽度：Padding(1+1) + 边框 2 + 余量 2 = 6。
+    /// 行内 ComboBox 用 <c>Themes/Controls.xaml</c> 的 <c>RowFieldCombo</c> 样式（Padding="1,0"，
+    /// 模板无箭头），既不用给箭头留 20 DIP，也不留两侧对称空白——
+    /// 框宽 ≈ 最长选项文字 + 最小必要内边距："200M"(32.69) + 6 → ceil8 = 40，
+    /// 文字两侧各只剩 3.7 DIP，肉眼看不到留白（旧口径 56 会留 7.7 DIP 一侧）。
     /// </summary>
-    public const double InlineComboChrome = 22;
+    public const double RowComboChrome = 6;
+
+    /// <summary>
+    /// <see cref="NumberUnitBox"/> 内单位下拉的非文字宽度：Padding(4+2) + 边框 2 + 余量 2 = 10。
+    /// 单位下拉的模板 Padding 是 "4,0,2,0"（见 NumberUnitBox.xaml），比通用选择框的 9,0 小，
+    /// 旧代码沿用 <see cref="ComboChrome"/>(33) 会多算 23 DIP，表现为 "V" 框两侧大片留白。
+    /// </summary>
+    public const double UnitComboChrome = 10;
 
     /// <summary>
     /// 输入框的非文字宽度 = 边框 2 + Padding 20（10+10）+ TextBoxView 自身左右各 2 的光标余量 2 = 26。
@@ -151,12 +164,21 @@ public static class TextMetrics
     public static double ComboWidth(ComboBox? combo) => ComboWidthCore(combo, ComboChrome);
 
     /// <summary>
-    /// 行内选择框宽度 = 最长选项实测宽 + <see cref="InlineComboChrome"/>，再 ceil 到 8。
-    /// 用于 CH/MATH 行与批量条的带宽/耦合/探头/源A/运算/源B：模板无箭头，不预留箭头位。
+    /// 卡片行内选择框宽度 = 最长选项实测宽 + <see cref="RowComboChrome"/>，再 ceil 到 8。
+    /// 用于 CH/MATH 行与批量条的带宽/耦合/探头/源A/运算/源B：模板无箭头、Padding 只有 2,0，
+    /// 框宽贴着最长选项（"200M" → 40 DIP），内部不再留两侧空白。
     /// </summary>
     /// <param name="combo">目标下拉框。</param>
     /// <returns>建议宽度（DIP）。</returns>
-    public static double InlineComboWidth(ComboBox? combo) => ComboWidthCore(combo, InlineComboChrome);
+    public static double RowComboWidth(ComboBox? combo) => ComboWidthCore(combo, RowComboChrome);
+
+    /// <summary>
+    /// <see cref="NumberUnitBox"/> 内单位下拉宽度 = 最长单位实测宽 + <see cref="UnitComboChrome"/>，再 ceil 到 8。
+    /// 例如 "V,mV,uV" 取 "mV"(17.79) + 10 → ceil8 = 32（旧口径 56，多出的 24 DIP 全是留白）。
+    /// </summary>
+    /// <param name="combo">单位下拉框。</param>
+    /// <returns>建议宽度（DIP）。</returns>
+    public static double UnitComboWidth(ComboBox? combo) => ComboWidthCore(combo, UnitComboChrome);
 
     /// <summary>按给定的非文字宽度计算选择框宽度（两种口径共用同一套实测逻辑）。</summary>
     private static double ComboWidthCore(ComboBox? combo, double chrome)

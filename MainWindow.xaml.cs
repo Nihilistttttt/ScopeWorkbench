@@ -1289,8 +1289,17 @@ public partial class MainWindow : Window
 
     /// <summary>
     /// B3.1：卡片改"由内容定宽"后，行内控件不做拉伸/封顶，只保证**不低于内容宽**
-    /// （MinWidth 由内容实测：NumberUnitBox=ContentWidth、ComboBox=最长选项、TextBox=5 字下限）。
+    /// （MinWidth 由内容实测：NumberUnitBox=ContentWidth、TextBox=5 字下限）。
     /// </summary>
+    /// <remarks>
+    /// 行内选择框（带宽/耦合/探头/源A/运算/源B）**不在这里设 MinWidth**：
+    /// 它们是 <c>ctrl:UiHelpers.AutoWidth="Row"</c>，宽度由 <see cref="UiHelpers.ApplyComboWidth"/>
+    /// 在 Loaded 与字号变化时按 <see cref="TextMetrics.RowComboWidth"/> 重算（贴边紧致口径）。
+    /// 早期版本在这里也把 MinWidth 设成实测值，结果成了"两道口径互相打架"：
+    /// 构建期元素还没进可视树、字号与 DPI 都还没解析，量到的是"没有选项"时的兜底 5 字宽（48 DIP），
+    /// MinWidth 一旦顶到 48，XAML 里按真实选项算出的 40 就永远生效不了
+    /// ——实测带宽框被顶宽 8 DIP、两侧各多出约 4 DIP 空白，这正是用户反馈的"选择框太宽"。
+    /// </remarks>
     /// <param name="c">目标控件。</param>
     private static void StretchCtl(FrameworkElement c)
     {
@@ -1298,8 +1307,8 @@ public partial class MainWindow : Window
         c.MinWidth = c switch
         {
             NumberUnitBox nub => nub.ContentWidth(),
-            // 行内下拉（带宽/耦合/探头）用无箭头的行内口径，避免 20 DIP 箭头位把框撑宽
-            ComboBox cb => TextMetrics.InlineComboWidth(cb),
+            // 行内下拉走 UiHelpers 的 Row 口径自定宽，这里不要插 MinWidth（见 remarks）
+            ComboBox => 0,
             TextBox tb => TextMetrics.InputWidth(TextMetrics.InputChars, tb),
             _ => 0,
         };

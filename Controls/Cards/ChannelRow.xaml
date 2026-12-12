@@ -75,10 +75,11 @@
             </Grid.ColumnDefinitions>
             <TextBlock Text="带宽" FontSize="12" Foreground="{StaticResource TextMuted}"
                        VerticalAlignment="Center" Margin="0,0,6,0"/>
-            <ComboBox x:Name="BwCombo" Grid.Column="1" SelectedIndex="2" Height="30"
+            <ComboBox x:Name="BwCombo" Grid.Column="1" SelectedIndex="2"
+                      Style="{StaticResource RowFieldCombo}" Height="30"
                       HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0"
                       Width="{StaticResource W_RowFieldCombo}"
-                      ctrl:UiHelpers.AutoWidth="Off">
+                      ctrl:UiHelpers.AutoWidth="Row">
                 <ComboBoxItem Content="OFF"/><ComboBoxItem Content="20M"/><ComboBoxItem Content="100M"/><ComboBoxItem Content="200M"/>
             </ComboBox>
         </Grid>
@@ -91,10 +92,11 @@
             </Grid.ColumnDefinitions>
             <TextBlock Text="耦合" FontSize="12" Foreground="{StaticResource TextMuted}"
                        VerticalAlignment="Center" Margin="0,0,6,0"/>
-            <ComboBox x:Name="CoupCombo" Grid.Column="1" SelectedIndex="0" Height="30"
+            <ComboBox x:Name="CoupCombo" Grid.Column="1" SelectedIndex="0"
+                      Style="{StaticResource RowFieldCombo}" Height="30"
                       HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0"
                       Width="{StaticResource W_RowFieldCombo}"
-                      ctrl:UiHelpers.AutoWidth="Off">
+                      ctrl:UiHelpers.AutoWidth="Row">
                 <ComboBoxItem Content="DC"/><ComboBoxItem Content="AC"/><ComboBoxItem Content="GND"/>
             </ComboBox>
         </Grid>
@@ -107,10 +109,11 @@
             </Grid.ColumnDefinitions>
             <TextBlock Text="探头" FontSize="12" Foreground="{StaticResource TextMuted}"
                        VerticalAlignment="Center" Margin="0,0,6,0"/>
-            <ComboBox x:Name="ProbeCombo" Grid.Column="1" SelectedIndex="0" Height="30"
+            <ComboBox x:Name="ProbeCombo" Grid.Column="1" SelectedIndex="0"
+                      Style="{StaticResource RowFieldCombo}" Height="30"
                       HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0"
                       Width="{StaticResource W_RowFieldCombo}"
-                      ctrl:UiHelpers.AutoWidth="Off">
+                      ctrl:UiHelpers.AutoWidth="Row">
                 <ComboBoxItem Content="1X"/><ComboBoxItem Content="10X"/><ComboBoxItem Content="100X"/>
             </ComboBox>
         </Grid>

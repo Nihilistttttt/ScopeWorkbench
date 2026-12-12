@@ -27,17 +27,26 @@ public static class UiHelpers
     /// <summary>输入框定宽的三档分类：默认按内容，长文本/路径类退出自动定宽。</summary>
     public enum AutoWidthMode
     {
-        /// <summary>默认：按内容实测（输入框 ≥5 字、选择框 = 最长选项）。</summary>
+        /// <summary>默认：按内容实测（输入框 ≥5 字、选择框 = 最长选项 + ComboChrome）。</summary>
         On = 0,
 
         /// <summary>退出自动定宽：宽度交给 XAML 的 <c>MinWidth</c> / <c>*</c> 列决定（自由文本、路径）。</summary>
         Off = 1,
+
+        /// <summary>
+        /// 行内选择框口径：宽度 = 最长选项实测 + <see cref="TextMetrics.RowComboChrome"/>（贴边紧致）。
+        /// 用于卡片行/批量条的带宽、耦合、探头、源A、运算、源B —— 它们是 <c>RowFieldCombo</c>
+        /// 样式（Padding=1,0），比通用选择框少 27 DIP 的空白。宽度仍由本类在 Loaded / 字号变化时
+        /// 重算，所以「界面参数」里调大字号后框会跟着变宽，不需要在 XAML 里写死。
+        /// </summary>
+        Row = 2,
     }
 
     /// <summary>
     /// 附加属性：是否自动按内容定宽（默认 <see cref="AutoWidthMode.On"/>）。
     /// 自由文本（SCPI 命令、路径、名称）设 <c>UiHelpers.AutoWidth="Off"</c>，
-    /// 再配 <c>HorizontalAlignment="Stretch"</c>（+ 长文本给 <c>MinWidth</c>）表达"长文本/路径"两档。
+    /// 再配 <c>HorizontalAlignment="Stretch"</c>（+ 长文本给 <c>MinWidth</c>）表达"长文本/路径"两档；
+    /// 卡片行内选择框设 <c>UiHelpers.AutoWidth="Row"</c>，用贴边口径定宽（见 <see cref="AutoWidthMode.Row"/>）。
     /// </summary>
     public static readonly DependencyProperty AutoWidthProperty = DependencyProperty.RegisterAttached(
         "AutoWidth", typeof(AutoWidthMode), typeof(UiHelpers), new PropertyMetadata(AutoWidthMode.On));
@@ -52,8 +61,9 @@ public static class UiHelpers
     /// <summary>附加属性读入口（分类）。</summary>
     public static AutoWidthMode GetAutoWidthMode(DependencyObject element) => (AutoWidthMode)element.GetValue(AutoWidthProperty);
 
-    /// <summary>该控件是否参与自动定宽。</summary>
-    public static bool GetAutoWidth(DependencyObject element) => GetAutoWidthMode(element) == AutoWidthMode.On;
+    /// <summary>该控件是否参与自动定宽（<see cref="AutoWidthMode.On"/> 与 <see cref="AutoWidthMode.Row"/> 都参与，只有 Off 退出）。</summary>
+    /// <param name="element">目标元素。</param>
+    public static bool WantsAutoWidth(DependencyObject element) => GetAutoWidthMode(element) != AutoWidthMode.Off;
 
     /// <summary>对整棵可视树应用当前保存的界面参数。</summary>
     public static void ApplyCenteringAndComboWidths(DependencyObject root) => ApplyTo(root, UiSettings.Load());
@@ -102,11 +112,15 @@ public static class UiHelpers
         cb.HorizontalContentAlignment = ToHAlign(s.ComboTextAlign);
 
         HookCombo(cb);
-        if (!GetAutoWidth(cb)) return;
+        if (!WantsAutoWidth(cb)) return;
         ApplyComboWidth(cb);
     }
 
-    /// <summary>按当前选项重算一个下拉框的宽度（不改外观）。</summary>
+    /// <summary>
+    /// 按当前选项重算一个下拉框的宽度（不改外观）。口径按 <see cref="AutoWidthMode"/> 选：
+    /// <see cref="AutoWidthMode.Row"/> 用行内口径（<see cref="TextMetrics.RowComboWidth"/>，贴边），
+    /// 其余用通用口径（<see cref="TextMetrics.ComboWidth"/>）。
+    /// </summary>
     /// <param name="cb">目标下拉框。</param>
     public static void ApplyComboWidth(ComboBox cb)
     {
@@ -114,7 +128,9 @@ public static class UiHelpers
         // 一律给 Width：即使 HorizontalAlignment=Stretch 也要有确定的内容宽，
         // 否则在 Auto 列里会塌成几像素（旧实现"Stretch 直接 return"的另一种表现形式）。
         // 需要"星号列里铺满"的行内控件由 StretchCtl 负责（它会 ClearValue(Width) 并给 MaxWidth）。
-        cb.Width = TextMetrics.ComboWidth(cb);
+        cb.Width = GetAutoWidthMode(cb) == AutoWidthMode.Row
+            ? TextMetrics.RowComboWidth(cb)
+            : TextMetrics.ComboWidth(cb);
     }
 
     /// <summary>按当前文本重算一个输入框的宽度（不改外观）。</summary>
@@ -122,7 +138,7 @@ public static class UiHelpers
     public static void ApplyInputWidth(TextBox tb)
     {
         if (tb == null || tb.AcceptsReturn || tb.IsReadOnly) return; // 多行/只读（日志）不参与定宽
-        if (!GetAutoWidth(tb)) return;
+        if (!WantsAutoWidth(tb)) return;
         tb.Width = MeasureInputWidth(tb);
     }
 
@@ -169,7 +185,7 @@ public static class UiHelpers
     private static void AutoSizeInput(TextBox tb)
     {
         if (tb == null || tb.AcceptsReturn || tb.IsReadOnly) return;
-        if (!GetAutoWidth(tb)) return;
+        if (!WantsAutoWidth(tb)) return;
 
         ApplyInputWidth(tb);
 

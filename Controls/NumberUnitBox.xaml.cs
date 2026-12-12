@@ -215,9 +215,12 @@ public partial class NumberUnitBox : UserControl
     private double NumberAreaWidth()
         => NumberWidth > 0 ? NumberWidth : Math.Max(64, UiHelpers.MeasureInputWidth(NumberBox));
 
-    /// <summary>单位区宽度：0 表示按最长单位实测，避免 kHz / deg 被截断。</summary>
+    /// <summary>
+    /// 单位区宽度：0 表示按最长单位实测（口径 = 文字宽 + <see cref="TextMetrics.UnitComboChrome"/> 10，再 ceil8），
+    /// 避免 kHz / deg 被截断，同时不让 "V" 框两侧留下大片空白。
+    /// </summary>
     private double UnitAreaWidth()
-        => UnitWidth > 0 ? UnitWidth : TextMetrics.ComboWidth(UnitBox);
+        => UnitWidth > 0 ? UnitWidth : TextMetrics.UnitComboWidth(UnitBox);
 
     /// <summary>把算出来的两个分区宽度落到子控件上（单位框在 Auto 列，必须显式给宽）。</summary>
     private void ApplyPartWidths()

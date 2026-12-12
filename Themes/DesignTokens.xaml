@@ -61,13 +61,18 @@
     <!--
       字段组内“标签占位”与“选择框统一宽”：
       MATH 行用户已删掉 源A/运算/源B 的 TextBlock，不把标签加回来，
-      改用一个空的等宽占位列，使 ComboBox 起点与 CH 行“标签+框”后的起点重合；
-      两行 ComboBox 统一宽度，避免 100M / CH1 / + 等文字差异造成框宽不齐。
-      56 DIP = TextMetrics.InlineComboWidth 口径：最长项 "200M"/"GND"/"100X"
-      实测 33/28/29 DIP + InlineComboChrome 22 → ceil8 = 56（无箭头，不预留箭头位）。
+      改用一个空的等宽占位列，使 ComboBox 起点与 CH 行“标签+框”后的起点重合。
+      行内选择框宽度 = TextMetrics.RowComboWidth 口径（最长项实测 + RowComboChrome 6）：
+      "200M"/"100M" 实测 32.69 DIP + 6 → ceil8 = 40。
+      40 DIP 的框里文字两侧各只剩 3.7 DIP 贴边量，肉眼看不到空白
+      （旧口径 56 会留 7.7 DIP 一侧，就是用户反馈的"选择框内部两边留白"）。
+      这是**初始值**：行内框统一用 <c>ctrl:UiHelpers.AutoWidth="Row"</c>，
+      Loaded 之后与字号变化时由 UiHelpers 按同一口径重算；
+      XAML 里的 Width 只保证首帧不跳变、并让预期宽度在 XAML 里一眼可见。
+      选择框模板见 Themes/Controls.xaml 的 x:Key="RowFieldCombo"（Padding=1,0）。
     -->
     <GridLength x:Key="W_RowFieldLabelSlot">32</GridLength>
-    <sys:Double x:Key="W_RowFieldCombo">56</sys:Double>
+    <sys:Double x:Key="W_RowFieldCombo">40</sys:Double>
     <sys:Double x:Key="W_RowNumBox">133</sys:Double>
 
     <!-- 间距（全部落在 U=8 的网格上：6 已归整为 8） -->

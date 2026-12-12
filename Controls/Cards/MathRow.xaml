@@ -89,24 +89,27 @@
             </Grid.ColumnDefinitions>
 
             <!-- 5：源A（标签已由用户删除，不补回；与 CH 行带宽框左边缘重合） -->
-            <ComboBox x:Name="SourceA" Grid.Column="0" SelectedIndex="0" Height="30"
+            <ComboBox x:Name="SourceA" Grid.Column="0" SelectedIndex="0"
+                      Style="{StaticResource RowFieldCombo}" Height="30"
                       HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0"
                       Width="{StaticResource W_RowFieldCombo}"
-                      ctrl:UiHelpers.AutoWidth="Off">
+                      ctrl:UiHelpers.AutoWidth="Row">
                 <ComboBoxItem Content="CH1"/><ComboBoxItem Content="CH2"/><ComboBoxItem Content="CH3"/><ComboBoxItem Content="CH4"/>
             </ComboBox>
             <!-- 6：运算（与源A 间隔 18 DIP） -->
-            <ComboBox x:Name="OpCombo" Grid.Column="1" SelectedIndex="0" Height="30"
+            <ComboBox x:Name="OpCombo" Grid.Column="1" SelectedIndex="0"
+                      Style="{StaticResource RowFieldCombo}" Height="30"
                       HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0"
                       Width="{StaticResource W_RowFieldCombo}"
-                      ctrl:UiHelpers.AutoWidth="Off">
+                      ctrl:UiHelpers.AutoWidth="Row">
                 <ComboBoxItem Content="+"/><ComboBoxItem Content="−"/><ComboBoxItem Content="×"/><ComboBoxItem Content="÷"/>
             </ComboBox>
             <!-- 7：源B（与运算框间隔 18 DIP） -->
-            <ComboBox x:Name="SourceB" Grid.Column="2" SelectedIndex="1" Height="30"
+            <ComboBox x:Name="SourceB" Grid.Column="2" SelectedIndex="1"
+                      Style="{StaticResource RowFieldCombo}" Height="30"
                       HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0"
                       Width="{StaticResource W_RowFieldCombo}"
-                      ctrl:UiHelpers.AutoWidth="Off">
+                      ctrl:UiHelpers.AutoWidth="Row">
                 <ComboBoxItem Content="CH1"/><ComboBoxItem Content="CH2"/><ComboBoxItem Content="CH3"/><ComboBoxItem Content="CH4"/>
             </ComboBox>
             <!-- 8：删除按钮（✕，右边缘收进探头框以内；与源B 间隔 18 DIP） -->
