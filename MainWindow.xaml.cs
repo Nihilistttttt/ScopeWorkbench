@@ -55,6 +55,9 @@ public partial class MainWindow : Window
     private bool _espOnline;
     private string _espHost = "";
     private bool _espHigh;
+    // 上次成功应用到信号发生器的频率（Hz，基值）；NaN = 本会话还没应用过。
+    // ESP 跟随源增强用：应用时频率与它不同 → 先发 1 ms 复位脉冲再应用。
+    private double _lastAppliedGenFreq = double.NaN;
 
     private enum ChState { NotRead, Pending, Writing, Ok, Fail }
 
@@ -100,6 +103,7 @@ public partial class MainWindow : Window
 
     private System.Windows.Controls.TextBlock AcqStatusText => AcqCard.AcqStatusText;
     private System.Windows.Controls.ComboBox AcqModeBox => AcqCard.AcqModeBox;
+    private System.Windows.Controls.ComboBox AcqDispBox => AcqCard.AcqDispBox;
     private System.Windows.Controls.ComboBox MemoryDepthBox => AcqCard.MemoryDepthBox;
     private System.Windows.Controls.TextBox AcqAvgBox => AcqCard.AcqAvgBox;
     private System.Windows.Controls.WrapPanel AcqFieldsPanel => AcqCard.AcqFieldsPanel;
@@ -548,6 +552,25 @@ public partial class MainWindow : Window
         "AVER" => "平均",
         null or "" => "常规",
         _ => mode
+    };
+
+    // ---------------- 显示方式：YT / XY / 滚动 ↔ :TIMebase:MODE ----------------
+    // 用户第 17 条：MSO5000 编程手册 2-174，:TIMebase:MODE {MAIN|XY|ROLL}，MAIN = YT（默认）。
+    // 挂在采样卡「应用采样」一起下发、随「读取」回填；方案不存它（用户没要求持久化）。
+    /// <summary>界面显示值 → :TIMebase:MODE 全称。</summary>
+    private static string TimebaseModeFull(string display) => display switch
+    {
+        "XY" => "XY",
+        "滚动" => "ROLL",
+        _ => "MAIN"
+    };
+
+    /// <summary>:TIMebase:MODE? 回读值 → 界面显示（回读是全称 MAIN/XY/ROLL）。</summary>
+    private static string TimebaseModeDisplay(string? token) => (token?.Trim().ToUpperInvariant()) switch
+    {
+        "XY" => "XY",
+        "ROLL" => "滚动",
+        _ => "YT"
     };
 
     private static double D(TextBox box, double fallback = 0)
@@ -2262,7 +2285,8 @@ public partial class MainWindow : Window
         int avg = TryNum(AcqAvgBox.Text, out var a) ? (int)Math.Round(a) : 8;
         await RunUiAsync(async () =>
         {
-            await ApplyAcquisitionCoreAsync(ComboText(AcqModeBox), ComboText(MemoryDepthBox), ClampAvg(avg));
+            await ApplyAcquisitionCoreAsync(ComboText(AcqModeBox), ComboText(MemoryDepthBox), ClampAvg(avg),
+                ComboText(AcqDispBox));
             await ReadAcquisitionCoreAsync();
         }, "采样设置已下发");
     }
@@ -2285,12 +2309,15 @@ public partial class MainWindow : Window
         {
             scope.Query(":ACQuire:SRATe?", 5000),
             scope.Query(":ACQuire:MDEPth?", 5000),
-            scope.Query(":ACQuire:AVERages?", 5000)
+            scope.Query(":ACQuire:AVERages?", 5000),
+            scope.Query(":TIM:MODE?", 5000)
         });
         // 采样卡原本有一条常驻的「采样率 / 实际深度 / 平均次数」提示行，用户删掉了（省高度），
         // 读数改为只进运行日志；平均次数仍回填到输入框。
-        Log($"采样读取：采样率 {SiNum(r[0], "Sa/s")} · 实际深度 {SiNum(r[1], "pts")} · 平均 {FmtNum(r[2])}");
+        Log($"采样读取：采样率 {SiNum(r[0], "Sa/s")} · 实际深度 {SiNum(r[1], "pts")} · 平均 {FmtNum(r[2])} · 显示方式 {TimebaseModeDisplay(r[3])}");
         if (TryNum(r[2], out var avg)) AcqAvgBox.Text = ((int)Math.Round(avg)).ToString();
+        // 显示方式回填（MAIN/XY/ROLL → YT/XY/滚动）
+        SetComboText(AcqDispBox, TimebaseModeDisplay(r[3]));
     }
 
     // 把 2E+09 这种读数换成 2 GSa/s 这类工程写法。
@@ -2304,7 +2331,7 @@ public partial class MainWindow : Window
         return FmtNum(raw) + " " + unit;
     }
 
-    private async Task ApplyAcquisitionCoreAsync(string mode, string depth, int averages = 0)
+    private async Task ApplyAcquisitionCoreAsync(string mode, string depth, int averages = 0, string? dispMode = null)
     {
         var scope = RequireScope();
         var before = await Task.Run(() => scope.Query(":TRIG:STAT?"));
@@ -2322,12 +2349,23 @@ public partial class MainWindow : Window
         }
         await Task.Run(() => scope.Write(":ACQ:MDEP " + depth));
         await Task.Delay(100);
+        // 用户第 17 条：显示方式（MAIN=YT / XY / ROLL=滚动）。
+        // null = 旧调用方（方案恢复等）不涉及显示方式，保持仪器现状不动。
+        string? tmReadback = null;
+        if (!string.IsNullOrWhiteSpace(dispMode))
+        {
+            await Task.Run(() => scope.Write(":TIM:MODE " + TimebaseModeFull(dispMode)));
+            await Task.Delay(100);
+            tmReadback = await Task.Run(() => scope.Query(":TIM:MODE?"));
+        }
         var type = await Task.Run(() => scope.Query(":ACQ:TYPE?"));
         var md = await Task.Run(() => scope.Query(":ACQ:MDEP?"));
         if (before.Equals("STOP", StringComparison.OrdinalIgnoreCase))
             await Task.Run(() => scope.Write(":STOP"));
         AcqStatusText.Text = $"{type} / {md}";
-        Log($"采样设置: {type}, 深度 {md}");
+        Log(tmReadback == null
+            ? $"采样设置: {type}, 深度 {md}"
+            : $"采样设置: {type}, 深度 {md}, 显示方式 {TimebaseModeDisplay(tmReadback)}（回读 {tmReadback.Trim()}）");
     }
 
     // ---------------- Trigger / single ----------------
@@ -2717,9 +2755,11 @@ public partial class MainWindow : Window
     {
         var shape = GenShapeKey();
         IReadOnlyList<string> cmds;
+        double appliedFreq;
         try
         {
             var (freq, phase, vpp, offset, high, low, duty, width, sym, lead) = CollectGenInputs(shape);
+            appliedFreq = freq;
             cmds = DgCommandBuilder.BuildApplyCommands(
                 shape, freq, phase, vpp, offset, high, low, duty, width, sym, lead);
         }
@@ -2733,6 +2773,25 @@ public partial class MainWindow : Window
 
         await RunGenUiAsync(async () =>
         {
+            // ESP 跟随源增强：勾选后每次应用，若频率相对上次成功应用发生了变化
+            //（首次无基线也算），先触发 1 ms 复位脉冲（P 1000 1：翻转-保持-翻回，结束后自动恢复常态），
+            // 并在复位状态下立即并发写 DG——新频率要在复位窗口内就位，
+            // 模拟实际"换频率前先复位"的操作时序（复位开始 → 写频 → 1 ms 后恢复）。
+            string? espFireError = null;
+            double prevFreq = _lastAppliedGenFreq;
+            Task? espFire = null;
+            if (EspFollowFreqCheck?.IsChecked == true && appliedFreq != prevFreq)
+            {
+                const string resetCmd = "P 1000 1";   // 1 kHz × 1 周期 = 1 ms
+                var esp = new EspClient(EspIpBox.Text.Trim());
+                // 触发即走（Fire 只写不读）：固件收到即进入复位状态；异常暂存，DG 写完后统一报
+                espFire = Task.Run(() =>
+                {
+                    try { esp.Fire(resetCmd); }
+                    catch (Exception ex) { espFireError = ex.Message; }
+                });
+            }
+
             var dg = RequireDg();
             await Task.Run(() =>
             {
@@ -2740,6 +2799,20 @@ public partial class MainWindow : Window
                 // 中途失败就抛出、后面的不再发（避免只写了一半的幅度/偏置）。
                 foreach (var cmd in cmds) dg.Write(cmd);
             });
+            _lastAppliedGenFreq = appliedFreq;
+
+            if (espFire != null)
+            {
+                await espFire;   // 异常已在任务内捕获，这里只是等它落地
+                if (espFireError != null)
+                    Log($"跟随源：复位脉冲发送失败（{espFireError}），新频率 {appliedFreq:G6} Hz 已写入 DG");
+                else
+                {
+                    MarkEspOnline(EspIpBox.Text.Trim());
+                    Log($"跟随源：频率 {prevFreq:G6} → {appliedFreq:G6} Hz，已先触发 1 ms 复位脉冲（P 1000 1），" +
+                        "复位状态下写入 DG，脉冲结束自动恢复常态");
+                }
+            }
             await ReadDgWaveCoreAsync();
             Log($"信号源已应用（{shape}）：{string.Join(" | ", cmds)}");
             await ApplyFollowAsync();

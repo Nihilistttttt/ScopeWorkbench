@@ -45,6 +45,17 @@
                     <ComboBoxItem Content="AUTO"/><ComboBoxItem Content="1k"/><ComboBoxItem Content="10k"/>
                     <ComboBoxItem Content="100k"/><ComboBoxItem Content="1M"/><ComboBoxItem Content="10M"/><ComboBoxItem Content="25M"/>
                 </ComboBox>
+                <TextBlock Text="显示方式" Style="{StaticResource Label}" VerticalAlignment="Center"/>
+                <!--
+                    用户第 17 条：显示模式。MSO5000 编程手册 2-174：:TIMebase:MODE {MAIN|XY|ROLL}，
+                    MAIN = 常规 YT 模式（默认），XY = 李萨如图，ROLL = 滚动。命令缩写 :TIM:MODE。
+                -->
+                <ComboBox x:Name="AcqDispBox" SelectedIndex="0" Margin="0"
+                          ToolTip="显示方式 :TIMebase:MODE（MAIN = YT / XY / ROLL = 滚动）">
+                    <ComboBoxItem Content="YT" ToolTip="MAIN：常规 YT 模式"/>
+                    <ComboBoxItem Content="XY" ToolTip="XY 模式（CH1 → X，CH2 → Y，李萨如图）"/>
+                    <ComboBoxItem Content="滚动" ToolTip="ROLL：滚动模式（无触发，波形从右向左滚动）"/>
+                </ComboBox>
             </WrapPanel>
             <WrapPanel x:Name="AcquireFieldsPanel" Margin="0,8,0,0">
                 <TextBlock Text="平均" Style="{StaticResource Label}" VerticalAlignment="Center"/>
