@@ -1298,7 +1298,8 @@ public partial class MainWindow : Window
         c.MinWidth = c switch
         {
             NumberUnitBox nub => nub.ContentWidth(),
-            ComboBox cb => TextMetrics.ComboWidth(cb),
+            // 行内下拉（带宽/耦合/探头）用无箭头的行内口径，避免 20 DIP 箭头位把框撑宽
+            ComboBox cb => TextMetrics.InlineComboWidth(cb),
             TextBox tb => TextMetrics.InputWidth(TextMetrics.InputChars, tb),
             _ => 0,
         };

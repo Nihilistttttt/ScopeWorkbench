@@ -34,6 +34,13 @@ public static class TextMetrics
     public const double ComboChrome = 33;
 
     /// <summary>
+    /// 行内选择框的非文字宽度：Padding(9+9) + 边框 2 + 余量 2。
+    /// 行内两套 ComboBox 模板的 ToggleButton 都是透明无箭头的，不需要给箭头留 20 DIP，
+    /// 故比 <see cref="ComboChrome"/> 少 11 DIP；文字居中后左右留白自然收紧。
+    /// </summary>
+    public const double InlineComboChrome = 22;
+
+    /// <summary>
     /// 输入框的非文字宽度 = 边框 2 + Padding 20（10+10）+ TextBoxView 自身左右各 2 的光标余量 2 = 26。
     /// 运行时还有 <c>UiHelpers.EffectiveInputChrome</c> 自校正（模板若额外占宽自动补上）。
     /// </summary>
@@ -141,9 +148,20 @@ public static class TextMetrics
     /// </summary>
     /// <param name="combo">目标下拉框。</param>
     /// <returns>建议宽度（DIP）。</returns>
-    public static double ComboWidth(ComboBox? combo)
+    public static double ComboWidth(ComboBox? combo) => ComboWidthCore(combo, ComboChrome);
+
+    /// <summary>
+    /// 行内选择框宽度 = 最长选项实测宽 + <see cref="InlineComboChrome"/>，再 ceil 到 8。
+    /// 用于 CH/MATH 行与批量条的带宽/耦合/探头/源A/运算/源B：模板无箭头，不预留箭头位。
+    /// </summary>
+    /// <param name="combo">目标下拉框。</param>
+    /// <returns>建议宽度（DIP）。</returns>
+    public static double InlineComboWidth(ComboBox? combo) => ComboWidthCore(combo, InlineComboChrome);
+
+    /// <summary>按给定的非文字宽度计算选择框宽度（两种口径共用同一套实测逻辑）。</summary>
+    private static double ComboWidthCore(ComboBox? combo, double chrome)
     {
-        if (combo is null) return Ceil8(TextWidth("88888", TypefaceOf(null), DefaultFontSize, 1.0) + ComboChrome);
+        if (combo is null) return Ceil8(TextWidth("88888", TypefaceOf(null), DefaultFontSize, 1.0) + chrome);
 
         var typeface = TypefaceOf(combo);
         double fontSize = combo.FontSize;
@@ -161,7 +179,7 @@ public static class TextMetrics
         // 没有选项（还没填充）时按 5 字宽兜底，避免刚建出来时宽度为 0 再跳一下。
         if (max <= 0) max = TextWidth("88888", typeface, fontSize, dpi);
 
-        return Ceil8(max + ComboChrome);
+        return Ceil8(max + chrome);
     }
 
     /// <summary>

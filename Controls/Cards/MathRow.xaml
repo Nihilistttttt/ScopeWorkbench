@@ -7,27 +7,28 @@
         MATH 数学通道行：10 列 = 名称 / 显示开关 / 垂直 / 偏移 / 反相 / 源A / 运算 / 源B / 删除按钮 / 状态chip。
         布局口径（关键）：chip 的 x 只取决于 col0~col4 列宽之和 + col9 的列宽/对齐，
           与 col5~col8 内部如何分配无关。因此 col0~col4 与 col9 逐列沿用 CH 行的 W_RowCol* 令牌，完全不动。
-        col5~col8 为不等宽槽 90/90/90/122 DIP（合计 392 DIP，恰等于原
-          FieldA+FieldB+FieldC+Action 的 392 DIP）：控件在槽内左对齐并统一带 32 DIP
-          前导空白（等价于 CH 行的标签槽），起点依次为 col5 后 32/122/212/302 DIP ——
-          首框与 CH 行带宽框左边缘重合，末个 ✕ 按钮右边缘收进探头框右边缘以内，
-          前导空白施加在跨 col5~col8 的容器上，不挤占控件宽度；四控件间隔均为 18 DIP，紧致且均匀。
-          总宽未变 → col9 起点不变 → 状态 chip 与 CH1~CH4 行仍像素级对齐。
+        col5~col8 由行令牌统一为 96/96/96/8 DIP；控件在跨列槽内按 68/68/68/40 DIP
+          分槽左对齐，并统一带 32 DIP 前导空白（等价于 CH 行的标签槽），
+          起点依次为 col5 后 32/100/168/236 DIP —— 首框与 CH 行带宽框左边缘重合，
+          末个 ✕ 按钮右边缘在 col5 后 276 DIP，收进探头框右边缘（280 DIP）以内；
+          四控件间隔均为 12 DIP，紧致且均匀。col9 由同一组行令牌定位，
+          状态 chip 与 CH1~CH4 行仍像素级对齐。
         用户已删掉源A/运算/源B 的标签——不补回；chip 在 col9、删除按钮在 col8——保持不变。
         动态部分：名称列由 MainWindow.SetTitle 设置；事件（含 ✕ 删除）挂接留在 MainWindow。
     -->
     <Grid Margin="0,3,0,3">
-        <!-- col0~col4 与 col9 与 ChannelRow.xaml 完全相同；col5~col8 重分为不等宽槽，总宽仍 392 DIP -->
+        <!-- col0~col4 / col9 与 ChannelRow.xaml 同源令牌；col5~col8 重分为 68/68/68/40 DIP 槽 -->
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="{StaticResource W_RowColName}"/>
             <ColumnDefinition Width="{StaticResource W_RowColEnable}"/>
             <ColumnDefinition Width="{StaticResource W_RowColScale}"/>
             <ColumnDefinition Width="{StaticResource W_RowColOffset}"/>
             <ColumnDefinition Width="{StaticResource W_RowColInvert}"/>
-            <ColumnDefinition Width="{StaticResource W_RowMathSlotA}"/>
-            <ColumnDefinition Width="{StaticResource W_RowMathSlotB}"/>
-            <ColumnDefinition Width="{StaticResource W_RowMathSlotC}"/>
-            <ColumnDefinition Width="{StaticResource W_RowMathSlotD}"/>
+            <!-- 外层必须与 ChannelRow 同令牌，col9 起点才一致；不等宽槽只用于下面的跨列容器 -->
+            <ColumnDefinition Width="{StaticResource W_RowColFieldA}"/>
+            <ColumnDefinition Width="{StaticResource W_RowColFieldB}"/>
+            <ColumnDefinition Width="{StaticResource W_RowColFieldC}"/>
+            <ColumnDefinition Width="{StaticResource W_RowColAction}"/>
             <ColumnDefinition Width="{StaticResource W_RowColStatus}"/>
         </Grid.ColumnDefinitions>
 
@@ -75,8 +76,8 @@
 
         <!--
           5~8：四控件统一放在跨列容器里，容器左边距 = CH 行的标签槽宽（32 DIP）。
-          每控件在自己的 90/90/90/122 DIP 槽内左对齐，可用宽度不再被前导空白挤占，
-          故三个 ComboBox 仍是完整的 72 DIP 宽；四控件起点依次为 col5 后 32/122/212/302 DIP。
+          每控件在自己的 68/68/68/40 DIP 槽内左对齐，可用宽度不再被前导空白挤占，
+          故三个 ComboBox 仍是完整的 56 DIP 宽；四控件起点依次为 col5 后 32/100/168/236 DIP。
         -->
         <Grid Grid.Column="5" Grid.ColumnSpan="4" Margin="{StaticResource M_RowMathSlotLead}"
               VerticalAlignment="Center">

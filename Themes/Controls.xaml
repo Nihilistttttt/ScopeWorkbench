@@ -146,6 +146,16 @@
 
         <!-- ============ ComboBox ============ -->
         <Style TargetType="ComboBoxItem">
+            <!--
+              下拉项居中：展开后的项与收起框内文字统一居中。
+              HorizontalAlignment=Stretch 保证短项（如 +/DC）也铺满 popup 宽度，
+              ContentPresenter 显式绑定 HorizontalContentAlignment，避免模板里写死左对齐。
+              本样式是 App 级隐式样式，隐式 ComboBox 与 NoArrowComboBox 的 PART_Popup
+              都通过 ItemsPresenter 使用它，无需在两套 ComboBox 模板里各写一遍。
+            -->
+            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+            <Setter Property="HorizontalContentAlignment" Value="Center"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
             <Setter Property="Padding" Value="10,5"/>
             <Setter Property="FontSize" Value="13"/>
             <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
@@ -154,7 +164,8 @@
                     <ControlTemplate TargetType="ComboBoxItem">
                         <Border x:Name="bd" Background="Transparent" CornerRadius="4"
                                 Margin="2,1" Padding="{TemplateBinding Padding}">
-                            <ContentPresenter/>
+                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsHighlighted" Value="True">

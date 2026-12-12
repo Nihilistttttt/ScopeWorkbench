@@ -68,7 +68,7 @@
                   VerticalAlignment="Center" Margin="0,0,12,0"/>
 
         <!-- 5：带宽（标签槽宽与 MathRow 的空占位列一致 → 两者 ComboBox 起点重合） -->
-        <Grid Grid.Column="5" VerticalAlignment="Center" Margin="0,0,12,0">
+        <Grid Grid.Column="5" VerticalAlignment="Center" Margin="{StaticResource FieldGapRight}">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="{StaticResource W_RowFieldLabelSlot}"/>
                 <ColumnDefinition Width="Auto"/>
@@ -84,7 +84,7 @@
         </Grid>
 
         <!-- 6：耦合 -->
-        <Grid Grid.Column="6" VerticalAlignment="Center" Margin="0,0,12,0">
+        <Grid Grid.Column="6" VerticalAlignment="Center" Margin="{StaticResource FieldGapRight}">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="{StaticResource W_RowFieldLabelSlot}"/>
                 <ColumnDefinition Width="Auto"/>
@@ -100,7 +100,7 @@
         </Grid>
 
         <!-- 7：探头 -->
-        <Grid Grid.Column="7" VerticalAlignment="Center" Margin="0,0,12,0">
+        <Grid Grid.Column="7" VerticalAlignment="Center" Margin="{StaticResource FieldGapRight}">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="{StaticResource W_RowFieldLabelSlot}"/>
                 <ColumnDefinition Width="Auto"/>

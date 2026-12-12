@@ -96,7 +96,7 @@
                               ToolTip="勾选=批量设为反相"/>
 
                     <!-- 5：带宽 -->
-                    <Grid Grid.Column="5" VerticalAlignment="Center" Margin="0,0,12,0">
+                    <Grid Grid.Column="5" VerticalAlignment="Center" Margin="{StaticResource FieldGapRight}">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="{StaticResource W_RowFieldLabelSlot}"/>
                             <ColumnDefinition Width="Auto"/>
@@ -113,7 +113,7 @@
                     </Grid>
 
                     <!-- 6：耦合 -->
-                    <Grid Grid.Column="6" VerticalAlignment="Center" Margin="0,0,12,0">
+                    <Grid Grid.Column="6" VerticalAlignment="Center" Margin="{StaticResource FieldGapRight}">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="{StaticResource W_RowFieldLabelSlot}"/>
                             <ColumnDefinition Width="Auto"/>
@@ -130,7 +130,7 @@
                     </Grid>
 
                     <!-- 7：探头 -->
-                    <Grid Grid.Column="7" VerticalAlignment="Center" Margin="0,0,12,0">
+                    <Grid Grid.Column="7" VerticalAlignment="Center" Margin="{StaticResource FieldGapRight}">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="{StaticResource W_RowFieldLabelSlot}"/>
                             <ColumnDefinition Width="Auto"/>
@@ -148,9 +148,9 @@
 
                     <!-- 8：（空，与上方 CH 行一致） -->
 
-                    <!-- 9：跟随源（跨 col8-9，避免 32 DIP 的 Action 槽把文字挤断） -->
+                    <!-- 9：跟随源（跨 col8-9，Action 槽收紧到 8 DIP 后仍留足文字宽度） -->
                     <CheckBox x:Name="BatchFollow" Grid.Column="8" Grid.ColumnSpan="2" Content="跟随源"
-                              VerticalAlignment="Center" Margin="0,0,12,0"
+                              VerticalAlignment="Center" Margin="0"
                               ToolTip="总设置：垂直挡位按信号源幅度自动选 1-2-5 标准挡位；信号源 Vpp 变化自动应用（作用于所有显示开的 CH）"/>
                 </Grid>
                 <StackPanel Orientation="Horizontal" Margin="0,6,0,0">

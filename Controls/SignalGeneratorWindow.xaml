@@ -16,7 +16,10 @@
             故不屏蔽，而是显式 BasedOn 到 Themes/Controls.xaml 的 NoArrowComboBox。
         -->
         <Style TargetType="ComboBox" BasedOn="{StaticResource NoArrowComboBox}"/>
-        <Style TargetType="ComboBoxItem"/>
+        <!-- 窗口级空样式继续屏蔽 App 级隐式项的观感，但下拉项文字按全局要求居中 -->
+        <Style TargetType="ComboBoxItem">
+            <Setter Property="HorizontalContentAlignment" Value="Center"/>
+        </Style>
         <Style TargetType="TextBox"/>
         <Style TargetType="Button"/>
         <Style TargetType="CheckBox"/>
