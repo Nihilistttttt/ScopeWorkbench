@@ -77,7 +77,7 @@
 
                 <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right">
                     <Button Content="界面微调" Click="OpenUiSettings_Click"
-                            Height="34" MinWidth="{StaticResource W_InputSm}" Margin="0,0,8,0"
+                            Height="34" Margin="0,0,8,0"
                             AutomationProperties.Name="界面微调"
                             ToolTip="打开界面参数微调：下拉宽度/字号/对齐等，实时预览、关闭即保存"/>
                     <Button Content="信号源完整功能" Click="OpenSignalGenerator_Click"
@@ -132,21 +132,21 @@
                                 <WrapPanel>
                                     <TextBlock Text="批量" Style="{StaticResource Label}" Margin="2,0,6,0"/>
                                     <TextBlock Text="带宽" Style="{StaticResource Label}" Margin="0,0,6,0"/>
-                                    <ComboBox x:Name="BatchBw" Width="50" SelectedIndex="1" Margin="0,0,10,6">
+                                    <ComboBox x:Name="BatchBw" SelectedIndex="1" Margin="0,0,10,6">
                                         <ComboBoxItem Content="OFF"/><ComboBoxItem Content="20M"/><ComboBoxItem Content="100M"/><ComboBoxItem Content="200M"/>
                                     </ComboBox>
                                     <TextBlock Text="垂直" Style="{StaticResource Label}" Margin="0,0,6,0"/>
-                                    <ctrl:NumberUnitBox x:Name="BatchScale" NumberWidth="{StaticResource W_InputSm}" UnitWidth="{StaticResource N_UnitW}" Margin="0,0,10,6"
+                                    <ctrl:NumberUnitBox x:Name="BatchScale" Margin="0,0,10,6"
                                                         Units="V,mV,uV" BaseUnit="V" Unit="V" Text="0.2"/>
                                     <TextBlock Text="偏移" Style="{StaticResource Label}" Margin="0,0,6,0"/>
-                                    <ctrl:NumberUnitBox x:Name="BatchOffset" NumberWidth="{StaticResource W_InputSm}" UnitWidth="{StaticResource N_UnitW}" Margin="0,0,10,6"
+                                    <ctrl:NumberUnitBox x:Name="BatchOffset" Margin="0,0,10,6"
                                                         Units="V,mV,uV" BaseUnit="V" Unit="V" Text="0"/>
                                     <TextBlock Text="耦合" Style="{StaticResource Label}" Margin="0,0,6,0"/>
-                                    <ComboBox x:Name="BatchCoupling" Width="{StaticResource W_ComboSm}" SelectedIndex="0" Margin="0,0,10,6">
+                                    <ComboBox x:Name="BatchCoupling" SelectedIndex="0" Margin="0,0,10,6">
                                         <ComboBoxItem Content="DC"/><ComboBoxItem Content="AC"/><ComboBoxItem Content="GND"/>
                                     </ComboBox>
                                     <TextBlock Text="探头" Style="{StaticResource Label}" Margin="0,0,6,0"/>
-                                    <ComboBox x:Name="BatchProbe" Width="{StaticResource W_ComboSm}" SelectedIndex="0" Margin="0,0,10,6">
+                                    <ComboBox x:Name="BatchProbe" SelectedIndex="0" Margin="0,0,10,6">
                                         <ComboBoxItem Content="1X"/><ComboBoxItem Content="10X"/><ComboBoxItem Content="100X"/>
                                     </ComboBox>
 <CheckBox x:Name="BatchInvert" Content="反相" Margin="0,0,10,6" VerticalAlignment="Center" ToolTip="勾选=批量设为反相"/>
@@ -198,11 +198,11 @@
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Text="频率" Style="{StaticResource Label}"/>
-                                    <ctrl:NumberUnitBox x:Name="FreqBox" Grid.Column="1" Margin="0,0,8,0" MaxWidth="110" HorizontalAlignment="Stretch"
+                                    <ctrl:NumberUnitBox x:Name="FreqBox" Grid.Column="1" Margin="0,0,8,0" HorizontalAlignment="Stretch"
                                                         Units="Hz,kHz,MHz" BaseUnit="Hz" Unit="Hz" Text="1000"/>
                                     <TextBlock Text="周期数" Grid.Column="2" Style="{StaticResource Label}" Margin="0,0,6,0"/>
-                                    <TextBox x:Name="PeriodsBox" Grid.Column="3" Width="{StaticResource W_ComboXs}" Text="5"/>
-                                    <Button Grid.Column="4" Content="自动匹配" Click="AutoTimebase_Click" Margin="8,0,0,0" MinWidth="{StaticResource W_ComboSm}"/>
+                                    <TextBox x:Name="PeriodsBox" Grid.Column="3" Text="5"/>
+                                    <Button Grid.Column="4" Content="自动匹配" Click="AutoTimebase_Click" Margin="8,0,0,0"/>
                                 </Grid>
                                 <Grid Margin="0,8,0,0">
                                     <Grid.ColumnDefinitions>
@@ -214,11 +214,11 @@
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Text="时基" Style="{StaticResource Label}"/>
-                                    <ctrl:NumberUnitBox x:Name="TimebaseBox" Grid.Column="1" Margin="0,0,8,0" MaxWidth="110" HorizontalAlignment="Stretch"
+                                    <ctrl:NumberUnitBox x:Name="TimebaseBox" Grid.Column="1" Margin="0,0,8,0" HorizontalAlignment="Stretch"
                                                         Units="s,ms,us,ns" BaseUnit="s" Unit="s" Text="0.05"/>
                                     <Button Grid.Column="2" Content="−" Click="NudgeTimebaseMinus_Click" MinWidth="36" Width="36"/>
                                     <Button Grid.Column="3" Content="+" Click="NudgeTimebasePlus_Click" MinWidth="36" Width="36"/>
-                                    <Button Grid.Column="4" Content="设置" Click="SetTimebase_Click" MinWidth="{StaticResource W_ComboXs}"/>
+                                    <Button Grid.Column="4" Content="设置" Click="SetTimebase_Click"/>
                                     <CheckBox x:Name="FollowDgFreqCheck" Grid.Column="5" Content="跟随源"
                                               FontSize="12.5" Margin="10,0,0,0" VerticalAlignment="Center"
                                               ToolTip="勾选后，上方频率自动等于信号发生器频率（改 DG 频率会同步）"/>
@@ -251,7 +251,7 @@
                                         <ColumnDefinition Width="*"/>
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Text="模式" Style="{StaticResource Label}"/>
-                                    <ComboBox x:Name="AcqModeBox" Grid.Column="1" SelectedIndex="0" HorizontalAlignment="Stretch" MaxWidth="200">
+                                    <ComboBox x:Name="AcqModeBox" Grid.Column="1" SelectedIndex="0" HorizontalAlignment="Stretch">
                                         <ComboBoxItem Content="NORM"/><ComboBoxItem Content="HRES"/><ComboBoxItem Content="PEAK"/><ComboBoxItem Content="AVER"/>
                                     </ComboBox>
                                 </Grid>
@@ -262,11 +262,11 @@
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Text="深度" Style="{StaticResource Label}"/>
-                                    <ComboBox x:Name="MemoryDepthBox" Grid.Column="1" SelectedIndex="0" HorizontalAlignment="Stretch" MaxWidth="200" Margin="0,0,8,0">
+                                    <ComboBox x:Name="MemoryDepthBox" Grid.Column="1" SelectedIndex="0" HorizontalAlignment="Stretch" Margin="0,0,8,0">
                                         <ComboBoxItem Content="AUTO"/><ComboBoxItem Content="1k"/><ComboBoxItem Content="10k"/>
                                         <ComboBoxItem Content="100k"/><ComboBoxItem Content="1M"/><ComboBoxItem Content="10M"/><ComboBoxItem Content="25M"/>
                                     </ComboBox>
-                                    <Button Grid.Column="2" Content="应用采样" Click="ApplyAcquisition_Click" MinWidth="{StaticResource W_ComboSm}" Margin="0"/>
+                                    <Button Grid.Column="2" Content="应用采样" Click="ApplyAcquisition_Click" Margin="0"/>
                                 </Grid>
                                 <Grid Margin="0,8,0,0">
                                     <Grid.ColumnDefinitions>
@@ -276,7 +276,7 @@
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Text="平均" Style="{StaticResource Label}"/>
-                                    <TextBox x:Name="AcqAvgBox" Grid.Column="1" MinWidth="{StaticResource W_ComboXs}" MaxWidth="120" HorizontalAlignment="Stretch" Text="8"
+                                    <TextBox x:Name="AcqAvgBox" Grid.Column="1" HorizontalAlignment="Stretch" Text="8"
                                              ToolTip="平均次数（仅模式 = AVER 生效，:ACQuire:AVERages）"/>
                                     <Button Grid.Column="3" Content="读取" Click="ReadAcquisition_Click" MinWidth="60"/>
                                 </Grid>
@@ -313,12 +313,12 @@
                                         <ColumnDefinition Width="*"/>
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Text="模式" Style="{StaticResource Label}"/>
-                                    <ComboBox x:Name="CursorModeBox" Grid.Column="1" Width="92" SelectedIndex="0" Margin="0,0,12,0">
+                                    <ComboBox x:Name="CursorModeBox" Grid.Column="1" SelectedIndex="0" Margin="0,0,12,0">
                                         <ComboBoxItem Content="OFF"/><ComboBoxItem Content="MANual"/>
                                         <ComboBoxItem Content="TRACk"/><ComboBoxItem Content="XY"/><ComboBoxItem Content="MEASure"/>
                                     </ComboBox>
                                     <TextBlock Grid.Column="2" Text="类型" Style="{StaticResource Label}" Margin="0,0,6,0"/>
-                                    <ComboBox x:Name="CursorTypeBox" Grid.Column="3" Width="{StaticResource W_ComboSm}" SelectedIndex="0" HorizontalAlignment="Left">
+                                    <ComboBox x:Name="CursorTypeBox" Grid.Column="3" SelectedIndex="0" HorizontalAlignment="Left">
                                         <ComboBoxItem Content="TIME"/><ComboBoxItem Content="AMPL"/>
                                     </ComboBox>
                                 </Grid>
@@ -331,7 +331,7 @@
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Text="源" Style="{StaticResource Label}"/>
-                                    <ComboBox x:Name="CursorSourceBox" Grid.Column="1" Width="{StaticResource W_ComboSm}" SelectedIndex="0" Margin="0,0,12,0">
+                                    <ComboBox x:Name="CursorSourceBox" Grid.Column="1" SelectedIndex="0" Margin="0,0,12,0">
                                         <ComboBoxItem Content="CH1"/><ComboBoxItem Content="CH2"/><ComboBoxItem Content="CH3"/>
                                         <ComboBoxItem Content="CH4"/><ComboBoxItem Content="MATH1"/>
                                     </ComboBox>
@@ -343,13 +343,13 @@
 
                                 <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
                                     <TextBlock Text="A" Style="{StaticResource Label}" Width="16"/>
-                                    <TextBox x:Name="CurAXBox" Width="54" Text="300" ToolTip="A 光标水平位置（像素 0–999）"/>
-                                    <TextBox x:Name="CurAYBox" Width="54" Text="240" Margin="6,0,0,0" ToolTip="A 光标垂直位置（像素 0–479）"/>
+                                    <TextBox x:Name="CurAXBox" Text="300" ToolTip="A 光标水平位置（像素 0–999）"/>
+                                    <TextBox x:Name="CurAYBox" Text="240" Margin="6,0,0,0" ToolTip="A 光标垂直位置（像素 0–479）"/>
                                 </StackPanel>
                                 <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
                                     <TextBlock Text="B" Style="{StaticResource Label}" Width="16"/>
-                                    <TextBox x:Name="CurBXBox" Width="54" Text="700" ToolTip="B 光标水平位置（像素 0–999）"/>
-                                    <TextBox x:Name="CurBYBox" Width="54" Text="240" Margin="6,0,0,0" ToolTip="B 光标垂直位置（像素 0–479）"/>
+                                    <TextBox x:Name="CurBXBox" Text="700" ToolTip="B 光标水平位置（像素 0–999）"/>
+                                    <TextBox x:Name="CurBYBox" Text="240" Margin="6,0,0,0" ToolTip="B 光标垂直位置（像素 0–479）"/>
                                 </StackPanel>
 
                                 <TextBlock x:Name="CursorResultText" Style="{StaticResource Meta}" Margin="0,8,0,0"
@@ -389,15 +389,16 @@
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Text="源" Style="{StaticResource Label}"/>
-                                <ComboBox x:Name="TrigSourceBox" Grid.Column="1" Width="60" SelectedIndex="3">
+                                <ComboBox x:Name="TrigSourceBox" Grid.Column="1" SelectedIndex="3">
                                     <ComboBoxItem Content="CH1"/><ComboBoxItem Content="CH2"/><ComboBoxItem Content="CH3"/><ComboBoxItem Content="CH4"/>
                                 </ComboBox>
                                 <TextBlock Grid.Column="2" Text="边沿" Style="{StaticResource Label}" Margin="10,0,6,0"/>
-                                <ComboBox x:Name="TrigEdgeBox" Grid.Column="3" Width="60" SelectedIndex="0">
+                                <ComboBox x:Name="TrigEdgeBox" Grid.Column="3" SelectedIndex="0">
                                     <ComboBoxItem Content="POS"/><ComboBoxItem Content="NEG"/>
                                 </ComboBox>
                                 <TextBlock Grid.Column="4" Text="电平" Style="{StaticResource Label}" Margin="10,0,6,0"/>
-                                <ctrl:NumberUnitBox x:Name="TrigLevelBox" Grid.Column="5" Width="120"
+                                <ctrl:NumberUnitBox x:Name="TrigLevelBox" Grid.Column="5"
+                                                    AutoConvert="False"
                                                     Units="V,mV,uV" BaseUnit="V" Unit="V" Text="0.3658"
                                                     ToolTip="上升沿触发电平"/>
                                 <Button Grid.Column="6" Content="应用触发" Click="ApplyTrigger_Click"
@@ -453,7 +454,7 @@
                                                             Units="Hz,kHz" BaseUnit="Hz" Unit="Hz" Text="10"/>
 
                                         <TextBlock Grid.Column="2" Text="周期数" Style="{StaticResource Label}"/>
-                                        <TextBox x:Name="EspCycleBox" Grid.Column="3" Width="52" Text="1"
+                                        <TextBox x:Name="EspCycleBox" Grid.Column="3" Text="1"
                                                  Style="{StaticResource TinyBox}" Margin="4,0,10,0"/>
                                         <TextBlock Grid.Column="6" Text="间隔 ms（留空则用频率×周期）" Style="{StaticResource Meta}"/>                                        
                                         <CheckBox x:Name="EspFollowFreqCheck" Grid.Column="4" Content="跟随源" FontSize="12.5"
@@ -470,12 +471,12 @@
                                             <ColumnDefinition Width="Auto"/>
                                             <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
-                                        <ToggleButton x:Name="EspOutputToggle" Content="输出低电平" MinWidth="{StaticResource W_InputSm}" Height="{StaticResource H_FieldSm}"
+                                        <ToggleButton x:Name="EspOutputToggle" Content="输出低电平" Height="{StaticResource H_FieldSm}"
                                                       Checked="EspOutputToggled" Unchecked="EspOutputToggled"
                                                       ToolTip="切换 GPIO0：开=HIGH(命令 1)，关=LOW(命令 2)"/>
                                         <Button Grid.Column="1" Content="读电平" Click="TestEsp_Click" MinWidth="64" Margin="8,0,0,0"
                                                 ToolTip="发送 S 查询当前 GPIO0 电平"/>
-                                        <Button Grid.Column="2" Content="连按" Click="EspBurst_Click" MinWidth="{StaticResource W_ComboXs}" Margin="8,0,0,0"
+                                        <Button Grid.Column="2" Content="连按" Click="EspBurst_Click" Margin="8,0,0,0"
                                                 Style="{StaticResource PrimaryButton}" ToolTip="按下方参数发送一次 P 脉冲"/>
                                         <TextBlock Grid.Column="3" Text="等效间隔" Style="{StaticResource Label}" Margin="12,0,6,0"/>
                                         <TextBlock Grid.Column="4" x:Name="EspIntervalPreview" Text="100 ms" Style="{StaticResource Meta}"
@@ -490,7 +491,7 @@
                                             <ColumnDefinition Width="*"/>
                                         </Grid.ColumnDefinitions>
                                         <TextBlock Text="间隔覆盖" Style="{StaticResource Label}"/>
-                                        <TextBox x:Name="EspIntervalBox" Grid.Column="1" Width="{StaticResource W_InputSm}" Margin="4,0,10,0"
+                                        <TextBox x:Name="EspIntervalBox" Grid.Column="1" Margin="4,0,10,0"
                                                  Style="{StaticResource TinyBox}"
                                                  ToolTip="填了就忽略频率×周期，直接按这个毫秒数生成间隔"/>
                                         <TextBlock Grid.Column="2" x:Name="EspInfoText" Text="ESP 可选：未连接时手动复位"
@@ -564,7 +565,9 @@
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Text="信号源 VISA" Style="{StaticResource Label}"/>
-                                    <TextBox x:Name="DgResourceBox" Grid.Column="1"/>
+                                    <!-- 长文本输入（VISA 资源串约 40 字符）：同上，AutoWidth=Off + 下限 240 -->
+                                    <TextBox x:Name="DgResourceBox" Grid.Column="1"
+                                             ctrl:UiHelpers.AutoWidth="Off" MinWidth="{StaticResource W_CommandInput}"/>
                                     <StackPanel Grid.Column="2" Orientation="Horizontal" Margin="8,0,0,0">
                                         <Button Content="枚举" Click="DiscoverDg_Click" MinWidth="58"/>
                                         <Button Content="状态" Click="ReadDgStatus_Click" MinWidth="58" Margin="0"/>
@@ -664,7 +667,7 @@
                                         Click="ApplyPreset_Click" MinWidth="72"/>
                             </Grid>
                             <WrapPanel Margin="0,8,0,0">
-                                <Button Content="保存当前" ToolTip="用界面现有参数覆盖当前方案；编辑可增删测量项（最多 10 项）" Click="SavePresetCurrent_Click" MinWidth="{StaticResource W_ComboSm}" Margin="0,0,8,8"/>
+                                <Button Content="保存当前" ToolTip="用界面现有参数覆盖当前方案；编辑可增删测量项（最多 10 项）" Click="SavePresetCurrent_Click" Margin="0,0,8,8"/>
                                 <Button Content="新建" Click="NewPreset_Click" MinWidth="64" Margin="0,0,8,8"/>
                                 <Button Content="编辑" Click="EditPreset_Click" MinWidth="64" Margin="0,0,8,8"/>
                                 <Button Content="删除" Style="{StaticResource DangerOutlineButton}" Click="DeletePreset_Click" MinWidth="64"/>
@@ -716,6 +719,7 @@
                                                     Units="V,mV" BaseUnit="V" Unit="V" Text="1.0"/>
                                 <TextBlock Grid.Column="2" Text="偏置" Style="{StaticResource Label}"/>
                                 <ctrl:NumberUnitBox x:Name="GenOffsetBox" Grid.Column="3"
+                                                    AutoConvert="False"
                                                     Units="V,mV,uV" BaseUnit="V" Unit="V" Text="0"/>
                             </Grid>
                             <Grid Margin="0,8,0,0">
@@ -727,9 +731,11 @@
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Text="高" Style="{StaticResource Label}"/>
                                 <ctrl:NumberUnitBox x:Name="GenHighBox" Grid.Column="1" Margin="0,0,10,0"
+                                                    AutoConvert="False"
                                                     Units="V,mV,uV" BaseUnit="V" Unit="V" Text="0.5"/>
                                 <TextBlock Grid.Column="2" Text="低" Style="{StaticResource Label}"/>
                                 <ctrl:NumberUnitBox x:Name="GenLowBox" Grid.Column="3"
+                                                    AutoConvert="False"
                                                     Units="V,mV,uV" BaseUnit="V" Unit="V" Text="-0.5"/>
                             </Grid>
                             <TextBlock Text="Vpp/偏置 ↔ 高/低 自动换算 · 硬限 4 Vpp"
@@ -737,7 +743,7 @@
                             <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
                                 <Button Content="应用" Style="{StaticResource PrimaryButton}" Click="ApplyGenerator_Click" MinWidth="72"/>
                                 <Button x:Name="GenOutputButton" Content="开启输出" Style="{StaticResource GoodOutlineButton}"
-                                        Click="GenOutputButton_Click" MinWidth="{StaticResource W_ComboSm}" Margin="12,0,8,0"
+                                        Click="GenOutputButton_Click" Margin="12,0,8,0"
                                         ToolTip="按当前状态切换 :OUTP1:STAT ON/OFF"/>
                                 <Button Content="读取" Click="ReadDgStatus_Click" MinWidth="62" Margin="0"/>
                             </StackPanel>
@@ -773,10 +779,10 @@
                                 <ComboBox x:Name="MeasurePresetSelectBox" Grid.Column="1" Margin="0,0,8,0"
                                           ToolTip="测量项专用方案：一键切换整套测量项并读取"/>
                                 <Button Grid.Column="2" Content="应用并读" Style="{StaticResource PrimaryButton}"
-                                        Click="ApplyMeasureSet_Click" MinWidth="{StaticResource W_ComboSm}"/>
+                                        Click="ApplyMeasureSet_Click"/>
                             </Grid>
                             <WrapPanel Margin="0,8,0,0">
-                                <Button Content="存为方案" Click="SaveMeasureSetCurrent_Click" MinWidth="{StaticResource W_ComboSm}" Margin="0,0,8,0"/>
+                                <Button Content="存为方案" Click="SaveMeasureSetCurrent_Click" Margin="0,0,8,0"/>
                                 <Button Content="新建" Click="NewMeasureSet_Click" MinWidth="60" Margin="0,0,8,0"/>
                                 <Button Content="删除" Style="{StaticResource DangerOutlineButton}" Click="DeleteMeasureSet_Click" MinWidth="60" Margin="0"/>
                             </WrapPanel>
@@ -794,7 +800,7 @@
                                 <TextBlock x:Name="MeasureCountText" Grid.Column="1" Text="0 / 10"
                                            Style="{StaticResource Meta}" HorizontalAlignment="Right" Margin="0,0,8,0"/>
                                 <Button Grid.Column="2" Content="读取全部" Style="{StaticResource PrimaryButton}"
-                                        Click="ReadAllMeasures_Click" MinWidth="{StaticResource W_ComboSm}"/>
+                                        Click="ReadAllMeasures_Click"/>
                             </Grid>
                             <StackPanel x:Name="MeasureItemsPanel" Margin="0,8,0,0"/>
                             <TextBlock Style="{StaticResource Meta}" Margin="0,0,0,6"
@@ -809,8 +815,7 @@
                             <StackPanel Margin="0,12,0,0">
                                 <TextBlock Text="统计（覆盖全部已开测量项）" Style="{StaticResource Label}"/>
                                 <WrapPanel Margin="0,6,0,0">
-                                    <Button x:Name="StatToggleButton" Content="打开统计" Click="ApplyStatistics_Click"
-                                            MinWidth="{StaticResource W_ComboSm}" Margin="0,0,8,6"
+                                    <Button x:Name="StatToggleButton" Content="打开统计" Click="ApplyStatistics_Click" Margin="0,0,8,6"
                                             ToolTip="开/关双向切换：当前开着就关，关着就开"/>
                                     <Button Content="复位" Click="ResetStatistics_Click" MinWidth="52" Margin="0,0,8,6"
                                             ToolTip="清空历史数据（:MEASure:STATistic:RESet），统计保持开启"/>
@@ -830,7 +835,9 @@
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Text="SCPI" Style="{StaticResource Label}"/>
+                                <!-- 长文本输入（自由命令）：不参与"按字数定量"，靠 * 列撑满 + 布局下限 240 -->
                                 <TextBox x:Name="ScpiCommandBox" Grid.Column="1" Margin="0,0,8,0"
+                                         ctrl:UiHelpers.AutoWidth="Off" MinWidth="{StaticResource W_CommandInput}"
                                          FontFamily="Consolas, Microsoft YaHei UI" FontSize="12"
                                          KeyDown="ScpiCommandBox_KeyDown"
                                          ToolTip="任意示波器命令：以 ? 结尾会读回响应，否则直接下发并回读 :SYST:ERR?（命令会立即执行，慎用）"/>
@@ -849,10 +856,10 @@
                                     <ColumnDefinition Width="*"/>
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Text="DVM" Style="{StaticResource Label}"/>
-                                <ComboBox x:Name="DvmSourceBox" Grid.Column="1" Width="88" SelectedIndex="3" Margin="0,0,8,0">
+                                <ComboBox x:Name="DvmSourceBox" Grid.Column="1" SelectedIndex="3" Margin="0,0,8,0">
                                     <ComboBoxItem Content="CH1"/><ComboBoxItem Content="CH2"/><ComboBoxItem Content="CH3"/><ComboBoxItem Content="CH4"/>
                                 </ComboBox>
-                                <ComboBox x:Name="DvmModeBox" Grid.Column="2" Width="88" SelectedIndex="1">
+                                <ComboBox x:Name="DvmModeBox" Grid.Column="2" SelectedIndex="1">
                                     <ComboBoxItem Content="DC"/><ComboBoxItem Content="ACRMs"/><ComboBoxItem Content="DCRMs"/>
                                 </ComboBox>
                                 <Button Grid.Column="3" Content="读 DVM" Click="ReadDvm_Click" MinWidth="76" Margin="8,0,0,0"/>
@@ -863,7 +870,7 @@
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
-                                <ComboBox x:Name="CounterSourceBox" Width="88" SelectedIndex="2" Margin="0,0,8,0">
+                                <ComboBox x:Name="CounterSourceBox" SelectedIndex="2" Margin="0,0,8,0">
                                     <ComboBoxItem Content="CH1"/><ComboBoxItem Content="CH2"/><ComboBoxItem Content="CH3"/><ComboBoxItem Content="CH4"/>
                                 </ComboBox>
                                 <Button Grid.Column="1" Content="读频率" Click="ReadCounter_Click" MinWidth="76" HorizontalAlignment="Left" Margin="0"/>
@@ -898,7 +905,9 @@
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Text="目录" Style="{StaticResource Label}"/>
-                                <TextBox x:Name="SaveDirBox" Grid.Column="1" Margin="0,0,8,0"/>
+                                <!-- 路径类：不参与按字数定量，交给 * 列撑满，不设下限 -->
+                                <TextBox x:Name="SaveDirBox" Grid.Column="1" Margin="0,0,8,0"
+                                         ctrl:UiHelpers.AutoWidth="Off"/>
                                 <Button Grid.Column="2" Content="浏览" Click="BrowseSaveDir_Click" MinWidth="64" Margin="0"/>
                             </Grid>
                             <Grid Margin="0,8,0,0">
@@ -907,11 +916,12 @@
                                     <ColumnDefinition Width="*"/>
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Text="前缀" Style="{StaticResource Label}"/>
+                                <!-- 路径/前缀类：不参与按字数定量，交给 * 列撑满，不设下限 -->
                                 <TextBox x:Name="SavePrefixBox" Grid.Column="1" FontFamily="Consolas, Microsoft YaHei UI"
-                                         FontSize="12"/>
+                                         FontSize="12" ctrl:UiHelpers.AutoWidth="Off"/>
                             </Grid>
                             <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
-                                <Button Content="截图 + CSV" Click="SaveAll_Click" MinWidth="{StaticResource W_InputSm}"/>
+                                <Button Content="截图 + CSV" Click="SaveAll_Click"/>
                                 <Button Content="只截图" Click="SaveScreenshot_Click" MinWidth="72"/>
                                 <Button Content="波形" Click="ShowWaveform_Click" MinWidth="64"
                                         ToolTip="读取 CH1–CH4 波形并绘图预览（读取 1000 点/通道）"/>
@@ -948,7 +958,7 @@
                                 </Grid.ColumnDefinitions>
                                 <CheckBox x:Name="SelfCalAllowCheck" Content="允许" IsChecked="True"/>
                                 <TextBlock Grid.Column="1" Text="超时" Style="{StaticResource Label}" Margin="10,0,6,0" ToolTip="校准实测约 17 分钟；期间仪器不响应状态查询，完成以 TRIG:STAT 恢复响应为准"/>
-                                <ctrl:NumberUnitBox x:Name="SelfCalWaitBox" Grid.Column="2" Width="120"
+                                <ctrl:NumberUnitBox x:Name="SelfCalWaitBox" Grid.Column="2"
                                                     Units="min,s" BaseUnit="min" Unit="min" Text="30"/>
                                 <Button Grid.Column="4" Content="执行自校正" Style="{StaticResource WarnButton}"
                                         Click="SelfCal_Click" MinWidth="112" Margin="0"/>

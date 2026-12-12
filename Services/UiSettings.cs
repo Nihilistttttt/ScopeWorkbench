@@ -4,17 +4,14 @@ using System.IO;
 namespace ScopeWorkbench.Services;
 
 /// <summary>可调的 UI 参数（用于「界面参数微调」页），持久化到 ui-settings.json。</summary>
+/// <remarks>
+/// B1 起「宽度模式」组全部退役：宽度改由 <c>Controls/TextMetrics.cs</c> 按文字实测，
+/// 不再允许"固定统一宽度 / 最长选项+额外内边距 / 最小最大宽度"这些与"禁硬编码"冲突的开关。
+/// 旧 ui-settings.json 里的这些键仍会被反序列化忽略（不会报错），无需手工清理。
+/// </remarks>
 public sealed class UiSettings
 {
     // ---- 下拉框 ----
-    /// <summary>宽度模式：Longest=按最长选项 / Fixed=固定统一宽 / Off=不自动。 </summary>
-    public string ComboWidthMode { get; set; } = "Longest";
-    /// <summary>在最长选项宽度上额外加的左右内边距(px)。</summary>
-    public double ComboExtraPadding { get; set; } = 14;
-    public double ComboMinWidth { get; set; } = 56;
-    /// <summary>最大宽度(px)，0 表示不限制。</summary>
-    public double ComboMaxWidth { get; set; } = 0;
-    public double ComboFixedWidth { get; set; } = 120;
     /// <summary>下拉选中文字对齐：Left/Center/Right。</summary>
     public string ComboTextAlign { get; set; } = "Center";
     public double ComboFontSize { get; set; } = 13;

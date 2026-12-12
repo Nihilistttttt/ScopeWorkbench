@@ -20,6 +20,16 @@ public partial class SignalGeneratorWindow : Window
     {
         InitializeComponent();
         _dg = dg;
+
+        // B2：与主窗口同一套钳位（这个窗口也是直连 DG 的入口，必须一起挡住）。
+        //   Vpp   : [0.001, 4.0]  偏置 : ±(5 − Vpp/2)，随幅度动态收窄
+        // 注意：幅度用了 V/mV 两档，切单位时 NumberUnitBox 自己会立刻重跑一次钳位。
+        AmpBox.Minimum = 0.001;
+        AmpBox.Maximum = DgController.MaxVpp;
+        ApplyOffsetRange(D(AmpBox, 1));
+        AmpBox.TextChanged += (_, _) => ApplyOffsetRange(D(AmpBox, 1));
+        AmpBox.UnitChanged += (_, _) => ApplyOffsetRange(D(AmpBox, 1));
+
         UpdateTopStatus();
         Loaded += (_, _) =>
         {
@@ -53,8 +63,20 @@ public partial class SignalGeneratorWindow : Window
 
     private static double D(NumberUnitBox box, double fallback = 0)
     {
-        var v = box.Value(fallback);
+        var v = box.BaseValue();
         return double.IsNaN(v) ? fallback : v;
+    }
+
+    /// <summary>
+    /// B2：偏置允许范围 = ±(5 − Vpp/2)。幅度变大 → 上限自动收窄，越界值会被 NumberUnitBox 夹住并标红。
+    /// </summary>
+    /// <param name="vpp">当前幅度（基准单位 V）。</param>
+    private void ApplyOffsetRange(double vpp)
+    {
+        double v = double.IsNaN(vpp) ? 1.0 : Math.Clamp(vpp, 0.001, DgController.MaxVpp);
+        double limit = Math.Max(0.001, 5.0 - v / 2.0);
+        OffsetBox.Minimum = -limit;
+        OffsetBox.Maximum = limit;
     }
 
     private static string ComboText(ComboBox box) =>

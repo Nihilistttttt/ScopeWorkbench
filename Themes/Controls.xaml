@@ -112,7 +112,19 @@
                                 BorderBrush="{TemplateBinding BorderBrush}"
                                 BorderThickness="{TemplateBinding BorderThickness}"
                                 CornerRadius="6">
-                            <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}"
+                            <!--
+                                B1 修的两处模板 bug（未改任何颜色 / 字号 / 边框 / 圆角 / 尺寸令牌）：
+                                1) 原来这行是 Margin="{TemplateBinding Padding}"。WPF 的 TextBox 已经把
+                                   Padding 下发给了 PART_ContentHost（ScrollViewer 自己的模板还会再用一次），
+                                   再叠一层 Margin 等于 10px 内边距被应用两次 → 文字区右侧永久少 20px，
+                                   表现就是"末尾字符被裁 + 文字看起来偏左"。去掉这一层后内边距仍由
+                                   TextBox.Padding 生效，视觉内边距不变（只是不再重复扣）。
+                                2) VerticalScrollBarVisibility 默认会给滚动条留槽，明确 Disabled 避免额外占宽。
+                                改完后"5 个字符"的输入框实测正好 64（8 的倍数），且不再截断。
+                            -->
+                            <ScrollViewer x:Name="PART_ContentHost"
+                                          VerticalScrollBarVisibility="Disabled"
+                                          HorizontalScrollBarVisibility="Disabled"
                                           VerticalAlignment="Center"/>
                         </Border>
                         <ControlTemplate.Triggers>

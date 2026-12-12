@@ -79,12 +79,24 @@ public partial class MainWindow : Window
         // DG：Vpp/偏置 与 高/低电平双向联动，任意一侧改动都同步另一侧。
         GenVppBox.TextChanged += (_, _) => DgLinkFromVppOffset();
         GenOffsetBox.TextChanged += (_, _) => DgLinkFromVppOffset();
-        GenHighBox.TextChanged += (_, _) => DgLinkFromHighLow();
-        GenLowBox.TextChanged += (_, _) => DgLinkFromHighLow();
+        GenHighBox.TextChanged += (_, _) => DgLinkFromHighLow(GenHighBox);
+        GenLowBox.TextChanged += (_, _) => DgLinkFromHighLow(GenLowBox);
         GenVppBox.UnitChanged += (_, _) => DgLinkFromVppOffset();
         GenOffsetBox.UnitChanged += (_, _) => DgLinkFromVppOffset();
-        GenHighBox.UnitChanged += (_, _) => DgLinkFromHighLow();
-        GenLowBox.UnitChanged += (_, _) => DgLinkFromHighLow();
+        GenHighBox.UnitChanged += (_, _) => DgLinkFromHighLow(GenHighBox);
+        GenLowBox.UnitChanged += (_, _) => DgLinkFromHighLow(GenLowBox);
+
+        // B2：信号源电压框钳位（防止输出过大）。UI 层先夹住，DgController 里的抛异常只作最后防线。
+        //   Vpp      : [0.001, 4.0]（DgController.MaxVpp）
+        //   偏置     : ±(5 − Vpp/2)，随 Vpp 动态收窄
+        //   高/低电平: ±5，且必须 高 > 低、高−低 ≤ 4（双值约束在 DgLinkFromHighLow 里二次夹取）
+        GenVppBox.Minimum = 0.001;
+        GenVppBox.Maximum = DgController.MaxVpp;
+        GenHighBox.Minimum = -5;
+        GenHighBox.Maximum = 5;
+        GenLowBox.Minimum = -5;
+        GenLowBox.Maximum = 5;
+        ApplyDgOffsetRange(D(GenVppBox, 1));
 
         // 时基频率 / ESP 频率都可选跟随信号源频率。
         GenFreqBox.TextChanged += (_, _) => { SyncFollowFreq(); SyncEspFollowFreq(); };
@@ -1119,8 +1131,9 @@ public partial class MainWindow : Window
     private static NumberUnitBox MakeNum(string text) => new()
     {
         Units = "V,mV,uV", BaseUnit = "V", Unit = "V", Text = text,
-        NumberWidth = UiTokens.D("N_NumberW", 64),
-        UnitWidth = UiTokens.D("N_UnitW", 52),
+        // B2：通道「垂直 / 偏移」关掉自动换算——手调电压时单位被悄悄改掉会让人误判刻度。
+        AutoConvert = false,
+        // B1：不再给 NumberWidth / UnitWidth —— 0 = 按内容实测（数字区 max(64,5字)，单位区最长单位）。
         FieldHeight = UiTokens.D("H_FieldSm", 30),
         HorizontalAlignment = HorizontalAlignment.Left,
         VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0)
@@ -1141,12 +1154,25 @@ public partial class MainWindow : Window
 
     // 参数组：左侧标签 + 右侧控件（控件按自身内容/最长项宽度，不拉伸）。
     // 让控件在自己的星号列里横向拉伸：清掉固定宽度，用 MaxWidth 兜住，避免又回到「输入框太宽」。
-    private static void StretchCtl(FrameworkElement c, double maxWidth)
+    /// <summary>
+    /// 让控件在星号列里铺满，但宽度封顶在"内容宽度"（B1：不再传硬编码上限）。
+    /// </summary>
+    /// <param name="c">目标控件。</param>
+    private static void StretchCtl(FrameworkElement c)
     {
         c.HorizontalAlignment = HorizontalAlignment.Stretch;
         c.ClearValue(FrameworkElement.WidthProperty);
-        c.MinWidth = 84;
-        c.MaxWidth = maxWidth;
+        c.MinWidth = 0;
+
+        double natural = c switch
+        {
+            NumberUnitBox nub => nub.ContentWidth(),
+            ComboBox cb => TextMetrics.ComboWidth(cb),
+            TextBox tb => TextMetrics.InputWidth(TextMetrics.InputChars, tb),
+            _ => double.NaN,
+        };
+        if (double.IsNaN(natural)) c.ClearValue(FrameworkElement.MaxWidthProperty);
+        else c.MaxWidth = natural;
     }
 
     private static Grid MakeField(string label, FrameworkElement ctl)
@@ -1168,8 +1194,12 @@ public partial class MainWindow : Window
 
     private static FrameworkElement MakeName(string text, string colorHex, string textHex)
     {
-        // 名称统一固定宽度，文本水平居中；颜色条贴最左作通道标识。
-        var g = new Grid { Width = 72, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
+        // B1：名称列宽按实际文字实测（CH1..MATH1 宽度不同就不同宽），不再固定 72。
+        double nameWidth = TextMetrics.Ceil8(
+            TextMetrics.TextWidth(text, new Typeface(new FontFamily("Segoe UI, Microsoft YaHei UI"),
+                FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal), 13, 1.0)
+            + 3 /* 色条 */ + 16 /* 色条左右留白 */);
+        var g = new Grid { Width = nameWidth, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
         g.Children.Add(new Border
         {
             Width = 3, Height = 18, CornerRadius = new CornerRadius(2),
@@ -1179,6 +1209,7 @@ public partial class MainWindow : Window
         g.Children.Add(new TextBlock
         {
             Text = text, FontSize = 13, FontWeight = FontWeights.SemiBold,
+            Margin = new Thickness(10, 0, 6, 0),   // 给左侧色条让位，文字才不会压在色条上
             HorizontalAlignment = HorizontalAlignment.Center, TextAlignment = TextAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
             Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString(textHex))
@@ -1232,26 +1263,26 @@ public partial class MainWindow : Window
         Grid.SetColumn(en, 1); grid.Children.Add(en);
 
         var sc = MakeNum("0.2");
-        StretchCtl(sc, UiTokens.D("W_RowNumber", 132));
+        StretchCtl(sc);
         var fSc = MakeField("垂直", sc); Grid.SetColumn(fSc, 2); grid.Children.Add(fSc);
 
         var of = MakeNum("0");
-        StretchCtl(of, UiTokens.D("W_RowNumber", 132));
+        StretchCtl(of);
         var fOf = MakeField("偏移", of); Grid.SetColumn(fOf, 3); grid.Children.Add(fOf);
 
         var inv = new CheckBox { Content = "反相", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
         Grid.SetColumn(inv, 4); grid.Children.Add(inv);
 
         var bw = MakeCombo("OFF", "20M", "100M", "200M"); bw.SelectedIndex = 2;
-        StretchCtl(bw, UiTokens.D("W_RowCombo", 118));
+        StretchCtl(bw);
         var fBw = MakeField("带宽", bw); Grid.SetColumn(fBw, 5); grid.Children.Add(fBw);
 
         var coup = MakeCombo("DC", "AC", "GND");
-        StretchCtl(coup, UiTokens.D("W_ComboMd", 104));
+        StretchCtl(coup);
         var fCoup = MakeField("耦合", coup); Grid.SetColumn(fCoup, 6); grid.Children.Add(fCoup);
 
         var probe = MakeCombo("1X", "10X", "100X");
-        StretchCtl(probe, UiTokens.D("W_ComboMd", 104));
+        StretchCtl(probe);
         var fProbe = MakeField("探头", probe); Grid.SetColumn(fProbe, 7); grid.Children.Add(fProbe);
 
         var (chip, dot, status) = MakeChip();
@@ -1301,11 +1332,11 @@ public partial class MainWindow : Window
         Grid.SetColumn(en, 1); grid.Children.Add(en);
 
         var sc = MakeNum("0.2");
-        StretchCtl(sc, UiTokens.D("W_RowNumber", 132));
+        StretchCtl(sc);
         var fSc = MakeField("垂直", sc); Grid.SetColumn(fSc, 2); grid.Children.Add(fSc);
 
         var of = MakeNum("0");
-        StretchCtl(of, UiTokens.D("W_RowNumber", 132));
+        StretchCtl(of);
         var fOf = MakeField("偏移", of); Grid.SetColumn(fOf, 3); grid.Children.Add(fOf);
 
         var inv = new CheckBox { Content = "反相", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0), ToolTip = "运算结果反相（对 FFT 无效）" };
@@ -1314,7 +1345,7 @@ public partial class MainWindow : Window
         var sa = MakeCombo("CH1", "CH2", "CH3", "CH4"); sa.SelectedIndex = 0;
         var fA = MakeField("源A", sa); Grid.SetColumn(fA, 5); grid.Children.Add(fA);
 
-        var op = MakeCombo("+", "−", "×", "÷"); op.MinWidth = 48;
+        var op = MakeCombo("+", "−", "×", "÷");
         var fOp = MakeField("运算", op); Grid.SetColumn(fOp, 6); grid.Children.Add(fOp);
 
         var sb = MakeCombo("CH1", "CH2", "CH3", "CH4"); sb.SelectedIndex = 1;
@@ -2160,6 +2191,54 @@ public partial class MainWindow : Window
     private static void LinkSet(NumberUnitBox box, double baseValue)
         => box.SetBaseValue(baseValue, silent: true, preferredUnit: box.Unit);
 
+    /// <summary>
+    /// B2：偏置的允许范围 = ±(5 − Vpp/2)。Vpp 变大 → 偏置上限自动收窄（越界会被 NumberUnitBox 夹住并标红）。
+    /// </summary>
+    /// <param name="vpp">当前 Vpp（基准单位 V）。</param>
+    private void ApplyDgOffsetRange(double vpp)
+    {
+        double v = double.IsNaN(vpp) ? 1.0 : Math.Clamp(vpp, 0.001, DgController.MaxVpp);
+        double limit = Math.Max(0.001, 5.0 - v / 2.0);
+        GenOffsetBox.Minimum = -limit;
+        GenOffsetBox.Maximum = limit;
+    }
+
+    /// <summary>
+    /// B2 双值约束：<c>高 &gt; 低</c> 且 <c>高 − 低 ≤ MaxVpp</c>。
+    /// 只夹"被动"的那个框（改高就压低、压不动才夹高），避免两个框同时跳。
+    /// </summary>
+    /// <param name="high">高电平（基准单位 V），会被就地修正。</param>
+    /// <param name="low">低电平（基准单位 V），会被就地修正。</param>
+    /// <param name="edited">用户正在编辑的框，决定谁是"被动"。</param>
+    private void EnforceHighLow(ref double high, ref double low, NumberUnitBox? edited)
+    {
+        const double MinGap = 0.01;      // 高必须比低至少高 10 mV
+        high = Math.Clamp(high, -5, 5);
+        low = Math.Clamp(low, -5, 5);
+
+        if (ReferenceEquals(edited, GenLowBox))
+        {
+            // 编辑"低" → 先抬"高"；抬到 +5 还不够就把"低"往下压
+            if (high - low < MinGap) high = low + MinGap;
+            if (high - low > DgController.MaxVpp) high = low + DgController.MaxVpp;
+            if (high > 5) high = 5;
+            if (high - low > DgController.MaxVpp) low = high - DgController.MaxVpp;
+            if (high - low < MinGap) low = high - MinGap;
+        }
+        else
+        {
+            // 编辑"高"（默认）→ 先压"低"
+            if (high - low < MinGap) low = high - MinGap;
+            if (high - low > DgController.MaxVpp) low = high - DgController.MaxVpp;
+            if (low < -5) low = -5;
+            if (high - low > DgController.MaxVpp) high = low + DgController.MaxVpp;
+            if (high - low < MinGap) high = low + MinGap;
+        }
+
+        low = Math.Clamp(low, -5, 5);
+        high = Math.Clamp(high, -5, 5);
+    }
+
     // Vpp/偏置 → 高/低电平：high = off + vpp/2, low = off - vpp/2
     private void DgLinkFromVppOffset()
     {
@@ -2167,24 +2246,35 @@ public partial class MainWindow : Window
         _dgLinking = true;
         try
         {
-            var vpp = Math.Min(DgController.MaxVpp, Math.Max(0, D(GenVppBox, 1)));
-            var off = D(GenOffsetBox, 0);
-            LinkSet(GenHighBox, off + vpp / 2.0);
-            LinkSet(GenLowBox, off - vpp / 2.0);
+            var vpp = Math.Clamp(D(GenVppBox, 1), 0.001, DgController.MaxVpp);
+            ApplyDgOffsetRange(vpp);                       // 先收窄偏置范围（越界会自动夹 + 标红）
+            var off = Math.Clamp(D(GenOffsetBox, 0), -5, 5);
+            double high = off + vpp / 2.0;
+            double low = off - vpp / 2.0;
+            EnforceHighLow(ref high, ref low, null);       // 由 Vpp/偏置派生 → 默认夹"低"
+            LinkSet(GenHighBox, high);
+            LinkSet(GenLowBox, low);
         }
         finally { _dgLinking = false; }
     }
 
     // 高/低电平 → Vpp/偏置：vpp = high - low, off = (high + low)/2
-    private void DgLinkFromHighLow()
+    private void DgLinkFromHighLow(NumberUnitBox? edited = null)
     {
         if (_dgLinking) return;
         _dgLinking = true;
         try
         {
-            var high = D(GenHighBox, 0.5);
-            var low = D(GenLowBox, -0.5);
-            LinkSet(GenVppBox, Math.Min(DgController.MaxVpp, Math.Max(0, high - low)));
+            double high = D(GenHighBox, 0.5);
+            double low = D(GenLowBox, -0.5);
+            EnforceHighLow(ref high, ref low, edited);
+            // 夹取结果回写（静默，避免再次触发联动）
+            if (Math.Abs(high - D(GenHighBox, high)) > 1e-12) LinkSet(GenHighBox, high);
+            if (Math.Abs(low - D(GenLowBox, low)) > 1e-12) LinkSet(GenLowBox, low);
+
+            var vpp = Math.Clamp(high - low, 0.001, DgController.MaxVpp);
+            ApplyDgOffsetRange(vpp);
+            LinkSet(GenVppBox, vpp);
             LinkSet(GenOffsetBox, (high + low) / 2.0);
         }
         finally { _dgLinking = false; }
@@ -3022,17 +3112,19 @@ public partial class MainWindow : Window
         }
         item.SelectedIndex = idx;
 
-        var src = new ComboBox { Width = 84, Height = 30, Margin = new Thickness(8, 0, 0, 0) };
+        var src = new ComboBox { Height = 30, Margin = new Thickness(8, 0, 0, 0) };
         foreach (var s in new[] { "CH1", "CH2", "CH3", "CH4", "MATH1" })
             src.Items.Add(new ComboBoxItem { Content = s });
         SetComboText(src, SourceDisplay(seed?.Source));
         UiHelpers.AutoSizeCombo(item);
         UiHelpers.AutoSizeCombo(src);
 
+        // B1：测量值列宽 = 输入框同口径（5 字实测），不再写死 118。
+        double valWidth = TextMetrics.InputWidth(TextMetrics.InputChars);
         var val = new TextBlock
         {
             Text = "—",
-            Width = UiTokens.D("W_MeasureValue", 118),
+            Width = valWidth,
             TextAlignment = TextAlignment.Right,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(8, 0, 8, 0),
@@ -3069,7 +3161,7 @@ public partial class MainWindow : Window
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(UiTokens.D("W_MeasureValue", 118)) });
+        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(valWidth) });
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -3437,10 +3529,10 @@ public partial class MainWindow : Window
                 var scope = RequireScope();
                 // SW-14: 控件里是分钟（Units="min"），这里按分钟取值，再显式换算成 TimeSpan；
                 // 别再出现"控件 30、字段 60、远程按秒"三套口径里的偏差。
-                // P2-F5: 用 NumberUnitBox.Value()（返回**基准单位**=分钟）而不是 int.TryParse(Text)：
+                // P2-F5: 用 NumberUnitBox.BaseValue()（返回**基准单位**=分钟，B2 起 Value 改为依赖属性）而不是 int.TryParse(Text)：
                 // 用户把单位切到 s 输入 90 时 Text 是 "1.5"，整数解析会失败并静默回落到 30 分钟。
                 // 规则按定稿：ceil 后夹到 1..600；不再有 Math.Max(5,…) 硬下限（写 1 就是 1）。
-                var maxMinutes = (int)Math.Clamp(Math.Ceiling(SelfCalWaitBox.Value(_settings.SelfCalTimeoutMinutes)), 1, 600);
+                var maxMinutes = (int)Math.Clamp(Math.Ceiling(SelfCalWaitBox.BaseValue()), 1, 600);
                 // SW-14: 把用户改过的分钟数回写并落盘，否则"改 45 分钟 → 执行一次 → 重开又是 30"。
                 if (_settings.SelfCalTimeoutMinutes != maxMinutes)
                 {

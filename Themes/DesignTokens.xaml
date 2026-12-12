@@ -5,8 +5,8 @@
     <!--
       设计令牌（唯一数值来源）。改界面只改这里：
       · 间距一律用 Space*（8pt 栅格：4/6/8/12/16）
-      · 控件高度 H_*，宽度 W_*，圆角 R_*，字号 F_*
-      · NumberUnitBox 用 N_NumberW / N_UnitW / N_Height 控制数字区与单位区
+      · 控件高度 H_*，圆角 R_*，字号 F_*
+      · **不放宽度**：输入框/选择框宽度由 Controls/TextMetrics.cs 按文字实测得出（B1 起禁硬编码）
     -->
 
     <!-- 间距 -->
@@ -35,29 +35,24 @@
     <sys:Double x:Key="H_FieldSm">30</sys:Double>
     <sys:Double x:Key="H_Button">34</sys:Double>
 
-    <!-- 控件宽度 -->
-    <sys:Double x:Key="W_ComboXs">63</sys:Double>
-    <sys:Double x:Key="W_ComboSm">63</sys:Double>
-    <sys:Double x:Key="W_ComboMd">78</sys:Double>
-    <sys:Double x:Key="W_ComboLg">112</sys:Double>
-    <sys:Double x:Key="W_InputSm">48</sys:Double>
-    <sys:Double x:Key="W_InputMd">58</sys:Double>
-    <sys:Double x:Key="W_InputLg">105</sys:Double>
-    <sys:Double x:Key="W_BatchInput">60</sys:Double>
+    <!--
+        控件宽度 → B1 已全部删除。
+        「禁止硬编码宽度」：输入框/选择框的宽度一律由 Controls/TextMetrics.cs 按文字实测计算
+        （输入框 ≥5 字、选择框 = 最长选项），代码与 XAML 里都不再保留派生宽度令牌。
+        下面只剩**与文字无关**的尺寸：图标类按钮/把手，以及"长文本输入框的布局下限"。
+    -->
 
-    <!-- NumberUnitBox 组成宽度 -->
-    <sys:Double x:Key="N_NumberW">64</sys:Double>
-    <sys:Double x:Key="N_UnitW">26</sys:Double>
-    <sys:Double x:Key="N_UnitMinW">20</sys:Double>
-    <sys:Double x:Key="N_Height">16</sys:Double>
-
-    <!-- 通道行 / 测量行 -->
-    <sys:Double x:Key="W_RowNumber">132</sys:Double>
-    <sys:Double x:Key="W_RowCombo">118</sys:Double>
-    <sys:Double x:Key="W_MeasureValue">118</sys:Double>
+    <!-- 图标类尺寸（非文字派生） -->
     <sys:Double x:Key="W_MeasureBtn">30</sys:Double>
     <sys:Double x:Key="W_MeasureMove">26</sys:Double>
     <sys:Double x:Key="W_MeasureGrip">18</sys:Double>
+
+    <!--
+        长文本输入框（SCPI 命令、VISA 资源串、方案名称）的最小布局下限。
+        语义上不是"按字数定量"，而是"至少能看见几条命令"——删掉所有文字依然成立，故留在令牌里。
+        长文本输入框统一：UiHelpers.AutoWidth="Off" + HorizontalAlignment="Stretch" + MinWidth=本值。
+    -->
+    <sys:Double x:Key="W_CommandInput">240</sys:Double>
 
     <!-- 字号 -->
     <sys:Double x:Key="F_Caption">12</sys:Double>

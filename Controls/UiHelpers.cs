@@ -1,87 +1,231 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.Globalization;
+using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using ScopeWorkbench.Services;
 
-namespace ScopeWorkbench.Controls
+namespace ScopeWorkbench.Controls;
+
+/// <summary>
+/// 统一应用「按文字实测定宽 + 文字居中」等界面参数。宽度一律交给 <see cref="TextMetrics"/>，不允许硬编码。
+/// </summary>
+/// <remarks>
+/// 规范要点：
+/// <list type="bullet">
+///   <item>选择框宽度 = 最长选项实测宽 + Chrome（随内容变化，「上升沿 POS」比「POS」宽）；</item>
+///   <item>输入框宽度 = 至少 5 个字符宽；当前文本更长时按文本撑开，保证不截断（IP、路径等）；</item>
+///   <item>显式 <c>Width</c> 默认被覆盖（新规范禁硬编码）；个别必须固定宽度的控件用
+///   <c>UiHelpers.AutoWidth="Off"</c> 附加属性豁免；</item>
+///   <item><see cref="HorizontalAlignment.Stretch"/> 的控件不再放弃定宽（旧 bug：直接 return，宽度退回硬编码），
+///   改为用 <see cref="FrameworkElement.MaxWidth"/> 卡住"内容宽度"，既能在星号列里拉伸铺满，又不会被拉成一大条。</item>
+/// </list>
+/// </remarks>
+public static class UiHelpers
 {
-    /// <summary>统一应用「下拉按最长选项定宽 + 输入/选择文字居中」等 UI 参数。</summary>
-    public static class UiHelpers
+    /// <summary>输入框定宽的三档分类：默认按内容，长文本/路径类退出自动定宽。</summary>
+    public enum AutoWidthMode
     {
-        public static void ApplyCenteringAndComboWidths(DependencyObject root) => ApplyTo(root, UiSettings.Load());
+        /// <summary>默认：按内容实测（输入框 ≥5 字、选择框 = 最长选项）。</summary>
+        On = 0,
 
-        public static void ApplyTo(DependencyObject root, UiSettings s)
+        /// <summary>退出自动定宽：宽度交给 XAML 的 <c>MinWidth</c> / <c>*</c> 列决定（自由文本、路径）。</summary>
+        Off = 1,
+    }
+
+    /// <summary>
+    /// 附加属性：是否自动按内容定宽（默认 <see cref="AutoWidthMode.On"/>）。
+    /// 自由文本（SCPI 命令、路径、名称）设 <c>UiHelpers.AutoWidth="Off"</c>，
+    /// 再配 <c>HorizontalAlignment="Stretch"</c>（+ 长文本给 <c>MinWidth</c>）表达"长文本/路径"两档。
+    /// </summary>
+    public static readonly DependencyProperty AutoWidthProperty = DependencyProperty.RegisterAttached(
+        "AutoWidth", typeof(AutoWidthMode), typeof(UiHelpers), new PropertyMetadata(AutoWidthMode.On));
+
+    /// <summary>内部标记：是否已挂过重算钩子（避免重复订阅泄漏）。</summary>
+    private static readonly DependencyProperty HookedProperty = DependencyProperty.RegisterAttached(
+        "Hooked", typeof(bool), typeof(UiHelpers), new PropertyMetadata(false));
+
+    /// <summary>附加属性写入口。</summary>
+    public static void SetAutoWidth(DependencyObject element, AutoWidthMode mode) => element.SetValue(AutoWidthProperty, mode);
+
+    /// <summary>附加属性读入口（分类）。</summary>
+    public static AutoWidthMode GetAutoWidthMode(DependencyObject element) => (AutoWidthMode)element.GetValue(AutoWidthProperty);
+
+    /// <summary>该控件是否参与自动定宽。</summary>
+    public static bool GetAutoWidth(DependencyObject element) => GetAutoWidthMode(element) == AutoWidthMode.On;
+
+    /// <summary>对整棵可视树应用当前保存的界面参数。</summary>
+    public static void ApplyCenteringAndComboWidths(DependencyObject root) => ApplyTo(root, UiSettings.Load());
+
+    /// <summary>
+    /// 对整棵可视树应用界面参数：下拉框字号/高度/对齐 + 定宽，输入框字号/对齐 + 定宽。
+    /// <see cref="NumberUnitBox"/> 内部的 TextBox/ComboBox 跳过（宽度由它自己的 MeasureOverride 决定）。
+    /// </summary>
+    /// <param name="root">根元素，null 时直接返回。</param>
+    /// <param name="s">界面参数，null 时直接返回。</param>
+    public static void ApplyTo(DependencyObject root, UiSettings s)
+    {
+        if (root == null || s == null) return;
+
+        foreach (var cb in FindVisualChildren<ComboBox>(root))
         {
-            if (root == null || s == null) return;
-            foreach (var cb in FindVisualChildren<ComboBox>(root)) AutoSizeCombo(cb, s);
-            foreach (var tb in FindVisualChildren<TextBox>(root))
-            {
-                tb.FontSize = s.InputFontSize;
-                if (!tb.AcceptsReturn) tb.TextAlignment = ToTextAlign(s.InputTextAlign);
-            }
+            if (HasNumberUnitBoxAncestor(cb)) continue;
+            AutoSizeCombo(cb, s);
         }
 
-        public static void AutoSizeCombo(ComboBox cb) => AutoSizeCombo(cb, UiSettings.Load());
-
-        public static void AutoSizeCombo(ComboBox cb, UiSettings s)
+        foreach (var tb in FindVisualChildren<TextBox>(root))
         {
-            // 通道表里用星号列 + 拉伸排布的下拉框，宽度交给布局，不再按最长项定死。
-            if (cb.HorizontalAlignment == HorizontalAlignment.Stretch) return;
-            if (cb == null || s == null) return;
-            // 外观项（字号/高度/对齐）总是应用
-            cb.FontSize = s.ComboFontSize;
-            if (s.ComboHeight > 0) cb.Height = s.ComboHeight;
-            cb.HorizontalContentAlignment = ToHAlign(s.ComboTextAlign);
-
-            if (s.ComboWidthMode == "Off") return;
-            if (s.ComboWidthMode == "Fixed")
-            {
-                double fw = Math.Max(s.ComboMinWidth, s.ComboFixedWidth);
-                if (s.ComboMaxWidth > 0 && fw > s.ComboMaxWidth) fw = s.ComboMaxWidth;
-                cb.Width = fw;
-                cb.HorizontalAlignment = HorizontalAlignment.Left;
-                return;
-            }
-
-            double max = 0;
-            var tf = new Typeface(cb.FontFamily, cb.FontStyle, cb.FontWeight, cb.FontStretch);
-            double dpi = 1.0;
-            try { dpi = VisualTreeHelper.GetDpi(cb).PixelsPerDip; } catch { }
-            foreach (var item in cb.Items)
-            {
-                string text = item is ComboBoxItem ci ? (ci.Content?.ToString() ?? "") : (item?.ToString() ?? "");
-                if (text.Length == 0) continue;
-                var ft = new FormattedText(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
-                    tf, cb.FontSize, Brushes.Black, dpi);
-                if (ft.Width > max) max = ft.Width;
-            }
-            if (max <= 0) return;
-            double w = Math.Ceiling(max + s.ComboExtraPadding + 16);
-            if (w < s.ComboMinWidth) w = s.ComboMinWidth;
-            if (s.ComboMaxWidth > 0 && w > s.ComboMaxWidth) w = s.ComboMaxWidth;
-            cb.Width = w;
-            cb.HorizontalAlignment = HorizontalAlignment.Left;
+            if (HasNumberUnitBoxAncestor(tb)) continue;
+            tb.FontSize = s.InputFontSize;
+            if (!tb.AcceptsReturn) tb.TextAlignment = ToTextAlign(s.InputTextAlign);
+            AutoSizeInput(tb);
         }
+    }
 
-        private static TextAlignment ToTextAlign(string a) =>
-            a == "Left" ? TextAlignment.Left : a == "Right" ? TextAlignment.Right : TextAlignment.Center;
+    /// <summary>用默认参数重算某个下拉框宽度。</summary>
+    public static void AutoSizeCombo(ComboBox cb) => AutoSizeCombo(cb, UiSettings.Load());
 
-        private static HorizontalAlignment ToHAlign(string a) =>
-            a == "Left" ? HorizontalAlignment.Left : a == "Right" ? HorizontalAlignment.Right : HorizontalAlignment.Center;
+    /// <summary>
+    /// 应用外观参数并重算宽度。<see cref="HorizontalAlignment.Stretch"/> 时改写 <see cref="FrameworkElement.MaxWidth"/>，
+    /// 非拉伸时改写 <see cref="FrameworkElement.Width"/>；<c>AutoWidth="Off"</c> 时两者都不动。
+    /// </summary>
+    /// <param name="cb">目标下拉框。</param>
+    /// <param name="s">界面参数。</param>
+    public static void AutoSizeCombo(ComboBox cb, UiSettings s)
+    {
+        if (cb == null || s == null) return;
 
-        public static IEnumerable<T> FindVisualChildren<T>(DependencyObject root) where T : DependencyObject
+        // 外观项（字号/高度/对齐）总是应用：它们不涉及宽度。
+        cb.FontSize = s.ComboFontSize;
+        if (s.ComboHeight > 0) cb.Height = s.ComboHeight;
+        cb.HorizontalContentAlignment = ToHAlign(s.ComboTextAlign);
+
+        HookCombo(cb);
+        if (!GetAutoWidth(cb)) return;
+        ApplyComboWidth(cb);
+    }
+
+    /// <summary>按当前选项重算一个下拉框的宽度（不改外观）。</summary>
+    /// <param name="cb">目标下拉框。</param>
+    public static void ApplyComboWidth(ComboBox cb)
+    {
+        if (cb == null) return;
+        // 一律给 Width：即使 HorizontalAlignment=Stretch 也要有确定的内容宽，
+        // 否则在 Auto 列里会塌成几像素（旧实现"Stretch 直接 return"的另一种表现形式）。
+        // 需要"星号列里铺满"的行内控件由 StretchCtl 负责（它会 ClearValue(Width) 并给 MaxWidth）。
+        cb.Width = TextMetrics.ComboWidth(cb);
+    }
+
+    /// <summary>按当前文本重算一个输入框的宽度（不改外观）。</summary>
+    /// <param name="tb">目标输入框。</param>
+    public static void ApplyInputWidth(TextBox tb)
+    {
+        if (tb == null || tb.AcceptsReturn || tb.IsReadOnly) return; // 多行/只读（日志）不参与定宽
+        if (!GetAutoWidth(tb)) return;
+        tb.Width = MeasureInputWidth(tb);
+    }
+
+    /// <summary>
+    /// 算出某个输入框应有的宽度：至少 5 个字符宽，当前文本更长时按文本撑开，全部 ceil 到 8。
+    /// </summary>
+    /// <param name="tb">目标输入框。</param>
+    /// <returns>建议宽度（DIP）。</returns>
+    public static double MeasureInputWidth(TextBox tb)
+    {
+        if (tb == null) return TextMetrics.InputWidth(TextMetrics.InputChars);
+
+        double chrome = EffectiveInputChrome(tb);
+        double minContent = TextMetrics.InputWidth(TextMetrics.InputChars, tb) - TextMetrics.InputChrome;
+        double textContent = TextMetrics.TextWidth(tb.Text, TextMetrics.TypefaceOf(tb), tb.FontSize, TextMetrics.Dpi(tb));
+        double content = Math.Max(minContent, textContent);
+
+        // ceil 到 8；若上取整后仍然放不下（chrome 恰好吃掉余量），再上一个 8。
+        double width = TextMetrics.Ceil8(content + chrome);
+        if (width - chrome < content) width += TextMetrics.Grid;
+        return width;
+    }
+
+    /// <summary>
+    /// 输入框的"非文字"宽度：理论值 <see cref="TextMetrics.InputChrome"/> 与**实测值**取大者。
+    /// </summary>
+    /// <remarks>
+    /// 实测项：TextBox 模板里 <c>PART_ContentHost</c>（ScrollViewer）的可用视口比控件窄
+    /// （Padding 20 + 边框 2 之外，滚动视口还会再让出约 24px）。光按 Padding 算会算出"差 1~2 个字"的宽度，
+    /// 渲染时末尾字符被裁。这里直接问控件：<c>ActualWidth - ViewportWidth</c> 就是它真实的非文字占宽。
+    /// 布局前取不到时退化为理论值，Loaded 后会自动再校正一次。
+    /// </remarks>
+    private static double EffectiveInputChrome(TextBox tb)
+    {
+        if (tb.Template?.FindName("PART_ContentHost", tb) is ScrollViewer host
+            && host.ViewportWidth > 0 && tb.ActualWidth > 0)
         {
-            if (root == null) yield break;
-            int n = VisualTreeHelper.GetChildrenCount(root);
-            for (int i = 0; i < n; i++)
-            {
-                var child = VisualTreeHelper.GetChild(root, i);
-                if (child is T t) yield return t;
-                foreach (var d in FindVisualChildren<T>(child)) yield return d;
-            }
+            return Math.Max(TextMetrics.InputChrome, tb.ActualWidth - host.ViewportWidth);
+        }
+        return TextMetrics.InputChrome;
+    }
+
+    /// <summary>输入框定宽 + 文本变长后（失焦时）重算，避免长 IP/路径被截断。</summary>
+    private static void AutoSizeInput(TextBox tb)
+    {
+        if (tb == null || tb.AcceptsReturn || tb.IsReadOnly) return;
+        if (!GetAutoWidth(tb)) return;
+
+        ApplyInputWidth(tb);
+
+        if ((bool)tb.GetValue(HookedProperty)) return;
+        tb.SetValue(HookedProperty, true);
+        // 失焦（= 提交）时按最终文本再算一次；不在每次按键重算，避免打字时宽度抖动。
+        tb.LostFocus += (_, _) => ApplyInputWidth(tb);
+        tb.Loaded += (_, _) => ApplyInputWidth(tb);
+    }
+
+    /// <summary>给下拉框挂"内容变了就重算"的钩子：Loaded / 选项变化 / 字体变化。</summary>
+    private static void HookCombo(ComboBox cb)
+    {
+        if (cb == null || (bool)cb.GetValue(HookedProperty)) return;
+        cb.SetValue(HookedProperty, true);
+
+        cb.Loaded += (_, _) => ApplyComboWidth(cb);
+        cb.ItemContainerGenerator.ItemsChanged += (_, _) => ApplyComboWidth(cb);
+
+        // 字号/字体变化（含「界面参数」里改字号）也要重算，否则文字会被裁掉。
+        foreach (DependencyProperty prop in new[] { Control.FontSizeProperty, Control.FontFamilyProperty })
+        {
+            var dpd = DependencyPropertyDescriptor.FromProperty(prop, typeof(ComboBox));
+            dpd?.AddValueChanged(cb, (_, _) => ApplyComboWidth(cb));
+        }
+    }
+
+    /// <summary>元素是否在某个 <see cref="NumberUnitBox"/> 内部（它的宽度由 MeasureOverride 统一决定）。</summary>
+    private static bool HasNumberUnitBoxAncestor(DependencyObject element)
+    {
+        DependencyObject? cur = element;
+        while (cur != null)
+        {
+            if (cur is NumberUnitBox) return true;
+            cur = VisualTreeHelper.GetParent(cur);
+        }
+        return false;
+    }
+
+    private static TextAlignment ToTextAlign(string a) =>
+        a == "Left" ? TextAlignment.Left : a == "Right" ? TextAlignment.Right : TextAlignment.Center;
+
+    private static HorizontalAlignment ToHAlign(string a) =>
+        a == "Left" ? HorizontalAlignment.Left : a == "Right" ? HorizontalAlignment.Right : HorizontalAlignment.Center;
+
+    /// <summary>深度遍历可视树，返回所有 <typeparamref name="T"/>。</summary>
+    /// <param name="root">根元素。</param>
+    public static IEnumerable<T> FindVisualChildren<T>(DependencyObject root) where T : DependencyObject
+    {
+        if (root == null) yield break;
+        int n = VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < n; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is T t) yield return t;
+            foreach (var d in FindVisualChildren<T>(child)) yield return d;
         }
     }
 }

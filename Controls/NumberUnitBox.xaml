@@ -4,6 +4,11 @@
              x:Name="Root"
              MinHeight="28" SnapsToDevicePixels="True"
              HorizontalAlignment="Left">
+    <!--
+        B1：宽度不再写死。数字区宽度 = max(64, 5 字实测)，单位区宽度 = 最长单位实测，
+        统一由 NumberUnitBox.MeasureOverride 计算（见 .xaml.cs 的 ContentWidth）。
+        所以这里**不能**再挂 MinWidth/Width 绑定，否则会和 MeasureOverride 打架（旧 bug 之一）。
+    -->
     <Grid>
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="*"/>
@@ -11,15 +16,12 @@
         </Grid.ColumnDefinitions>
         <TextBox x:Name="NumberBox" Grid.Column="0" TextAlignment="Center"
                  Height="{Binding FieldHeight, ElementName=Root}"
-                 MinWidth="{Binding NumberWidth, ElementName=Root}"
                  FontSize="{Binding NumberFontSize, ElementName=Root}"
                  VerticalContentAlignment="Center" Padding="4,0"
                  Typography.NumeralAlignment="Tabular"
                  TextChanged="NumberBox_TextChanged"/>
         <ComboBox x:Name="UnitBox" Grid.Column="1"
-                  Width="{Binding UnitWidth, ElementName=Root}"
                   Height="{Binding FieldHeight, ElementName=Root}"
-                  MinWidth="{Binding UnitMinWidth, ElementName=Root}"
                   FontSize="{Binding UnitFontSize, ElementName=Root}"
                   Margin="5,0,0,0" Padding="4,0,2,0" VerticalContentAlignment="Center"
                   SelectionChanged="UnitBox_SelectionChanged"/>

@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -80,7 +80,9 @@ public sealed class PresetEditorWindow : Window
 
         var nameRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         nameRow.Children.Add(Lbl("方案名称", 0, 10));
-        _name.Width = 340;
+        // 长文本（自由输入的名称）：不参与「按 5 字定量」，只给布局下限。
+        _name.MinWidth = UiTokens.D("W_CommandInput", 240);
+        UiHelpers.SetAutoWidth(_name, UiHelpers.AutoWidthMode.Off);
         _name.Height = 30;
         _name.VerticalContentAlignment = VerticalAlignment.Center;
         nameRow.Children.Add(_name);
@@ -94,27 +96,27 @@ public sealed class PresetEditorWindow : Window
         sp.Children.Add(Section("信号发生器"));
         sp.Children.Add(_hasDg);
         var dg1 = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 6) };
-        dg1.Children.Add(Lbl("频率 (Hz)", 0, 4)); dg1.Children.Add(Bx(_dgFreq, 110));
-        dg1.Children.Add(Lbl("相位 (°)", 14, 4)); dg1.Children.Add(Bx(_dgPhase, 110));
+        dg1.Children.Add(Lbl("频率 (Hz)", 0, 4)); dg1.Children.Add(Bx(_dgFreq));
+        dg1.Children.Add(Lbl("相位 (°)", 14, 4)); dg1.Children.Add(Bx(_dgPhase));
         sp.Children.Add(dg1);
         var dg2 = new StackPanel { Orientation = Orientation.Horizontal };
-        dg2.Children.Add(Lbl("Vpp (V)", 0, 4)); dg2.Children.Add(Bx(_dgVpp, 110));
-        dg2.Children.Add(Lbl("偏置 (V)", 14, 4)); dg2.Children.Add(Bx(_dgOffset, 110));
+        dg2.Children.Add(Lbl("Vpp (V)", 0, 4)); dg2.Children.Add(Bx(_dgVpp));
+        dg2.Children.Add(Lbl("偏置 (V)", 14, 4)); dg2.Children.Add(Bx(_dgOffset));
         sp.Children.Add(dg2);
 
         // 时基与触发
         sp.Children.Add(Section("时基与触发"));
         var tb1 = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 6) };
-        tb1.Children.Add(Lbl("时基 (s/div)", 0, 4)); tb1.Children.Add(Bx(_timebase, 120));
+        tb1.Children.Add(Lbl("时基 (s/div)", 0, 4)); tb1.Children.Add(Bx(_timebase));
         sp.Children.Add(tb1);
         _trigSrc.ItemsSource = new List<string> { "CH1", "CH2", "CH3", "CH4" };
-        _trigSrc.Width = 84; _trigSrc.Height = 30;
+        _trigSrc.Height = 30;
         _trigEdge.ItemsSource = new List<string> { "POS", "NEG" };
-        _trigEdge.Width = 84; _trigEdge.Height = 30;
+        _trigEdge.Height = 30;
         var tr = new StackPanel { Orientation = Orientation.Horizontal };
         tr.Children.Add(Lbl("触发源", 0, 4)); tr.Children.Add(_trigSrc);
         tr.Children.Add(Lbl("边沿", 14, 4)); tr.Children.Add(_trigEdge);
-        tr.Children.Add(Lbl("电平 (V)", 14, 4)); tr.Children.Add(Bx(_trigLevel, 110));
+        tr.Children.Add(Lbl("电平 (V)", 14, 4)); tr.Children.Add(Bx(_trigLevel));
         sp.Children.Add(tr);
 
         // 四通道
@@ -125,10 +127,10 @@ public sealed class PresetEditorWindow : Window
             row.Children.Add(new TextBlock { Text = "CH" + (ch + 1), Width = 42, VerticalAlignment = VerticalAlignment.Center, FontWeight = FontWeights.SemiBold });
             _chEn[ch] = new CheckBox { Content = "显示", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
             row.Children.Add(_chEn[ch]);
-            _chBw[ch] = new ComboBox { Width = 88, Height = 30, ItemsSource = new List<string>(BwOptions) };
+            _chBw[ch] = new ComboBox { Height = 30, ItemsSource = new List<string>(BwOptions) };
             row.Children.Add(_chBw[ch]);
-            row.Children.Add(Lbl("V/div", 14, 4)); _chScale[ch] = Bx(new TextBox(), 88); row.Children.Add(_chScale[ch]);
-            row.Children.Add(Lbl("偏移 (V)", 14, 4)); _chOffset[ch] = Bx(new TextBox(), 88); row.Children.Add(_chOffset[ch]);
+            row.Children.Add(Lbl("V/div", 14, 4)); _chScale[ch] = Bx(new TextBox()); row.Children.Add(_chScale[ch]);
+            row.Children.Add(Lbl("偏移 (V)", 14, 4)); _chOffset[ch] = Bx(new TextBox()); row.Children.Add(_chOffset[ch]);
             sp.Children.Add(row);
         }
 
@@ -205,7 +207,7 @@ public sealed class PresetEditorWindow : Window
         var labels = new List<string>();
         foreach (var e in MeasureCatalog.All) labels.Add(e.Label);
 
-        var item = new ComboBox { Width = 230, Height = 30, ItemsSource = labels };
+        var item = new ComboBox { Height = 30, ItemsSource = labels };
         int idx = 0;
         if (m != null)
         {
@@ -216,8 +218,8 @@ public sealed class PresetEditorWindow : Window
         }
         item.SelectedIndex = idx;
 
-        var srcA = new ComboBox { Width = 92, Height = 30, ItemsSource = new List<string>(SrcOptions) };
-        var srcB = new ComboBox { Width = 92, Height = 30, ItemsSource = new List<string>(SrcOptions) };
+        var srcA = new ComboBox { Height = 30, ItemsSource = new List<string>(SrcOptions) };
+        var srcB = new ComboBox { Height = 30, ItemsSource = new List<string>(SrcOptions) };
         SelectCombo(srcA, DisplayOf(m?.Source, "CH1"));
         SelectCombo(srcB, DisplayOf(m?.SourceB, "CH2"));
 
@@ -318,9 +320,9 @@ public sealed class PresetEditorWindow : Window
         Margin = new Thickness(0, 14, 0, 6)
     };
 
-    private static TextBox Bx(TextBox tb, double width)
+    /// <summary>输入框统一高度 30、文字垂直居中；宽度由 UiHelpers 按文字实测（B1：不再传硬编码宽度）。</summary>
+    private static TextBox Bx(TextBox tb)
     {
-        tb.Width = width;
         tb.Height = 30;
         tb.VerticalContentAlignment = VerticalAlignment.Center;
         return tb;

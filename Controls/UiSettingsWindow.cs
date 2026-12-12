@@ -79,20 +79,13 @@ public sealed class UiSettingsWindow : Window
     private void BuildSections()
     {
         _panel.Children.Add(Section("下拉框（ComboBox）"));
-        _panel.Children.Add(Choice("宽度模式",
-            new[] { "按最长选项", "固定统一宽度", "关闭(不自动)" },
-            new[] { "Longest", "Fixed", "Off" },
-            _s.ComboWidthMode, v => _s.ComboWidthMode = v));
-        _panel.Children.Add(SliderRow("额外内边距 (px)", 0, 60, 1, _s.ComboExtraPadding, v => _s.ComboExtraPadding = v));
-        _panel.Children.Add(SliderRow("最小宽度 (px)", 40, 300, 2, _s.ComboMinWidth, v => _s.ComboMinWidth = v));
-        _panel.Children.Add(SliderRow("最大宽度 (px，0=不限)", 0, 600, 5, _s.ComboMaxWidth, v => _s.ComboMaxWidth = v));
-        _panel.Children.Add(SliderRow("固定宽度 (px，固定模式用)", 60, 600, 5, _s.ComboFixedWidth, v => _s.ComboFixedWidth = v));
+        // B1：宽度模式已退役——宽度一律按"最长选项实测"，界面上不再提供与"禁硬编码"冲突的开关。
+        _panel.Children.Add(SliderRow("字号 (px)", 10, 20, 0.5, _s.ComboFontSize, v => _s.ComboFontSize = v));
+        _panel.Children.Add(SliderRow("控件高度 (px)", 24, 48, 1, _s.ComboHeight, v => _s.ComboHeight = v));
         _panel.Children.Add(Choice("文字对齐",
             new[] { "居中", "左对齐", "右对齐" },
             new[] { "Center", "Left", "Right" },
             _s.ComboTextAlign, v => _s.ComboTextAlign = v));
-        _panel.Children.Add(SliderRow("字号 (px)", 10, 20, 0.5, _s.ComboFontSize, v => _s.ComboFontSize = v));
-        _panel.Children.Add(SliderRow("控件高度 (px)", 24, 48, 1, _s.ComboHeight, v => _s.ComboHeight = v));
 
         _panel.Children.Add(Section("输入框（TextBox / 数字框）"));
         _panel.Children.Add(Choice("文字对齐",
@@ -177,7 +170,7 @@ public sealed class UiSettingsWindow : Window
         Grid.SetColumn(lb, 0);
         row.Children.Add(lb);
 
-        var cb = new ComboBox { Height = 32, HorizontalAlignment = HorizontalAlignment.Left, MinWidth = 160 };
+        var cb = new ComboBox { Height = 32, HorizontalAlignment = HorizontalAlignment.Left };
         foreach (var d in displays) cb.Items.Add(new ComboBoxItem { Content = d });
         int idx = Array.IndexOf(values, current);
         cb.SelectedIndex = idx >= 0 ? idx : 0;
