@@ -16,3 +16,6 @@ crash.log
 # 系统
 Thumbs.db
 desktop.ini
+
+# 误创建的输出目录（-o objverify-build 忘记加反斜杠时产生）
+objverify-build/
