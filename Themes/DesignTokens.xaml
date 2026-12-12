@@ -38,13 +38,21 @@
     <GridLength x:Key="W_RowColStatus">72</GridLength>
 
     <!--
-      MATH 行专属：源A / 运算 / 源B / 删除按钮 四控件的等宽槽位。
-      4 × 98 = 392 DIP ≡ 原 FieldA+FieldB+FieldC+Action (120+120+120+32)，
-      因此 col9 的起点完全不变，状态 chip 仍与 CH1~CH4 行像素级对齐；
-      四控件在各自槽内居中 → 中心间距恒为 98 DIP，均匀舒展，
-      删除按钮独占末槽，不再挤在 32 DIP 的窄 Action 列里。
+      MATH 行专属：源A / 运算 / 源B / 删除按钮四控件的不等宽槽位。
+      槽宽 = 控件宽 + 其后间隔：前三个 72+18=90 DIP，末槽 40+82=122 DIP，
+      四槽合计 90+90+90+122 = 392 DIP ≡ 原 FieldA+FieldB+FieldC+Action
+      (120+120+120+32)，故 col9 起点完全不变，状态 chip 与 CH1~CH4 行像素级对齐。
+      控件在各自槽内左对齐 → 起点依次为 col5 后 32/122/212/302 DIP，
+      与 CH 行“标签槽 32 DIP 后的带宽框”左边缘重合；
+      末槽删除按钮右边缘在 col5 后 342 DIP，收进探头框右边缘（344 DIP）以内。
+      相邻控件间隔均为 18 DIP，整体紧致且均匀。
     -->
-    <GridLength x:Key="W_RowMathSlot">98</GridLength>
+    <GridLength x:Key="W_RowMathSlotA">90</GridLength>
+    <GridLength x:Key="W_RowMathSlotB">90</GridLength>
+    <GridLength x:Key="W_RowMathSlotC">90</GridLength>
+    <GridLength x:Key="W_RowMathSlotD">122</GridLength>
+    <!-- 前导空白 = CH 行字段组内的标签槽宽，施加在 MATH 跨列容器上，使首框与带宽框左边缘重合 -->
+    <Thickness x:Key="M_RowMathSlotLead">32,0,0,0</Thickness>
     <sys:Double x:Key="W_RowMathDelButton">40</sys:Double>
 
     <!--
