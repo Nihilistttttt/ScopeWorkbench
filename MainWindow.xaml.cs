@@ -3625,11 +3625,13 @@ public partial class MainWindow : Window
         //   显示名改中文后最长的是"上升-上升延迟"（7 个汉字 ~98），格子 160 宽的中列
         //   （160 − 4 内边距 − 10 把手 − 22 ✕ ≈ 124）装得下；字号变大时框自己变宽，
         //   若超过中列宽会顶出格子 —— 宁可那时把 MinWidth 调小掉排，也不截字。
+        // 用户第 12 条：格内内容居中。两个下拉同处中列（Star），都设 Center 后共用同一根中轴，
+        // 框宽不同（56 vs 96）也左右对称；把手/✕ 仍钉在格子两缘。
         var item = new ComboBox
         {
             Style = (Style)FindResource("RowFieldCombo"),
             Height = 28,
-            HorizontalAlignment = HorizontalAlignment.Left,
+            HorizontalAlignment = HorizontalAlignment.Center,
             VerticalContentAlignment = VerticalAlignment.Center,
         };
         UiHelpers.SetAutoWidth(item, UiHelpers.AutoWidthMode.Row);
@@ -3650,9 +3652,9 @@ public partial class MainWindow : Window
         {
             Style = (Style)FindResource("RowFieldCombo"),
             Height = 28,
-            HorizontalAlignment = HorizontalAlignment.Left,
-            // 与下面的令牌之间留 2 DIP，两行才不糊在一起
+            // 与下面的令牌之间留 2 DIP，两行才不糊在一起；水平与令牌下拉共用中轴（格内居中）
             Margin = new Thickness(0, 0, 0, 2),
+            HorizontalAlignment = HorizontalAlignment.Center,
             VerticalContentAlignment = VerticalAlignment.Center,
         };
         UiHelpers.SetAutoWidth(src, UiHelpers.AutoWidthMode.Row);
@@ -3687,8 +3689,8 @@ public partial class MainWindow : Window
         };
 
         // 一个"格子"：Border 包一个 2×3 的 Grid（把手 / 上=源 下=令牌 / ✕），排进 MeasureItemsPanel。
-        // 中列用 Star：格子被 root.MinWidth 钉到 150 后，余量全部落在"下拉列 → ✕"之间，
-        // ✕ 永远贴格子右缘，格内不出现"两侧空白"（下拉本身 HorizontalAlignment=Left 贴字）。
+        // 中列用 Star：格子被 root.MinWidth 钉到 160 后，两个下拉在中列内共用中轴居中（用户第 12 条），
+        // ✕ 永远贴格子右缘，把手贴左缘。
         var cell = new Grid();
         cell.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });               // 把手
         cell.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }); // 两个下拉
