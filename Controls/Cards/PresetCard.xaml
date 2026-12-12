@@ -19,31 +19,24 @@
           行 3：新建 | 编辑
           行 4：删除（跨两列，危险操作单独一行更醒目）
         尺寸演进：136×216（外框 152×232）→ 与发生器等高 152×240（外框 168×256）
-        → 本轮（用户第 9 条撤掉"延展"写法）**120×240（外框 136×256）**，高度不变、只收宽度。
-        ⚠ 为什么宽度必须收到 120（外框 136）：SyncGenBand 的右边界回到全页统一的 `页宽 − 24`，
-          1536 档可用 = 1432.8 − 通道卡 616 − 发生器 656 = 160.8 → 外框 ≤ 160 就够，
-          但"最薄状态"（界面参数重新应用后发生器 656 → 664，成因是 UiHelpers 重算后
-          GenWaveCombo 由 96 变 104）只剩 152.8；再留一点余量，外框取 136：
-          616+664+136 = 1416 ≤ 1432.8（余 16.8），1528 档 1416 ≤ 1424.8（余 32.8）——两档都站得住。
-        ⚠ **为什么徽标文字只留数字**：实测本卡的宽度驱动者是**内容层的 MinWidth**（=110，对应可见 136 / 外框 152，右缘顶到页内容右缘），
-          卡头（标题「方案组」41.6 + 徽标 32.8 + 12 间距 = 86.4）和按钮行（88）都小于它，
-          所以卡宽 = ceil8(94 + 25.6) = ceil8(119.6) = 120（可见）/ 外框 136。
-          原来徽标写「0 套」时卡头 110.4 > 96，卡头才是驱动者 → 可见 136 / 外框 152，
-          1536 最薄状态只剩 0.8 DIP（就是上一轮 QA 判过的那种"2 DIP 余量"）。
-          把「套」收进 ToolTip、徽标 Padding 9→7 之后卡头降到 86.4，驱动者回到 MinWidth。
-          单位没丢：ToolTip 由 RefreshPresetCombo 写成「N 套方案」（三位数以上方案数会让卡头重新变成驱动者）。
-        ⚠ 按钮列 MinWidth 各 40（8 DIP 中间空隙），按钮自身 MinWidth="0" + Padding="2,0"，
-          宽度由列宽决定，不写死像素、也不吃按钮字号。
+        → 用户第 9 条收窄 120×240（外框 136×256，当时右缘口径 = 页宽−24）
+        → **用户第 11 条（全屏 1920 右侧还有很多空白）加宽到可见 184（外框 200）**：
+          顶部行右缘钉 1480（= 通道卡 616 + 发生器 664 + 本卡 200），
+          与下面"触发 + 测量"行（584+32+864=1480）齐平；全屏下卡片右缘距窗口边 ≈ 32，
+          与左侧 24 基本对称。方案组进列组的判定在 MainWindow.SyncGenBand
+          （contentRight = PageGrid.Width − 4，全用实测值）。
+        ⚠ **宽度驱动者是内容层的 MinWidth（=154，对应可见 184 / 外框 200）**：
+          卡头（标题「方案组」41.6 + 徽标 32.8 + 12 间距 = 86.4）和按钮行都小于它。
+          徽标只留数字、「套」放 ToolTip 的口径不变。
+        ⚠ **按钮列改 Star（各带 MinWidth 40）**：卡加宽后按钮跟着拉伸填满行宽，
+          不会出现"卡宽 154、按钮行还是 88 挤在左边"的卡内空白；8 DIP 中间空隙不变，
+          按钮自身 MinWidth="0" + Padding="2,0"，不吃字号。
+        ⚠ PresetSelectBox 改 Stretch + AutoWidth Off：占满行宽（原 AutoWidthMode.Row
+          按最长方案名定宽，卡加宽后下拉右边会空一条）。
         ⚠ 卡头标题从「方案组（一键切换）」收成「方案组」：原卡头文字 121.5 + 间隙 8 + 徽标 52
-          = 181.5，卡头会成为宽度驱动者（卡需 197.6 → 外框 ceil8 = 200，超过空区）。
-          "一键切换"的含义本来就在 GroupBox 的 ToolTip 里写着，没丢信息。
-        ⚠ 「保存当前」文案缩成「保存」（4 列宽放不下 4 个字且按钮列现在是确定值），
-          完整语义保留在 ToolTip："用界面现有参数覆盖当前方案；编辑可增删测量项（最多 10 项）"。
-        ⚠ PresetSelectBox 宽度不要写死：UiHelpers.ApplyTo → AutoSizeCombo 会按最长选项
-          （方案1…方案10）实测出 Width，条目再多、界面字号调大都不会截断（实测字号 20 时框宽 88）。
-        ⚠ 卡头标题从「方案组（一键切换）」收成「方案组」：原卡头文字 121.5 + 间隙 8 + 徽标 52
-          = 181.5，卡头会成为宽度驱动者（卡需 197.6 → 外框 ceil8 = 200，超过空区）。
-          "一键切换"的含义本来就在 GroupBox 的 ToolTip 里写着，没丢信息。
+          = 181.5，卡头会成为宽度驱动者。"一键切换"的含义本来就在 GroupBox 的 ToolTip 里写着。
+        ⚠ 「保存当前」文案缩成「保存」，完整语义保留在 ToolTip："用界面现有参数覆盖当前方案；
+          编辑可增删测量项（最多 10 项）"。
         x:Name 一个都没改：MainWindow 的构造函数挂 Click、方案组仓储、UpdatePresetChrome 全按名字取控件。
     -->
     <GroupBox ToolTip="把多套通道/时基/触发/信号源/测量项存成方案，一键来回切换。">
@@ -54,9 +47,9 @@
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
                 <TextBlock Text="方案组" Style="{StaticResource CardHeaderTitle}"/>
-                <!-- 徽标：见卡头注释「为什么徽标文字只留数字」——本卡宽度驱动者是卡头（标题 + 徽标），
-                     不是按钮行，所以这里每 1 DIP 都直接变成卡宽。Padding 由 9 收到 7，文字不再带「套」，
-                     单位与完整语义放 ToolTip（MainWindow.RefreshPresetCombo 会同步写 N 套）。 -->
+                <!-- 徽标：见卡头注释「为什么徽标文字只留数字」——本卡宽度驱动者是内容层 MinWidth，
+                     卡头每 1 DIP 都有富余。文字不带「套」，单位与完整语义放 ToolTip
+                     （MainWindow.RefreshPresetCombo 会同步写 N 套）。 -->
                 <Border Grid.Column="1" Style="{StaticResource HeaderChip}" Padding="7,0"
                         ToolTip="已保存方案数量">
                     <StackPanel Orientation="Horizontal">
@@ -66,21 +59,20 @@
                 </Border>
             </Grid>
         </GroupBox.Header>
-        <StackPanel MinWidth="110">
-            <ComboBox x:Name="PresetSelectBox" HorizontalAlignment="Left"
+        <StackPanel MinWidth="154">
+            <ComboBox x:Name="PresetSelectBox" HorizontalAlignment="Stretch" ctrl:UiHelpers.AutoWidth="Off"
                       ToolTip="选择方案后点【应用】一键切换全部参数"/>
 
             <!--
                 按钮区：两列（列 1 = 8 DIP 空隙），三行之间 16 DIP。
-                列宽用 MinWidth（40 / 40）定死，让按钮行 = 40+8+40 = 88 DIP ——
-                这是**故意小于**内容层 MinWidth（94）的：按钮行不是宽度驱动者，
-                卡宽由 94 决定，按钮永远填满列宽不会把自己顶出卡外。
+                列宽 = Star（各带 MinWidth 40 兜底）：卡加宽后按钮拉伸填满行宽，
+                卡内不再出现右侧空白；按钮永远填满列宽不会把自己顶出卡外。
             -->
             <Grid Margin="0,16,0,0">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" MinWidth="40"/>
+                    <ColumnDefinition Width="*" MinWidth="40"/>
                     <ColumnDefinition Width="8"/>
-                    <ColumnDefinition Width="Auto" MinWidth="40"/>
+                    <ColumnDefinition Width="*" MinWidth="40"/>
                 </Grid.ColumnDefinitions>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>

@@ -103,10 +103,14 @@
         <!--
             B3：横向滚动改 Auto（窄窗不再直接裁掉），页边距 3U=24 挪到 ScrollViewer.Padding——
             viewport 会自动扣掉 Padding，页面宽度由代码 SyncPageWidth() 统一给（见 .xaml.cs）。
+            用户第 11 条（全屏 1920 右侧还有很多空白）：右 Padding 收到 8 —— 右侧紧邻竖向滚动条，
+            滚动条本身就充当分隔线；全屏 1920（客户区 1536 DIP）下卡片右缘距窗口边
+            = 网格边距 4 + 右 Padding 8 + 滚动条 ~13 ≈ 25 DIP，与左侧 24 基本对称。
+            旧口径右侧 = 24(Padding) + 24(网格边距) + 滚动条 ≈ 61，就是红框里那条空白。
         -->
         <ScrollViewer x:Name="MainScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto"
                       HorizontalScrollBarVisibility="Auto"
-                      Padding="{StaticResource G_PageMargin}"
+                      Padding="24,24,8,24"
                       SizeChanged="MainScroll_SizeChanged"
                       ScrollChanged="MainScroll_ScrollChanged"
                       VerticalContentAlignment="Top">

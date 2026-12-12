@@ -96,29 +96,33 @@ public static class MeasureCatalog
 {
     public sealed record Entry(string Token, string Label, bool DualSource);
 
+    // Label = 界面显示（纯中文，用户第 11 条：测量项选项名全改成中文）；
+    // Token = 下发给示波器的 SCPI 令牌（:MEASure:ITEM，大小写不敏感）。
+    // 两者通过序号一一对应：界面下拉显示 Label，存方案/发命令一律取 SelectedIndex → Token，
+    // 所以改 Label 文案不会影响任何已存方案或 SCPI 行为。
     public static readonly IReadOnlyList<Entry> All = new List<Entry>
     {
-        new("VMAX", "VMAX 最大值", false), new("VMIN", "VMIN 最小值", false),
-        new("VPP", "VPP 峰峰值", false), new("VTOP", "VTOP 顶部值", false),
-        new("VBASe", "VBASE 底部值", false), new("VAMP", "VAMP 幅度", false),
-        new("VAVG", "VAVG 平均值", false), new("VRMS", "VRMS 有效值", false),
-        new("OVERshoot", "OVERshoot 过冲", false), new("PREShoot", "PREShoot 预冲", false),
-        new("MARea", "MARea 面积", false), new("MPARea", "MPARea 周期面积", false),
-        new("PERiod", "PERiod 周期", false), new("FREQuency", "FREQuency 频率", false),
-        new("RTIMe", "RTIMe 上升时间", false), new("FTIMe", "FTIMe 下降时间", false),
-        new("PWIDth", "PWIDth 正脉宽", false), new("NWIDth", "NWIDth 负脉宽", false),
-        new("PDUTy", "PDUTy 正占空比", false), new("NDUTy", "NDUTy 负占空比", false),
-        new("TVMAX", "TVMAX 最大时间", false), new("TVMIN", "TVMIN 最小时间", false),
-        new("PSLewrate", "PSLewrate 正斜率", false), new("NSLewrate", "NSLewrate 负斜率", false),
-        new("VUPPer", "VUPPer 上沿值", false), new("VMID", "VMID 中间值", false),
-        new("VLOWer", "VLOWer 下沿值", false), new("VARiance", "VARiance 方差", false),
-        new("PVRMs", "PVRMs 周期有效值", false), new("PPULses", "PPULses 正脉冲数", false),
-        new("NPULses", "NPULses 负脉冲数", false), new("PEDGes", "PEDGes 正沿数", false),
-        new("NEDGes", "NEDGes 负沿数", false),
-        new("RRDelay", "RRDelay 上升-上升延迟", true), new("RFDelay", "RFDelay 上升-下降延迟", true),
-        new("FRDelay", "FRDelay 下降-上升延迟", true), new("FFDelay", "FFDelay 下降-下降延迟", true),
-        new("RRPHase", "RRPHase 上升-上升相位", true), new("RFPHase", "RFPHase 上升-下降相位", true),
-        new("FRPHase", "FRPHase 下降-上升相位", true), new("FFPHase", "FFPHase 下降-下降相位", true),
+        new("VMAX", "最大值", false), new("VMIN", "最小值", false),
+        new("VPP", "峰峰值", false), new("VTOP", "顶部值", false),
+        new("VBASe", "底部值", false), new("VAMP", "幅度", false),
+        new("VAVG", "平均值", false), new("VRMS", "有效值", false),
+        new("OVERshoot", "过冲", false), new("PREShoot", "预冲", false),
+        new("MARea", "面积", false), new("MPARea", "周期面积", false),
+        new("PERiod", "周期", false), new("FREQuency", "频率", false),
+        new("RTIMe", "上升时间", false), new("FTIMe", "下降时间", false),
+        new("PWIDth", "正脉宽", false), new("NWIDth", "负脉宽", false),
+        new("PDUTy", "正占空比", false), new("NDUTy", "负占空比", false),
+        new("TVMAX", "最大时间", false), new("TVMIN", "最小时间", false),
+        new("PSLewrate", "正斜率", false), new("NSLewrate", "负斜率", false),
+        new("VUPPer", "上沿值", false), new("VMID", "中间值", false),
+        new("VLOWer", "下沿值", false), new("VARiance", "方差", false),
+        new("PVRMs", "周期有效值", false), new("PPULses", "正脉冲数", false),
+        new("NPULses", "负脉冲数", false), new("PEDGes", "正沿数", false),
+        new("NEDGes", "负沿数", false),
+        new("RRDelay", "上升-上升延迟", true), new("RFDelay", "上升-下降延迟", true),
+        new("FRDelay", "下降-上升延迟", true), new("FFDelay", "下降-下降延迟", true),
+        new("RRPHase", "上升-上升相位", true), new("RFPHase", "上升-下降相位", true),
+        new("FRPHase", "下降-上升相位", true), new("FFPHase", "下降-下降相位", true),
     };
 
     public static Entry? Find(string token)

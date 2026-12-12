@@ -522,6 +522,31 @@ public partial class MainWindow : Window
         }
     }
 
+    // ---------------- 采样模式：界面中文 / SCPI 令牌 双向映射 ----------------
+    // 用户第 11 条：采样模式选项改中文。AcqCard.xaml 里 ComboBoxItem 的 Content 是中文，
+    // 旧方案（JSON 里存的 "NORM"/"HRES"/"PEAK"/"AVER"）也必须能恢复和下发，所以映射
+    // 同时认中文与旧令牌两套写法；新存方案一律存中文（CaptureCurrentAsPreset）。
+    /// <summary>界面显示值（或旧 SCPI 短令牌）→ :ACQ:TYPE 全称。</summary>
+    private static string AcqModeFull(string mode) => mode switch
+    {
+        "常规" or "NORM" => "NORMal",
+        "高分辨率" or "HRES" => "HRESolution",
+        "峰值检测" or "PEAK" => "PEAK",
+        "平均" or "AVER" => "AVERages",
+        _ => "NORMal"
+    };
+
+    /// <summary>方案数据值（可能来自旧版 SCPI 短令牌）→ 界面显示中文。</summary>
+    private static string AcqModeDisplay(string? mode) => mode switch
+    {
+        "NORM" => "常规",
+        "HRES" => "高分辨率",
+        "PEAK" => "峰值检测",
+        "AVER" => "平均",
+        null or "" => "常规",
+        _ => mode
+    };
+
     private static double D(TextBox box, double fallback = 0)
     {
         return double.TryParse(box.Text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : fallback;
@@ -1916,10 +1941,13 @@ public partial class MainWindow : Window
         // ⚠ 这条判定**不能**反过来喂给 threshold1/threshold2：列组变宽 → 阈值变 → 形态变 →
         //   方案组又进又出 —— 那就是反馈环（在临界宽度上必然来回翻）。所以形态只用"不含方案组"的
         //   宽度算，方案组进来只把**同一个形态**的列组 MaxWidth 放宽。
-        // ⚠ 右边界回到全页统一的 `PageGrid.Width - 24`（用户第 9 条明确要求撤掉"延展一部分"的写法：
+        // ⚠ 右边界回到全页统一的网格边距口径（用户第 9 条明确要求撤掉"延展一部分"的写法：
         //   "不再使用加一个延展一部分的方案，而是默认就是留好了面积的方案"）。
+        //   网格边距只留 4 DIP（用户第 11 条：全屏 1920 右侧还有很多空白）——真正的右留白 =
+        //   网格 4 + ScrollViewer 右 Padding 8 + 竖向滚动条 ~13 ≈ 25，与左侧 24 基本对称；
+        //   旧口径 24 会在这之上再叠一层，全屏时右侧留白多出 ~66 DIP。
         //   所以方案组卡的宽度必须自己收进这个口径；收不进就退回 PageGrid，不做越界。
-        double contentRight = PageGrid.Width - 24;                    // 页内容右缘（页边距 3U = 24）
+        double contentRight = PageGrid.Width - 4;                     // 页内容右缘（网格边距 4）
         double bottomRow = gen + preset;                              // 底行 = 发生器 + 方案组
         double bandState1 = Math.Max(sideBySide, bottomRow);          // 形态 1 带方案组的列组宽
         bool presetFits = preset > 0 && target == 1 &&
@@ -2277,14 +2305,9 @@ public partial class MainWindow : Window
         var before = await Task.Run(() => scope.Query(":TRIG:STAT?"));
         await Task.Run(() => scope.Write(":RUN"));
         await Task.Delay(100);
-        var fullMode = mode switch
-        {
-            "NORM" => "NORMal",
-            "HRES" => "HRESolution",
-            "PEAK" => "PEAK",
-            "AVER" => "AVERages",
-            _ => "NORMal"
-        };
+        // mode 既可能是界面中文（应用采样按钮），也可能是旧方案里的 SCPI 短令牌（应用方案），
+        // AcqModeFull 两种都认。
+        var fullMode = AcqModeFull(mode);
         await Task.Run(() => scope.Write(":ACQ:TYPE " + fullMode));
         await Task.Delay(100);
         if (averages > 0 && fullMode == "AVERages")
@@ -3003,7 +3026,8 @@ public partial class MainWindow : Window
         }
         // 时基 / 采样 / 触发
         await SetTimebaseCoreAsync(p.Timebase);
-        SetComboText(AcqModeBox, p.AcqMode);
+        // 旧方案存的是 SCPI 短令牌（NORM 等），先映射成中文显示值再回填下拉
+        SetComboText(AcqModeBox, AcqModeDisplay(p.AcqMode));
         SetComboText(MemoryDepthBox, p.MemoryDepth);
         await ApplyAcquisitionCoreAsync(p.AcqMode, p.MemoryDepth);
         SetComboText(TrigSourceBox, p.TrigSource);
@@ -3597,9 +3621,10 @@ public partial class MainWindow : Window
         //   RowComboWidth = 最长选项实测 + RowFieldComboChrome，贴边紧致），**不再叠 MinWidth**
         //   ——之前钉过 90，短令牌（VMAX 内容 ~50）在 90 宽的框里居中，左右各空 20 DIP，
         //   就是用户说的"选择框内部两侧留白"。现在框贴着字。
-        //   "每排正好 5 格"改由**格子边框**钉：root.MinWidth=150（见下），5×154=770 ≤ 面板 774 < 6×154。
-        //   令牌最长的是 PSLewrate（9 字符 ~90），字号变大时框自己变宽、格子 Star 列吸收余量；
-        //   若字号大到框超过 Star 列宽会顶出格子 —— 宁可那时把 MinWidth 调小掉排，也不截字。
+        //   "每排正好 5 格"改由**格子边框**钉：root.MinWidth=160（见下），5×164=820 ≤ 面板 822 < 6×164。
+        //   显示名改中文后最长的是"上升-上升延迟"（7 个汉字 ~98），格子 160 宽的中列
+        //   （160 − 4 内边距 − 10 把手 − 22 ✕ ≈ 124）装得下；字号变大时框自己变宽，
+        //   若超过中列宽会顶出格子 —— 宁可那时把 MinWidth 调小掉排，也不截字。
         var item = new ComboBox
         {
             Style = (Style)FindResource("RowFieldCombo"),
@@ -3608,8 +3633,11 @@ public partial class MainWindow : Window
             VerticalContentAlignment = VerticalAlignment.Center,
         };
         UiHelpers.SetAutoWidth(item, UiHelpers.AutoWidthMode.Row);
+        // 用户第 11 条：显示中文（MeasureCatalog.Label），下发用 Token —— 存方案/发命令
+        // 全部走 SelectedIndex → Token（见 ApplyMeasureItems / CaptureCurrentAsPreset），
+        // 改显示文案不影响任何已存方案。ToolTip 留 SCPI 令牌，方便对仪器手册。
         foreach (var e in MeasureCatalog.All)
-            item.Items.Add(new ComboBoxItem { Content = e.Token, ToolTip = e.Label });
+            item.Items.Add(new ComboBoxItem { Content = e.Label, ToolTip = $"SCPI：{e.Token}" });
         int idx = 0;
         if (seed != null)
         {
@@ -3678,9 +3706,9 @@ public partial class MainWindow : Window
         var root = new Border
         {
             Child = cell,
-            // 150 = "每排正好 5 格"的钉子：面板内容宽 774（测量卡可见 800 − 25.6 内边距），
-            // 5×(150+右距4)=770 ≤ 774 < 6×154=924。不要小于 774/6=129，否则一排会挤进 6 格变 6+4。
-            MinWidth = 150,
+            // 160 = "每排正好 5 格"的钉子：面板内容宽 822（测量卡可见 848 − 25.6 内边距），
+            // 5×(160+右距4)=820 ≤ 822 < 6×164=984。不要小于 822/6≈137，否则一排会挤进 6 格变 6+4。
+            MinWidth = 160,
             Padding = new Thickness(2, 2, 2, 2),
             Margin = new Thickness(0, 0, 4, 8),
             CornerRadius = new CornerRadius(6),
