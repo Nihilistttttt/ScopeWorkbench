@@ -74,14 +74,14 @@
 
             <Border Height="1" Background="{StaticResource BorderHair}" Margin="0,12,0,10"/>
 
-            <!-- 行 2：测量项（横排折行，一格一项） -->
+            <!-- 行 2：测量项（横排折行，一格一项）。
+                 用户第 14 条：默认就铺满 10 项（种子在 MainWindow 构造里），「+ 添加测量项」按钮删除；
+                 全部删空时显示「无」，数目文本保留。 -->
             <WrapPanel>
                 <TextBlock Text="测量项" Style="{StaticResource CardTitle}" Margin="0,0,8,0"
                            VerticalAlignment="Center"/>
                 <TextBlock x:Name="MeasureCountText" Text="0 / 10" Style="{StaticResource Meta}"
                            Margin="0,0,12,0" VerticalAlignment="Center"/>
-                <Button x:Name="MeasAddItemButton" Content="+ 添加测量项" MinWidth="104" Margin="0,0,8,0"
-                        ToolTip="最多 10 项（示波器 ITEM1–ITEM10 上限，见手册 2-106）"/>
                 <Button x:Name="StatToggleButton" Content="打开统计" Margin="0,0,8,0"
                         ToolTip="开/关双向切换：当前开着就关，关着就开"/>
                 <Button x:Name="MeasResetStatButton" Content="复位" MinWidth="52" Margin="0,0,8,0"
@@ -98,6 +98,9 @@
                  免得两个数字以后各走各的。 -->
             <WrapPanel x:Name="MeasureItemsPanel" Margin="0,8,0,0"
                        MaxWidth="{Binding MinWidth, ElementName=MeasureBody}"/>
+            <!-- 全部测量项被删空时替代列表显示（用户第 14 条）；由 MainWindow.UpdateMeasureCount 切换 -->
+            <TextBlock x:Name="MeasureEmptyText" Text="无" Style="{StaticResource Meta}"
+                       Margin="0,8,0,0" Visibility="Collapsed"/>
 
             <!-- 行 3：DVM + 计数器（同一行；用户第 13 条：读 DVM/读频率改成**开关**——
                  开 = 使能 + 回读一次当前值，关 = 关闭使能；不再单独放"读取"按钮。

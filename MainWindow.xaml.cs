@@ -291,7 +291,7 @@ public partial class MainWindow : Window
         MeasureCard.MeasSaveSetButton.Click += SaveMeasureSetCurrent_Click;
         MeasureCard.MeasNewSetButton.Click += NewMeasureSet_Click;
         MeasureCard.MeasDeleteSetButton.Click += DeleteMeasureSet_Click;
-        MeasureCard.MeasAddItemButton.Click += AddMeasureItem_Click;
+        // 用户第 14 条：「+ 添加测量项」按钮删除 —— 默认铺 10 项，删空显示「无」
         MeasureCard.StatToggleButton.Click += ApplyStatistics_Click;
         MeasureCard.MeasResetStatButton.Click += ResetStatistics_Click;
         // 用户第 13 条：SCPI 调试行并入运行日志卡；「读取统计」按钮删除（打开/复位后本就回读一次）
@@ -324,7 +324,11 @@ public partial class MainWindow : Window
         RefreshPresetCombo();
         _measureSets = MeasurePresetStore.Load();
         RefreshMeasurePresetCombo();
+        // 用户第 14 条：默认铺满 10 项 —— 第 1 项保持历史默认（CH4 峰峰值），其余 9 项 CH1 最大值；
+        // 删空后由 UpdateMeasureCount 显示「无」。
         AddMeasureItemRow(new MeasurePreset { Item = "VPP", Source = "CHAN4" });
+        for (int i = 1; i < 10; i++)
+            AddMeasureItemRow(new MeasurePreset { Item = "VMAX", Source = "CHAN1" });
         MainScroll.ScrollToTop();
 
         // 状态实时刷新：1.5s 查一次 :TRIG:STAT?，仅在示波器连接时生效。
@@ -3604,7 +3608,8 @@ public partial class MainWindow : Window
         public ComboBox Source = null!;
     }
 
-    private void AddMeasureItem_Click(object sender, RoutedEventArgs e) => AddMeasureItemRow(null);
+    // 用户第 14 条：「+ 添加测量项」按钮删除，AddMeasureItem_Click 一并移除；
+    // 行的来源只剩构造函数的默认种子与应用测量方案。
 
     private void AddMeasureItemRow(MeasurePreset? seed)
     {
@@ -3763,7 +3768,14 @@ public partial class MainWindow : Window
         UpdateMeasureCount();
     }
 
-    private void UpdateMeasureCount() => MeasureCountText.Text = $"{_measureRows.Count} / 10";
+    private void UpdateMeasureCount()
+    {
+        MeasureCountText.Text = $"{_measureRows.Count} / 10";
+        // 用户第 14 条：删空时用「无」替代空列表
+        bool empty = _measureRows.Count == 0;
+        MeasureItemsPanel.Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
+        MeasureCard.MeasureEmptyText.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
+    }
 
     // 把 src 行移动到 target 行的位置（拖动排序后列表与面板同步）。
     private void MoveMeasureRow(MeasureRowUi src, MeasureRowUi target)
