@@ -1697,6 +1697,15 @@ public partial class MainWindow : Window
         }
     }
 
+    // B4 栅格开关：只切垫底 Rectangle 的 Visibility，不改布局。
+    private void PegboardToggle_Click(object sender, RoutedEventArgs e)
+    {
+        if (PegboardBackdrop == null || PegboardToggle == null) return;
+        PegboardBackdrop.Visibility = PegboardToggle.IsChecked == true
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+    }
+
     private void MainScroll_ScrollChanged(object sender, ScrollChangedEventArgs e)
     {
         // 视口宽度变了（首次布局 / 窗口缩放）→ 重算页面宽度，让洞洞板栅格知道"哪里该换行"

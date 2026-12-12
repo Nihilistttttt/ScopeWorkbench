@@ -76,6 +76,12 @@
                 </StackPanel>
 
                 <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right">
+                    <ToggleButton x:Name="PegboardToggle" Content="栅格"
+                                  Style="{StaticResource PegboardToggleStyle}"
+                                  Height="34" Margin="0,0,8,0"
+                                  AutomationProperties.Name="栅格"
+                                  Click="PegboardToggle_Click"
+                                  ToolTip="显示 8px 洞洞板栅格（每 64px 一条主线），检查每张卡片外框是否落在栅格整数倍上"/>
                     <Button Content="界面微调" Click="OpenUiSettings_Click"
                             Height="34" Margin="0,0,8,0"
                             AutomationProperties.Name="界面微调"
@@ -104,7 +110,15 @@
                       ScrollChanged="MainScroll_ScrollChanged"
                       VerticalContentAlignment="Top">
             <!-- B3.1：单栏洞洞板（取消左右两栏，1280 永不横滚） -->
-            <WrapPanel x:Name="PageGrid" Orientation="Horizontal" HorizontalAlignment="Left">
+            <Grid>
+                <!-- B4 栅格开关：垫在卡片底下的 8px 洞洞板。尺寸跟随 WrapPanel 实际尺寸，
+                     不参与命中测试，低 Z 序（写在 WrapPanel 之前）。「栅格」开关只切 Visibility。 -->
+                <Rectangle x:Name="PegboardBackdrop" Fill="{StaticResource PegboardGridBrush}"
+                           HorizontalAlignment="Left" VerticalAlignment="Top"
+                           Width="{Binding ActualWidth, ElementName=PageGrid}"
+                           Height="{Binding ActualHeight, ElementName=PageGrid}"
+                           Visibility="Collapsed" IsHitTestVisible="False"/>
+                <WrapPanel x:Name="PageGrid" Orientation="Horizontal" HorizontalAlignment="Left">
 
                 <!-- ===== 左栏原 7 张卡（顺序不变） ===== -->
 
@@ -1014,6 +1028,7 @@
                     </GroupBox>
                     </ctrl:CardFrame>
             </WrapPanel>
+            </Grid>
         </ScrollViewer>
 
 

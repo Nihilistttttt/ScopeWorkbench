@@ -35,4 +35,35 @@
     <SolidColorBrush x:Key="ErrBg" Color="#FEE2E2"/>
     <SolidColorBrush x:Key="ErrSolid" Color="#B91C1C"/>
 
+    <!--
+      洞洞板栅格线（B4 栅格开关）：亮度必须明显低于卡片边框 BorderSubtle(#E2E8F0)，
+      只做"对齐参照"，不抢内容。小线 #EFF2F7（更浅）、主线 #E5EAF1（略深但仍浅于卡片边框）。
+    -->
+    <SolidColorBrush x:Key="GridLineMinor" Color="#EFF2F7"/>
+    <SolidColorBrush x:Key="GridLineMajor" Color="#E5EAF1"/>
+
+    <!--
+      8px 洞洞板平铺画刷：小线每 8px 一条，每 64px（U×8）一条加粗主线。
+      由 MainWindow 顶栏「栅格」开关控制显隐（Rectangle IsHitTestVisible=False，垫在卡片底下）。
+    -->
+    <DrawingBrush x:Key="PegboardGridBrush" TileMode="Tile" Viewport="0,0,64,64" ViewportUnits="Absolute">
+        <DrawingBrush.Drawing>
+            <DrawingGroup>
+                <!-- 小线：每 8px，避开 0/64（那里画主线） -->
+                <GeometryDrawing Geometry="M8,0 V64 M16,0 V64 M24,0 V64 M32,0 V64 M40,0 V64 M48,0 V64 M56,0 V64
+                                          M0,8 H64 M0,16 H64 M0,24 H64 M0,32 H64 M0,40 H64 M0,48 H64 M0,56 H64">
+                    <GeometryDrawing.Pen>
+                        <Pen Brush="{StaticResource GridLineMinor}" Thickness="1"/>
+                    </GeometryDrawing.Pen>
+                </GeometryDrawing>
+                <!-- 主线：64px 一条（单元块边界） -->
+                <GeometryDrawing Geometry="M0,0 H64 M0,0 V64">
+                    <GeometryDrawing.Pen>
+                        <Pen Brush="{StaticResource GridLineMajor}" Thickness="1"/>
+                    </GeometryDrawing.Pen>
+                </GeometryDrawing>
+            </DrawingGroup>
+        </DrawingBrush.Drawing>
+    </DrawingBrush>
+
 </ResourceDictionary>
