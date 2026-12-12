@@ -5,22 +5,25 @@
              xmlns:cards="clr-namespace:ScopeWorkbench.Controls.Cards">
     <!--
         B4-3 追加：CH 通道行（原 MainWindow.BuildChRow 的代码拼列翻译成 XAML，视觉逐像素不变）。
-        10 列全 Auto：名称色条 / 显示开关 / 垂直 / 偏移 / 反相 / 带宽 / 耦合 / 探头 / （空）/ 状态chip。
-        动态部分：名称列（色条+文字+按文字实测宽）由 MainWindow.SetTitle 设置；
+        10 列：名称 / 显示开关 / 垂直 / 偏移 / 反相 / 带宽 / 耦合 / 探头 / （空）/ 状态chip。
+        列宽来自 Themes/DesignTokens.xaml 的 W_RowCol* 令牌，与 MathRow.xaml 逐列一致，
+        保证 CH 与 MATH 的字段起点、状态 chip 位置完全重合。
+        动态部分：名称列（色条+文字）由 MainWindow.SetTitle 设置；
         控件 MinWidth（StretchCtl）与事件挂接同样留在 MainWindow。
     -->
     <Grid Margin="0,3,0,3">
+        <!-- 列宽口径与 MathRow.xaml 完全相同（令牌来源：Themes/DesignTokens.xaml） -->
         <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="Auto"/>
-            <ColumnDefinition Width="Auto"/>
-            <ColumnDefinition Width="Auto"/>
-            <ColumnDefinition Width="Auto"/>
-            <ColumnDefinition Width="Auto"/>
-            <ColumnDefinition Width="Auto"/>
-            <ColumnDefinition Width="Auto"/>
-            <ColumnDefinition Width="Auto"/>
-            <ColumnDefinition Width="Auto"/>
-            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="{StaticResource W_RowColName}"/>
+            <ColumnDefinition Width="{StaticResource W_RowColEnable}"/>
+            <ColumnDefinition Width="{StaticResource W_RowColScale}"/>
+            <ColumnDefinition Width="{StaticResource W_RowColOffset}"/>
+            <ColumnDefinition Width="{StaticResource W_RowColInvert}"/>
+            <ColumnDefinition Width="{StaticResource W_RowColFieldA}"/>
+            <ColumnDefinition Width="{StaticResource W_RowColFieldB}"/>
+            <ColumnDefinition Width="{StaticResource W_RowColFieldC}"/>
+            <ColumnDefinition Width="{StaticResource W_RowColAction}"/>
+            <ColumnDefinition Width="{StaticResource W_RowColStatus}"/>
         </Grid.ColumnDefinitions>
 
         <!-- 0：名称（共用部件：色条 + 文字，五行统一固定列宽，右距 12） -->
@@ -42,7 +45,8 @@
                        VerticalAlignment="Center" Margin="0,0,6,0"/>
             <ctrl:NumberUnitBox x:Name="ScaleBox" Grid.Column="1" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0"
                                 Units="V,mV,uV" BaseUnit="V" Unit="V" Text="0.2"
-                                AutoConvert="False" FieldHeight="30"/>
+                                AutoConvert="False" FieldHeight="30"
+                                MinWidth="{StaticResource W_RowNumBox}"/>
         </Grid>
 
         <!-- 3：偏移 -->
@@ -55,23 +59,26 @@
                        VerticalAlignment="Center" Margin="0,0,6,0"/>
             <ctrl:NumberUnitBox x:Name="OffsetBox" Grid.Column="1" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0"
                                 Units="V,mV,uV" BaseUnit="V" Unit="V" Text="0"
-                                AutoConvert="False" FieldHeight="30"/>
+                                AutoConvert="False" FieldHeight="30"
+                                MinWidth="{StaticResource W_RowNumBox}"/>
         </Grid>
 
         <!-- 4：反相 -->
         <CheckBox x:Name="InvertCheck" Grid.Column="4" Content="反相"
                   VerticalAlignment="Center" Margin="0,0,12,0"/>
 
-        <!-- 5：带宽 -->
+        <!-- 5：带宽（标签槽宽与 MathRow 的空占位列一致 → 两者 ComboBox 起点重合） -->
         <Grid Grid.Column="5" VerticalAlignment="Center" Margin="0,0,12,0">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="{StaticResource W_RowFieldLabelSlot}"/>
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
             <TextBlock Text="带宽" FontSize="12" Foreground="{StaticResource TextMuted}"
                        VerticalAlignment="Center" Margin="0,0,6,0"/>
             <ComboBox x:Name="BwCombo" Grid.Column="1" SelectedIndex="2" Height="30"
-                      HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0">
+                      HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0"
+                      Width="{StaticResource W_RowFieldCombo}"
+                      ctrl:UiHelpers.AutoWidth="Off">
                 <ComboBoxItem Content="OFF"/><ComboBoxItem Content="20M"/><ComboBoxItem Content="100M"/><ComboBoxItem Content="200M"/>
             </ComboBox>
         </Grid>
@@ -79,13 +86,15 @@
         <!-- 6：耦合 -->
         <Grid Grid.Column="6" VerticalAlignment="Center" Margin="0,0,12,0">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="{StaticResource W_RowFieldLabelSlot}"/>
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
             <TextBlock Text="耦合" FontSize="12" Foreground="{StaticResource TextMuted}"
                        VerticalAlignment="Center" Margin="0,0,6,0"/>
             <ComboBox x:Name="CoupCombo" Grid.Column="1" SelectedIndex="0" Height="30"
-                      HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0">
+                      HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0"
+                      Width="{StaticResource W_RowFieldCombo}"
+                      ctrl:UiHelpers.AutoWidth="Off">
                 <ComboBoxItem Content="DC"/><ComboBoxItem Content="AC"/><ComboBoxItem Content="GND"/>
             </ComboBox>
         </Grid>
@@ -93,24 +102,26 @@
         <!-- 7：探头 -->
         <Grid Grid.Column="7" VerticalAlignment="Center" Margin="0,0,12,0">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="{StaticResource W_RowFieldLabelSlot}"/>
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
             <TextBlock Text="探头" FontSize="12" Foreground="{StaticResource TextMuted}"
                        VerticalAlignment="Center" Margin="0,0,6,0"/>
             <ComboBox x:Name="ProbeCombo" Grid.Column="1" SelectedIndex="0" Height="30"
-                      HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0">
+                      HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0"
+                      Width="{StaticResource W_RowFieldCombo}"
+                      ctrl:UiHelpers.AutoWidth="Off">
                 <ComboBoxItem Content="1X"/><ComboBoxItem Content="10X"/><ComboBoxItem Content="100X"/>
             </ComboBox>
         </Grid>
 
         <!-- 8：（CH 行留空） -->
 
-        <!-- 9：状态 chip（固定宽槽 W_RowStatusSlot，靠右，防状态文字变化抖动） -->
+        <!-- 9：状态 chip（固定宽槽 W_RowColStatus，靠右；与 MathRow 同一 x 坐标） -->
         <Border x:Name="StatusChip" Grid.Column="9" CornerRadius="9" Padding="8,2,8,2"
                 Background="{StaticResource SurfaceChip}" BorderThickness="0"
                 VerticalAlignment="Center" HorizontalAlignment="Right"
-                Width="72" ToolTip="未读取">
+                Width="{StaticResource W_RowStatusSlot}" ToolTip="未读取">
             <StackPanel Orientation="Horizontal">
                 <Ellipse x:Name="StatusDot" Width="6" Height="6" VerticalAlignment="Center" Fill="#94A3B8"/>
                 <TextBlock x:Name="StatusText" Text="未读取" FontSize="12" Margin="6,0,0,0"

@@ -16,6 +16,37 @@
     <Thickness x:Key="G_PageMargin">24</Thickness>
     <sys:Double x:Key="W_RowStatusSlot">72</sys:Double>
 
+    <!--
+      CH / MATH 行字段列宽（唯一数值来源）。
+      用 GridLength 令牌而不是 Double：ColumnDefinition.Width 本身就是 GridLength，
+      XAML 里可直接 Width="{StaticResource ...}"，避免两行各写一遍字面量导致漂移。
+      · 前三组宽度按 CH 行“标签 + 控件 + 右距”的最宽情况给，MATH 行删掉的标签不补回，
+        只用同一列宽留白，因而第三字段组起点与 CH 完全一致。
+      · 最后一列是固定宽槽（= chip 宽 W_RowStatusSlot），两行都靠右对齐 → 同一 x 坐标。
+        不用 *：WrapPanel 用有限宽度测量卡片，星号列会把卡片撑宽，破坏内容定宽布局。
+      · 单位全部是 DIP（截图在 125% 缩放下 1 DIP = 1.25px）。
+    -->
+    <GridLength x:Key="W_RowColName">76</GridLength>
+    <GridLength x:Key="W_RowColEnable">36</GridLength>
+    <GridLength x:Key="W_RowColScale">176</GridLength>
+    <GridLength x:Key="W_RowColOffset">176</GridLength>
+    <GridLength x:Key="W_RowColInvert">72</GridLength>
+    <GridLength x:Key="W_RowColFieldA">120</GridLength>
+    <GridLength x:Key="W_RowColFieldB">120</GridLength>
+    <GridLength x:Key="W_RowColFieldC">120</GridLength>
+    <GridLength x:Key="W_RowColAction">32</GridLength>
+    <GridLength x:Key="W_RowColStatus">72</GridLength>
+
+    <!--
+      字段组内“标签占位”与“选择框统一宽”：
+      MATH 行用户已删掉 源A/运算/源B 的 TextBlock，不把标签加回来，
+      改用一个空的等宽占位列，使 ComboBox 起点与 CH 行“标签+框”后的起点重合；
+      两行 ComboBox 统一宽度，避免 100M / CH1 / + 等文字差异造成框宽不齐。
+    -->
+    <GridLength x:Key="W_RowFieldLabelSlot">32</GridLength>
+    <sys:Double x:Key="W_RowFieldCombo">72</sys:Double>
+    <sys:Double x:Key="W_RowNumBox">133</sys:Double>
+
     <!-- 间距（全部落在 U=8 的网格上：6 已归整为 8） -->
     <sys:Double x:Key="Space1">4</sys:Double>
     <sys:Double x:Key="Space2">8</sys:Double>
