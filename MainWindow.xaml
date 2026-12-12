@@ -253,36 +253,28 @@
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Text="模式" Style="{StaticResource Label}"/>
-                                    <ComboBox x:Name="AcqModeBox" Grid.Column="1" SelectedIndex="0" HorizontalAlignment="Stretch">
+                                    <ComboBox x:Name="AcqModeBox" Grid.Column="1" SelectedIndex="0" Margin="0,0,8,0" HorizontalAlignment="Stretch">
                                         <ComboBoxItem Content="NORM"/><ComboBoxItem Content="HRES"/><ComboBoxItem Content="PEAK"/><ComboBoxItem Content="AVER"/>
                                     </ComboBox>
-                                </Grid>
-                                <Grid Margin="0,8,0,0">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="深度" Style="{StaticResource Label}"/>
-                                    <ComboBox x:Name="MemoryDepthBox" Grid.Column="1" SelectedIndex="0" HorizontalAlignment="Stretch" Margin="0,0,8,0">
+                                    <TextBlock  Grid.Column="2" Text="深度" Style="{StaticResource Label}"/>
+                                    <ComboBox x:Name="MemoryDepthBox" Grid.Column="3" SelectedIndex="0" HorizontalAlignment="Stretch" Margin="0,0,8,0">
                                         <ComboBoxItem Content="AUTO"/><ComboBoxItem Content="1k"/><ComboBoxItem Content="10k"/>
                                         <ComboBoxItem Content="100k"/><ComboBoxItem Content="1M"/><ComboBoxItem Content="10M"/><ComboBoxItem Content="25M"/>
                                     </ComboBox>
-                                    <Button Grid.Column="2" Content="应用采样" Click="ApplyAcquisition_Click" Margin="0"/>
-                                </Grid>
-                                <Grid Margin="0,8,0,0">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="平均" Style="{StaticResource Label}"/>
-                                    <TextBox x:Name="AcqAvgBox" Grid.Column="1" HorizontalAlignment="Stretch" Text="8"
+                                    <TextBlock  Grid.Column="4"  Text="平均" Style="{StaticResource Label}"/>
+                                    <TextBox x:Name="AcqAvgBox" Grid.Column="5" Margin="0,0,8,0" HorizontalAlignment="Stretch" Text="8"
                                              ToolTip="平均次数（仅模式 = AVER 生效，:ACQuire:AVERages）"/>
-                                    <Button Grid.Column="3" Content="读取" Click="ReadAcquisition_Click" MinWidth="60"/>
+                                    <Button Grid.Column="6" Content="读取" Click="ReadAcquisition_Click" MinWidth="60"/>
+                                    <Button Grid.Column="7" Content="应用采样" Click="ApplyAcquisition_Click" Margin="0"/>
                                 </Grid>
                                 <TextBlock x:Name="AcqInfoText" Style="{StaticResource Meta}" Margin="0,8,0,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Height="32" VerticalAlignment="Center"
                                            Text="采样率 / 实际深度 / 平均次数 未读取"
