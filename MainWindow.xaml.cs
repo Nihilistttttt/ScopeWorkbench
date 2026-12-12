@@ -70,6 +70,13 @@ public partial class MainWindow : Window
     private System.Windows.Controls.TextBlock RemoteStatusText => RemoteCard.RemoteStatusText;
     private System.Windows.Controls.TextBlock RemoteUrlText => RemoteCard.RemoteUrlText;
 
+    private System.Windows.Controls.TextBlock PresetCountText => PresetCard.PresetCountText;
+    private System.Windows.Controls.ComboBox PresetSelectBox => PresetCard.PresetSelectBox;
+
+    private System.Windows.Controls.TextBlock SaveStatusText => SaveCard.SaveStatusText;
+    private System.Windows.Controls.TextBox SaveDirBox => SaveCard.SaveDirBox;
+    private System.Windows.Controls.TextBox SavePrefixBox => SaveCard.SavePrefixBox;
+
     private static readonly Color IdleDot = Color.FromRgb(0x5A, 0x6B, 0x84);
     private static readonly Color OnlineDot = Color.FromRgb(0x15, 0x80, 0x3D);
 
@@ -126,6 +133,16 @@ public partial class MainWindow : Window
         RemoteCard.RemoteStartButton.Click += StartRemote_Click;
         RemoteCard.RemoteStopButton.Click += StopRemote_Click;
         RemoteCard.RemoteCopyButton.Click += CopyRemoteUrl_Click;
+        PresetCard.PresetApplyButton.Click += ApplyPreset_Click;
+        PresetCard.PresetSaveButton.Click += SavePresetCurrent_Click;
+        PresetCard.PresetNewButton.Click += NewPreset_Click;
+        PresetCard.PresetEditButton.Click += EditPreset_Click;
+        PresetCard.PresetDeleteButton.Click += DeletePreset_Click;
+        SaveCard.SaveBrowseButton.Click += BrowseSaveDir_Click;
+        SaveCard.SaveAllButton.Click += SaveAll_Click;
+        SaveCard.SaveShotButton.Click += SaveScreenshot_Click;
+        SaveCard.SaveWaveButton.Click += ShowWaveform_Click;
+        SaveCard.SaveRefreshPrefixButton.Click += RefreshPrefix_Click;
 
         // Keep the log box from dragging the page scroll position to the bottom.
         LogBox.AddHandler(FrameworkElement.RequestBringIntoViewEvent,

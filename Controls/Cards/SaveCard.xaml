@@ -1,0 +1,59 @@
+<ctrl:CardFrame x:Class="ScopeWorkbench.Controls.Cards.SaveCard"
+                xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                xmlns:ctrl="clr-namespace:ScopeWorkbench.Controls">
+    <!--
+        B4-3 卡片拆分：保存卡。
+        纯视图：浏览/截图+CSV/只截图/波形/刷新名 五个按钮的 Click 特性已删除，
+        由 MainWindow 构造函数挂接（SaveBrowseButton / SaveAllButton / SaveShotButton /
+        SaveWaveButton / SaveRefreshPrefixButton）。
+    -->
+    <GroupBox>
+        <GroupBox.Header>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="保存" Style="{StaticResource CardHeaderTitle}"/>
+                <Border Grid.Column="1" Style="{StaticResource HeaderChip}" ToolTip="保存结果">
+                    <StackPanel Orientation="Horizontal">
+                        <Ellipse Style="{StaticResource ChipDot}"/>
+                        <TextBlock x:Name="SaveStatusText" Text="未保存" Style="{StaticResource ChipText}"/>
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </GroupBox.Header>
+        <StackPanel>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="目录" Style="{StaticResource Label}"/>
+                <!-- 路径类：不参与按字数定量，交给 * 列撑满，不设下限 -->
+                <TextBox x:Name="SaveDirBox" Grid.Column="1" Margin="0,0,8,0"
+                         ctrl:UiHelpers.AutoWidth="Off"/>
+                <Button Grid.Column="2" x:Name="SaveBrowseButton" Content="浏览" MinWidth="64" Margin="0"/>
+            </Grid>
+            <Grid Margin="0,8,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="前缀" Style="{StaticResource Label}"/>
+                <!-- 路径/前缀类：不参与按字数定量，交给 * 列撑满，不设下限 -->
+                <TextBox x:Name="SavePrefixBox" Grid.Column="1" FontFamily="Consolas, Microsoft YaHei UI"
+                         FontSize="12" ctrl:UiHelpers.AutoWidth="Off"/>
+            </Grid>
+            <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                <Button x:Name="SaveAllButton" Content="截图 + CSV"/>
+                <Button x:Name="SaveShotButton" Content="只截图" MinWidth="72"/>
+                <Button x:Name="SaveWaveButton" Content="波形" MinWidth="64"
+                        ToolTip="读取 CH1–CH4 波形并绘图预览（读取 1000 点/通道）"/>
+                <Button x:Name="SaveRefreshPrefixButton" Content="刷新名" MinWidth="72" Margin="0"/>
+            </StackPanel>
+        </StackPanel>
+    </GroupBox>
+</ctrl:CardFrame>

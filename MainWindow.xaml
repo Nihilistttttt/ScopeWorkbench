@@ -634,44 +634,8 @@
 
                 <!-- ===== 原右栏 6 张卡（顺序不变，改为流式） ===== -->
 
-                    <!-- Preset 方案组 -->
-                    <ctrl:CardFrame>
-                    <GroupBox ToolTip="把多套通道/时基/触发/信号源/测量项存成方案，一键来回切换。">
-                        <GroupBox.Header>
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Text="方案组（一键切换）" Style="{StaticResource CardHeaderTitle}"/>
-                                <Border Grid.Column="1" Style="{StaticResource HeaderChip}" ToolTip="已保存方案数量">
-                                    <StackPanel Orientation="Horizontal">
-                                        <Ellipse Style="{StaticResource ChipDot}"/>
-                                        <TextBlock x:Name="PresetCountText" Text="0 套" Style="{StaticResource ChipText}"/>
-                                    </StackPanel>
-                                </Border>
-                            </Grid>
-                        </GroupBox.Header>
-                        <StackPanel>
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <ComboBox x:Name="PresetSelectBox" Grid.Column="0" Margin="0,0,8,0"
-                                          ToolTip="选择方案后点【应用】一键切换全部参数"/>
-                                <Button Grid.Column="1" Content="应用" Style="{StaticResource PrimaryButton}"
-                                        Click="ApplyPreset_Click" MinWidth="72"/>
-                            </Grid>
-                            <WrapPanel Margin="0,8,0,0">
-                                <Button Content="保存当前" ToolTip="用界面现有参数覆盖当前方案；编辑可增删测量项（最多 10 项）" Click="SavePresetCurrent_Click" Margin="0,0,8,8"/>
-                                <Button Content="新建" Click="NewPreset_Click" MinWidth="64" Margin="0,0,8,8"/>
-                                <Button Content="编辑" Click="EditPreset_Click" MinWidth="64" Margin="0,0,8,8"/>
-                                <Button Content="删除" Style="{StaticResource DangerOutlineButton}" Click="DeletePreset_Click" MinWidth="64"/>
-                            </WrapPanel>
-                        </StackPanel>
-                    </GroupBox>
-                    </ctrl:CardFrame>
+                    <!-- Preset 方案组（B4-3 拆分为 Controls/Cards/PresetCard.xaml） -->
+                    <cards:PresetCard x:Name="PresetCard"/>
 
                     <!-- Generator -->
                     <ctrl:CardFrame>
@@ -882,57 +846,8 @@
                     </GroupBox>
                     </ctrl:CardFrame>
 
-                    <!-- Save -->
-                    <ctrl:CardFrame>
-                    <GroupBox>
-                        <GroupBox.Header>
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Text="保存" Style="{StaticResource CardHeaderTitle}"/>
-                                <Border Grid.Column="1" Style="{StaticResource HeaderChip}" ToolTip="保存结果">
-                                    <StackPanel Orientation="Horizontal">
-                                        <Ellipse Style="{StaticResource ChipDot}"/>
-                                        <TextBlock x:Name="SaveStatusText" Text="未保存" Style="{StaticResource ChipText}"/>
-                                    </StackPanel>
-                                </Border>
-                            </Grid>
-                        </GroupBox.Header>
-                        <StackPanel>
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Text="目录" Style="{StaticResource Label}"/>
-                                <!-- 路径类：不参与按字数定量，交给 * 列撑满，不设下限 -->
-                                <TextBox x:Name="SaveDirBox" Grid.Column="1" Margin="0,0,8,0"
-                                         ctrl:UiHelpers.AutoWidth="Off"/>
-                                <Button Grid.Column="2" Content="浏览" Click="BrowseSaveDir_Click" MinWidth="64" Margin="0"/>
-                            </Grid>
-                            <Grid Margin="0,8,0,0">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Text="前缀" Style="{StaticResource Label}"/>
-                                <!-- 路径/前缀类：不参与按字数定量，交给 * 列撑满，不设下限 -->
-                                <TextBox x:Name="SavePrefixBox" Grid.Column="1" FontFamily="Consolas, Microsoft YaHei UI"
-                                         FontSize="12" ctrl:UiHelpers.AutoWidth="Off"/>
-                            </Grid>
-                            <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
-                                <Button Content="截图 + CSV" Click="SaveAll_Click"/>
-                                <Button Content="只截图" Click="SaveScreenshot_Click" MinWidth="72"/>
-                                <Button Content="波形" Click="ShowWaveform_Click" MinWidth="64"
-                                        ToolTip="读取 CH1–CH4 波形并绘图预览（读取 1000 点/通道）"/>
-                                <Button Content="刷新名" Click="RefreshPrefix_Click" MinWidth="72" Margin="0"/>
-                            </StackPanel>
-                        </StackPanel>
-                    </GroupBox>
-                    </ctrl:CardFrame>
+                    <!-- Save（B4-3 拆分为 Controls/Cards/SaveCard.xaml） -->
+                    <cards:SaveCard x:Name="SaveCard"/>
 
                     <!-- Self calibration (irreversible, isolated；B4-3 拆分为 Controls/Cards/SelfCalCard.xaml) -->
                     <cards:SelfCalCard x:Name="SelfCalCard"/>
