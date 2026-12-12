@@ -1288,30 +1288,30 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// B3.1：卡片改"由内容定宽"后，行内控件不做拉伸/封顶，只保证**不低于内容宽**
-    /// （MinWidth 由内容实测：NumberUnitBox=ContentWidth、TextBox=5 字下限）。
+    /// B3.1：卡片改"由内容定宽"后，行内控件不做拉伸/封顶；宽度全部由控件自己或 UiHelpers 决定。
     /// </summary>
     /// <remarks>
-    /// 行内选择框（带宽/耦合/探头/源A/运算/源B）**不在这里设 MinWidth**：
-    /// 它们是 <c>ctrl:UiHelpers.AutoWidth="Row"</c>，宽度由 <see cref="UiHelpers.ApplyComboWidth"/>
-    /// 在 Loaded 与字号变化时按 <see cref="TextMetrics.RowComboWidth"/> 重算（贴边紧致口径）。
-    /// 早期版本在这里也把 MinWidth 设成实测值，结果成了"两道口径互相打架"：
-    /// 构建期元素还没进可视树、字号与 DPI 都还没解析，量到的是"没有选项"时的兜底 5 字宽（48 DIP），
-    /// MinWidth 一旦顶到 48，XAML 里按真实选项算出的 40 就永远生效不了
-    /// ——实测带宽框被顶宽 8 DIP、两侧各多出约 4 DIP 空白，这正是用户反馈的"选择框太宽"。
+    /// <para>
+    /// 这里**只设横向对齐**，不再设 MinWidth —— 这是本文件里唯一一处"宽度口径"的收口点，
+    /// 早期版本在这里按内容实测设 MinWidth，和控件自身的定宽逻辑打架，用户两次反馈的
+    /// 「选择框太宽 / 两侧留白」都是这条打架链导致的：
+    /// </para>
+    /// <list type="bullet">
+    ///   <item>选择框（带宽/耦合/探头/源A/运算/源B）：XAML 标了
+    ///   <c>ctrl:UiHelpers.AutoWidth="Row"</c>，由 <see cref="UiHelpers.ApplyComboWidth"/>
+    ///   在 Loaded / 字号变化时按 <see cref="TextMetrics.RowComboWidth"/> 定宽（贴边口径）。
+    ///   构建期元素还没进可视树、字号与 DPI 都没解析，此处量到的是"无选项兜底 5 字宽"48 DIP，
+    ///   一旦写成 MinWidth=48，XAML 里按真实选项算出的 40 就永远生效不了
+    ///   （实测带宽框被顶宽 8 DIP、每侧多出约 4 DIP 空白）。</item>
+    ///   <item>数值框：<see cref="NumberUnitBox"/> 自己重写 MeasureOverride 按内容定宽，
+    ///   此处再给 MinWidth 会把它钉在"构建期固定点"108.8，而同列的批量条数值框是 100.8，
+    ///   同一列里两行的人为差异 8 DIP（单位框左缘对不齐）。</item>
+    /// </list>
     /// </remarks>
     /// <param name="c">目标控件。</param>
     private static void StretchCtl(FrameworkElement c)
     {
         c.HorizontalAlignment = HorizontalAlignment.Left;
-        c.MinWidth = c switch
-        {
-            NumberUnitBox nub => nub.ContentWidth(),
-            // 行内下拉走 UiHelpers 的 Row 口径自定宽，这里不要插 MinWidth（见 remarks）
-            ComboBox => 0,
-            TextBox tb => TextMetrics.InputWidth(TextMetrics.InputChars, tb),
-            _ => 0,
-        };
     }
 
     // B4-3 追加：CH/MATH 行的列结构、控件、边距已翻译成 Controls/Cards/ChannelRow.xaml /
@@ -1717,10 +1717,10 @@ public partial class MainWindow : Window
     /// </summary>
     /// <remarks>
     /// 为什么要这段代码：横向滚动改成 <c>Auto</c> 之后，ScrollViewer 用**无限宽**去测量内容，
-    /// 于是 <c>WrapPanel</c> 永远不会换行（所有卡排成一行），右栏被推到屏幕外。
+    /// 于是 <c>WrapPanel</c> 永远不会换行（所有卡排成一行），右侧卡被推到屏幕外。
     /// 这里按"优先填满视口，视口过窄时才允许横向滚动"给 PageGrid 定宽：
-    /// <c>宽度 = max(视口宽, 右栏 420 + 间距 16 + 左栏最宽的卡)</c>。
-    /// 右栏 420 是既定定宽（本轮不动），左栏最宽卡 = 通道/数学通道那张（取它的 DesiredSize）。
+    /// <c>宽度 = max(视口宽, 最宽的那张卡的外框宽)</c>。
+    /// 最宽的卡 = 通道/数学通道那张（取它的 DesiredSize；本轮表头化后 712，含 2U 间距 728）。
     /// </remarks>
     private void SyncPageWidth()
     {
@@ -1729,28 +1729,43 @@ public partial class MainWindow : Window
         double viewport = MainScroll.ViewportWidth;
         if (viewport <= 0 || double.IsNaN(viewport)) return;   // 还没完成首次布局
 
-        // B3.1：取消左右两栏后，页面下限就是"最宽的那张卡"（= 通道卡，上限 960），
-        // 所以 1280 视口（1232）永远装得下，不会再出现横向滚动条。
-        double widestCard = 960;
+        // B3.1：取消左右两栏后，页面下限就是"最宽的那张卡"。
+        // 本轮通道卡从 936 收到 712（外框 728），所以下限从 960 降到 728：
+        // 1280 视口（1232）永远装得下，不会再出现横向滚动条。
+        // 上限 960 保留为兜底：万一某天卡内容异常膨胀，页面宽度也不会失控。
+        double widestCard = 728;
         if (ChannelCard != null)
         {
             var size = ChannelCard.CardSize();
-            if (size.Width > 0) widestCard = Math.Min(960, size.Width);
+            if (size.Width > 0) widestCard = Math.Min(960, size.Width + CardFrame.Gutter);
         }
 
         double minWidth = widestCard;
         double target = Math.Max(viewport, minWidth);
         if (!PageGrid.Width.Equals(target)) PageGrid.Width = target;
 
-        // B4-2：采样卡"窄空间自动折行"。1264.2 = 通道卡(976) + 时基卡(288) 的装箱下限——
-        // 视口低于它时「时基(288)+采样(单行520)+触发(608)」无论如何排不进同一行，触发卡会独行留下大空洞；
-        // 此时把采样卡**字段行 WrapPanel** 压到 MaxWidth=262（内容级，不碰 CardFrame 外框口径）：
-        // 折行后字段行 ≤262 → GroupBox 262+26(padding) → 外框 snap8+16 ≤ 304，三张卡正好一排。
-        // 正常宽度（含最大化视口）不设上限，保持用户定稿的单行布局。
+        // B4-2：采样卡"窄空间自动折行"（阈值本轮重新核算）。
+        // 装箱实测（125% 缩放截图量得，单位 DIP，均含 2U 间距）：
+        //   通道卡 728 + 时基卡 264 = 992   → 1232 视口下两者同排（旧布局通道卡 952 时是 1216，勉强）
+        //   采样卡 520 + 触发卡 584 = 1104  → 同排刚好装下，触发卡不会独行留空洞
+        // 也就是说 1280 视口（1232，= MinWidth 下的最小视口）以上**不再触发折行**，
+        // 折行分支只剩兜底作用：视口低于「通道卡 + 时基卡」时，时基卡会被挤到第二排，
+        // 此时把采样卡字段行压到 MaxWidth=262 能让第二排更紧凑（采样卡外框 520 → 304）。
+        // 阈值用实测值推导而不是写死：时基卡宽度本轮也跟着单位下拉收紧变过（288 → 264）。
         // ⚠ MaxWidth 不能设 NaN（ArgumentException，会在 Loaded 期间的同步布局里打断 Loaded），
         // "不设上限"的正确写法是 PositiveInfinity（MaxWidth 的默认值）。
-        double acqFieldsMax = viewport < 1265 ? 262 : double.PositiveInfinity;
+        double packFloor = widestCard + Footprint(TimebaseCard);
+        double acqFieldsMax = viewport < packFloor ? 262 : double.PositiveInfinity;
         if (!AcqFieldsPanel.MaxWidth.Equals(acqFieldsMax)) AcqFieldsPanel.MaxWidth = acqFieldsMax;
+    }
+
+    /// <summary>卡片外框宽（含 2U 间距）；卡片尚未布局完时返回 0。</summary>
+    /// <param name="card">目标卡片。</param>
+    private static double Footprint(Controls.CardFrame? card)
+    {
+        if (card == null) return 0;
+        var size = card.CardSize();
+        return size.Width > 0 ? size.Width + CardFrame.Gutter : 0;
     }
 
     private void UpdateChannelSummaries()

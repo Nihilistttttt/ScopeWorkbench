@@ -20,60 +20,59 @@
       CH / MATH 行字段列宽（唯一数值来源）。
       用 GridLength 令牌而不是 Double：ColumnDefinition.Width 本身就是 GridLength，
       XAML 里可直接 Width="{StaticResource ...}"，避免两行各写一遍字面量导致漂移。
-      · 三个字段槽按 CH 行“标签槽 32 + 选择框 56 + 右距 8”给 = 96 DIP；
-        MATH 行删掉的标签不补回，只用同一列宽留白，因而第三字段组起点与 CH 完全一致。
-      · Action 槽从 32 收到 8 DIP：原本探头框右缘到 chip 左缘隔着 32 DIP 空槽，
-        是通道卡右侧大片空白的来源；保留 8 DIP 做最小视觉呼吸，chip 仍独占 col9。
-      · 最后一列是固定宽槽（= chip 宽 W_RowStatusSlot），两行都靠右对齐 → 同一 x 坐标。
-        不用 *：WrapPanel 用有限宽度测量卡片，星号列会把卡片撑宽，破坏内容定宽布局。
-      · 批量条复用同一组令牌，逐列对齐不回归；CH1-4 / MATH1 五行 chip 同 x。
-      · 单位全部是 DIP（截图在 125% 缩放下 1 DIP = 1.25px）。
+
+      ⚠ 表头化（用户要求「垂直/偏移/带宽等题头全部单独放在最上面一行」）：
+      行内标签全部搬到 ChannelCard.xaml 的 ChannelHeaderRow，字段列不再预留 32 DIP 的
+      标签槽，列宽口径从「标签槽 + 控件」改为「控件 + 右距 + 余量」。逐列推导：
+      · Name 76        = 名称部件 72（ChannelNameTag 按 "MATH4" SemiBold13 实测）+ 4 呼吸
+      · Enable 36      = 勾选框命中区 24 + 右距 12（表头“显示”）
+      · Scale/Offset 120 = NumberUnitBox 101（数字区 64 + 间隙 5 + 单位选择框 32，均实测）
+                          + 右距 8 = 109 → ceil8 = 120（余 11 DIP 吸收回读值变长）
+      · Invert 36      = 裸勾选框命中区 32 + 4（表头“反相”，语义靠表头 + ToolTip）
+      · FieldA/B/C 72  = 选择框 40（TextMetrics 按最长项 "200M" 32.69 + RowComboChrome 6）
+                         + 右距 8 + 24 余量。这 24 DIP 不是浪费：
+                         ① MATH 行四控件（源A/运算/源B/✕）靠它落在「带宽框左缘 … 探头框右缘」
+                            区间内（col5 起点到探头框右缘共 2×72 + 40 = 184 DIP，
+                            四控件紧致排列约 144 DIP，见 MathRow.xaml）；
+                         ② 兼作“界面参数”把字号调大后选择框变宽的吸收量（80 以内不出列）。
+      · Action 8       = 探头框与状态 chip 之间 8 DIP 最小视觉呼吸（MATH 的 ✕ 不用它）
+      · Status 72      = chip 固定宽（右对齐）→ 三套 Grid 的 chip 落在同一 x 坐标。
+      不用 *：WrapPanel 用有限宽度测量卡片，星号列会把卡片撑宽，破坏内容定宽布局。
+      批量条复用同一组令牌，逐列对齐不回归；CH1-4 / MATH1 五行 chip 同 x。
+      单位全部是 DIP（截图在 125% 缩放下 1 DIP = 1.25px）。
+      列宽合计 684 → 卡片（GroupBox 2×12 padding + 2×1 边框）710 → ceil8 = 712 DIP。
     -->
     <GridLength x:Key="W_RowColName">76</GridLength>
     <GridLength x:Key="W_RowColEnable">36</GridLength>
-    <GridLength x:Key="W_RowColScale">176</GridLength>
-    <GridLength x:Key="W_RowColOffset">176</GridLength>
-    <GridLength x:Key="W_RowColInvert">72</GridLength>
-    <GridLength x:Key="W_RowColFieldA">96</GridLength>
-    <GridLength x:Key="W_RowColFieldB">96</GridLength>
-    <GridLength x:Key="W_RowColFieldC">96</GridLength>
+    <GridLength x:Key="W_RowColScale">120</GridLength>
+    <GridLength x:Key="W_RowColOffset">120</GridLength>
+    <GridLength x:Key="W_RowColInvert">36</GridLength>
+    <GridLength x:Key="W_RowColFieldA">72</GridLength>
+    <GridLength x:Key="W_RowColFieldB">72</GridLength>
+    <GridLength x:Key="W_RowColFieldC">72</GridLength>
     <GridLength x:Key="W_RowColAction">8</GridLength>
     <GridLength x:Key="W_RowColStatus">72</GridLength>
 
     <!--
-      MATH 行专属：源A / 运算 / 源B / 删除按钮四控件的不等宽槽位。
-      槽宽 = 控件宽 + 其后间隔：前三个 56+12=68 DIP，末槽 40 DIP；
-      前导空白 32 DIP（等价于 CH 行的标签槽）施加在跨 col5~col8 容器上。
-      起点依次为 col5 后 32/100/168/236 DIP —— 首框与 CH 带宽框左边缘重合；
-      末个 ✕ 按钮右边缘在 col5 后 276 DIP，仍收进探头框右边缘（280 DIP）以内。
-      四槽合计 68*3+40 = 244 DIP ≤ col5~col8 的 296 DIP（96*3+8），
-      col9 起点由行令牌统一决定，故状态 chip 与 CH1~CH4 行像素级对齐。
-      相邻控件间隔均为 12 DIP，整体紧致且均匀。
+      MATH 行的 ✕ 删除按钮：40 DIP 图标按钮（与 W_MeasureBtn / W_MeasureGrip 同类，
+      非文字派生尺寸）。四控件用横向 StackPanel + 8 DIP 间距紧致排列，
+      不再需要「固定槽位」令牌——槽宽无法同时适配 CH1(32) 与 +(16) 两种宽度，
+      用固定槽会得到参差间隔（实测 16.8 / 32.8 / 14.4 DIP），与「紧致排列」冲突。
     -->
-    <GridLength x:Key="W_RowMathSlotA">68</GridLength>
-    <GridLength x:Key="W_RowMathSlotB">68</GridLength>
-    <GridLength x:Key="W_RowMathSlotC">68</GridLength>
-    <GridLength x:Key="W_RowMathSlotD">40</GridLength>
-    <!-- 前导空白 = CH 行字段组内的标签槽宽，施加在 MATH 跨列容器上，使首框与带宽框左边缘重合 -->
-    <Thickness x:Key="M_RowMathSlotLead">32,0,0,0</Thickness>
     <sys:Double x:Key="W_RowMathDelButton">40</sys:Double>
 
     <!--
-      字段组内“标签占位”与“选择框统一宽”：
-      MATH 行用户已删掉 源A/运算/源B 的 TextBlock，不把标签加回来，
-      改用一个空的等宽占位列，使 ComboBox 起点与 CH 行“标签+框”后的起点重合。
-      行内选择框宽度 = TextMetrics.RowComboWidth 口径（最长项实测 + RowComboChrome 6）：
-      "200M"/"100M" 实测 32.69 DIP + 6 → ceil8 = 40。
-      40 DIP 的框里文字两侧各只剩 3.7 DIP 贴边量，肉眼看不到空白
-      （旧口径 56 会留 7.7 DIP 一侧，就是用户反馈的"选择框内部两边留白"）。
+      行内选择框期望宽度（CH / MATH / 批量条三处）：
+      40 DIP = TextMetrics.RowComboWidth 口径 —— 最长项 "200M"/"100M" 实测 32.69 DIP
+      + RowComboChrome 6（边框 2 + Padding 1,0 共 2 + 余量 2）→ ceil8 = 40。
+      框内每侧只剩 (40 - 32.69) / 2 = 3.7 DIP 的贴边量，肉眼看不到两侧空白
+      （旧口径 56 会留 7.7 DIP 一侧）。
       这是**初始值**：行内框统一用 <c>ctrl:UiHelpers.AutoWidth="Row"</c>，
-      Loaded 之后与字号变化时由 UiHelpers 按同一口径重算；
-      XAML 里的 Width 只保证首帧不跳变、并让预期宽度在 XAML 里一眼可见。
+      Loaded 之后与字号变化时由 UiHelpers 按同一口径重算（字号调大 → 框变宽），
+      XAML 里的 Width 只保证首帧不跳变、并让"预期宽度"在 XAML 里一眼可见。
       选择框模板见 Themes/Controls.xaml 的 x:Key="RowFieldCombo"（Padding=1,0）。
     -->
-    <GridLength x:Key="W_RowFieldLabelSlot">32</GridLength>
     <sys:Double x:Key="W_RowFieldCombo">40</sys:Double>
-    <sys:Double x:Key="W_RowNumBox">133</sys:Double>
 
     <!-- 间距（全部落在 U=8 的网格上：6 已归整为 8） -->
     <sys:Double x:Key="Space1">4</sys:Double>

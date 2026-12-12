@@ -7,17 +7,15 @@
         MATH 数学通道行：10 列 = 名称 / 显示开关 / 垂直 / 偏移 / 反相 / 源A / 运算 / 源B / 删除按钮 / 状态chip。
         布局口径（关键）：chip 的 x 只取决于 col0~col4 列宽之和 + col9 的列宽/对齐，
           与 col5~col8 内部如何分配无关。因此 col0~col4 与 col9 逐列沿用 CH 行的 W_RowCol* 令牌，完全不动。
-        col5~col8 由行令牌统一为 96/96/96/8 DIP；控件在跨列槽内按 68/68/68/40 DIP
-          分槽左对齐，并统一带 32 DIP 前导空白（等价于 CH 行的标签槽），
-          起点依次为 col5 后 32/100/168/236 DIP —— 首框与 CH 行带宽框左边缘重合，
-          末个 ✕ 按钮右边缘在 col5 后 276 DIP，收进探头框右边缘（280 DIP）以内；
-          四控件间隔均为 12 DIP，紧致且均匀。col9 由同一组行令牌定位，
-          状态 chip 与 CH1~CH4 行仍像素级对齐。
+        col5~col8 由行令牌统一为 72/72/72/8 DIP（共 224 DIP）；四控件在跨列容器里紧致排列：
+          起点贴 col5（= CH 行带宽框左缘，表头化后行内标签已上移，不再有 32 DIP 前导空白），
+          控件之间统一 8 DIP 间距，合计约 144 DIP，右端仍在探头框右缘（col5 后 184 DIP）以内，
+          距 chip（col5 后 224 DIP）还有 80 DIP 净空。
         用户已删掉源A/运算/源B 的标签——不补回；chip 在 col9、删除按钮在 col8——保持不变。
         动态部分：名称列由 MainWindow.SetTitle 设置；事件（含 ✕ 删除）挂接留在 MainWindow。
     -->
     <Grid Margin="0,3,0,3">
-        <!-- col0~col4 / col9 与 ChannelRow.xaml 同源令牌；col5~col8 重分为 68/68/68/40 DIP 槽 -->
+        <!-- col0~col4 / col9 与 ChannelRow.xaml 同源令牌；col5~col8 只当"位置锚点"，内部不再分槽 -->
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="{StaticResource W_RowColName}"/>
             <ColumnDefinition Width="{StaticResource W_RowColEnable}"/>
@@ -37,87 +35,69 @@
                               Width="{x:Static cards:ChannelNameTag.NameColumnWidth}"
                               Margin="0,0,12,0"/>
 
-        <!-- 1：显示开关 -->
+        <!-- 1：显示开关（表头“显示”） -->
         <CheckBox x:Name="EnCheck" Grid.Column="1" IsChecked="True" VerticalAlignment="Center" Margin="0,0,12,0"
                   ToolTip="显示该数学通道"/>
 
-        <!-- 2：垂直 -->
-        <Grid Grid.Column="2" VerticalAlignment="Center" Margin="0,0,12,0">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="Auto"/>
-            </Grid.ColumnDefinitions>
-            <TextBlock Text="垂直" FontSize="12" Foreground="{StaticResource TextMuted}"
-                       VerticalAlignment="Center" Margin="0,0,6,0"/>
-            <ctrl:NumberUnitBox x:Name="ScaleBox" Grid.Column="1" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0"
-                                Units="V,mV,uV" BaseUnit="V" Unit="V" Text="0.2"
-                                AutoConvert="False" FieldHeight="30"
-                                MinWidth="{StaticResource W_RowNumBox}"/>
-        </Grid>
+        <!-- 2：垂直（表头“垂直”） -->
+        <ctrl:NumberUnitBox x:Name="ScaleBox" Grid.Column="2" HorizontalAlignment="Left" VerticalAlignment="Center"
+                            Margin="{StaticResource FieldGapRight}"
+                            Units="V,mV,uV" BaseUnit="V" Unit="V" Text="0.2"
+                            AutoConvert="False" FieldHeight="30"/>
 
-        <!-- 3：偏移 -->
-        <Grid Grid.Column="3" VerticalAlignment="Center" Margin="0,0,12,0">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="Auto"/>
-            </Grid.ColumnDefinitions>
-            <TextBlock Text="偏移" FontSize="12" Foreground="{StaticResource TextMuted}"
-                       VerticalAlignment="Center" Margin="0,0,6,0"/>
-            <ctrl:NumberUnitBox x:Name="OffsetBox" Grid.Column="1" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0"
-                                Units="V,mV,uV" BaseUnit="V" Unit="V" Text="0"
-                                AutoConvert="False" FieldHeight="30"
-                                MinWidth="{StaticResource W_RowNumBox}"/>
-        </Grid>
+        <!-- 3：偏移（表头“偏移”） -->
+        <ctrl:NumberUnitBox x:Name="OffsetBox" Grid.Column="3" HorizontalAlignment="Left" VerticalAlignment="Center"
+                            Margin="{StaticResource FieldGapRight}"
+                            Units="V,mV,uV" BaseUnit="V" Unit="V" Text="0"
+                            AutoConvert="False" FieldHeight="30"/>
 
-        <!-- 4：反相（MATH 专属提示） -->
-        <CheckBox x:Name="InvertCheck" Grid.Column="4" Content="反相"
-                  VerticalAlignment="Center" Margin="0,0,12,0"
+        <!-- 4：反相（表头“反相”；裸勾选框 32×30，MATH 专属提示保留） -->
+        <CheckBox x:Name="InvertCheck" Grid.Column="4" Width="32" Height="30"
+                  HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0"
                   ToolTip="运算结果反相（对 FFT 无效）"/>
 
         <!--
-          5~8：四控件统一放在跨列容器里，容器左边距 = CH 行的标签槽宽（32 DIP）。
-          每控件在自己的 68/68/68/40 DIP 槽内左对齐，可用宽度不再被前导空白挤占，
-          故三个 ComboBox 仍是完整的 56 DIP 宽；四控件起点依次为 col5 后 32/100/168/236 DIP。
+          5~8：四控件放在跨列容器里（贴 col5 起点，无前导空白）。
+          容器用横向 StackPanel 而不是「固定槽位 Grid」：三个选择框的宽度由
+          UiHelpers 的 Row 口径按各自最长选项实测（CH1=32 / +=16 …），宽度各不相同，
+          用固定槽会得到 16.8 / 32.8 / 14.4 这种参差间隔；StackPanel + 统一 8 DIP 间距
+          才是用户要的「紧致排列」。整体合计 ≈ 32+8+16+8+32+8+40 = 144 DIP，
+          起点在带宽框左缘（col5 起点），右端 144 < 168（探头框右缘 = col5 后 2×72+40），
+          稳稳落在「带宽框 … 探头框」区间内，距 chip（col5 后 224 DIP）还有 80 DIP 净空。
         -->
-        <Grid Grid.Column="5" Grid.ColumnSpan="4" Margin="{StaticResource M_RowMathSlotLead}"
-              VerticalAlignment="Center">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="{StaticResource W_RowMathSlotA}"/>
-                <ColumnDefinition Width="{StaticResource W_RowMathSlotB}"/>
-                <ColumnDefinition Width="{StaticResource W_RowMathSlotC}"/>
-                <ColumnDefinition Width="{StaticResource W_RowMathSlotD}"/>
-            </Grid.ColumnDefinitions>
+        <StackPanel Grid.Column="5" Grid.ColumnSpan="4" Orientation="Horizontal"
+                    HorizontalAlignment="Left" VerticalAlignment="Center">
 
             <!-- 5：源A（标签已由用户删除，不补回；与 CH 行带宽框左边缘重合） -->
-            <ComboBox x:Name="SourceA" Grid.Column="0" SelectedIndex="0"
-                      Style="{StaticResource RowFieldCombo}" Height="30"
-                      HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0"
+            <ComboBox x:Name="SourceA" SelectedIndex="0" Height="30"
+                      Style="{StaticResource RowFieldCombo}"
+                      VerticalAlignment="Center" Margin="{StaticResource FieldGapRight}"
                       Width="{StaticResource W_RowFieldCombo}"
                       ctrl:UiHelpers.AutoWidth="Row">
                 <ComboBoxItem Content="CH1"/><ComboBoxItem Content="CH2"/><ComboBoxItem Content="CH3"/><ComboBoxItem Content="CH4"/>
             </ComboBox>
-            <!-- 6：运算（与源A 间隔 18 DIP） -->
-            <ComboBox x:Name="OpCombo" Grid.Column="1" SelectedIndex="0"
-                      Style="{StaticResource RowFieldCombo}" Height="30"
-                      HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0"
+            <!-- 6：运算（与源A 间隔 8 DIP） -->
+            <ComboBox x:Name="OpCombo" SelectedIndex="0" Height="30"
+                      Style="{StaticResource RowFieldCombo}"
+                      VerticalAlignment="Center" Margin="{StaticResource FieldGapRight}"
                       Width="{StaticResource W_RowFieldCombo}"
                       ctrl:UiHelpers.AutoWidth="Row">
                 <ComboBoxItem Content="+"/><ComboBoxItem Content="−"/><ComboBoxItem Content="×"/><ComboBoxItem Content="÷"/>
             </ComboBox>
-            <!-- 7：源B（与运算框间隔 18 DIP） -->
-            <ComboBox x:Name="SourceB" Grid.Column="2" SelectedIndex="1"
-                      Style="{StaticResource RowFieldCombo}" Height="30"
-                      HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0"
+            <!-- 7：源B（与运算框间隔 8 DIP） -->
+            <ComboBox x:Name="SourceB" SelectedIndex="1" Height="30"
+                      Style="{StaticResource RowFieldCombo}"
+                      VerticalAlignment="Center" Margin="{StaticResource FieldGapRight}"
                       Width="{StaticResource W_RowFieldCombo}"
                       ctrl:UiHelpers.AutoWidth="Row">
                 <ComboBoxItem Content="CH1"/><ComboBoxItem Content="CH2"/><ComboBoxItem Content="CH3"/><ComboBoxItem Content="CH4"/>
             </ComboBox>
-            <!-- 8：删除按钮（✕，右边缘收进探头框以内；与源B 间隔 18 DIP） -->
-            <Button x:Name="DelButton" Grid.Column="3" Content="✕"
+            <!-- 8：删除按钮（✕，40 DIP 图标按钮；与源B 间隔 8 DIP） -->
+            <Button x:Name="DelButton" Content="✕"
                     Width="{StaticResource W_RowMathDelButton}" MinWidth="{StaticResource W_RowMathDelButton}" Padding="0"
                     VerticalAlignment="Center" HorizontalAlignment="Left" Margin="0"
                     ToolTip="删除该数学通道"/>
-        </Grid>
+        </StackPanel>
         <!-- 9：状态 chip（固定宽槽 W_RowColStatus，靠右；与 CH 行同一 x 坐标） -->
         <Border x:Name="StatusChip" Grid.Column="9" CornerRadius="9" Padding="8,2,8,2"
                 Background="{StaticResource SurfaceChip}" BorderThickness="0"
