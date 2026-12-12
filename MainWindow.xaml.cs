@@ -77,6 +77,29 @@ public partial class MainWindow : Window
     private System.Windows.Controls.TextBox SaveDirBox => SaveCard.SaveDirBox;
     private System.Windows.Controls.TextBox SavePrefixBox => SaveCard.SavePrefixBox;
 
+    private System.Windows.Controls.TextBlock GenStatusText => GeneratorCard.GenStatusText;
+    private Controls.NumberUnitBox GenFreqBox => GeneratorCard.GenFreqBox;
+    private Controls.NumberUnitBox GenPhaseBox => GeneratorCard.GenPhaseBox;
+    private Controls.NumberUnitBox GenVppBox => GeneratorCard.GenVppBox;
+    private Controls.NumberUnitBox GenOffsetBox => GeneratorCard.GenOffsetBox;
+    private Controls.NumberUnitBox GenHighBox => GeneratorCard.GenHighBox;
+    private Controls.NumberUnitBox GenLowBox => GeneratorCard.GenLowBox;
+    private System.Windows.Controls.Button GenOutputButton => GeneratorCard.GenOutputButton;
+
+    private System.Windows.Controls.TextBlock TimebaseStatusText => TimebaseCard.TimebaseStatusText;
+    private Controls.NumberUnitBox FreqBox => TimebaseCard.FreqBox;
+    private System.Windows.Controls.TextBox PeriodsBox => TimebaseCard.PeriodsBox;
+    private Controls.NumberUnitBox TimebaseBox => TimebaseCard.TimebaseBox;
+    private System.Windows.Controls.CheckBox FollowDgFreqCheck => TimebaseCard.FollowDgFreqCheck;
+    private System.Windows.Controls.TextBlock TimebaseResultText => TimebaseCard.TimebaseResultText;
+
+    private System.Windows.Controls.TextBlock AcqStatusText => AcqCard.AcqStatusText;
+    private System.Windows.Controls.ComboBox AcqModeBox => AcqCard.AcqModeBox;
+    private System.Windows.Controls.ComboBox MemoryDepthBox => AcqCard.MemoryDepthBox;
+    private System.Windows.Controls.TextBox AcqAvgBox => AcqCard.AcqAvgBox;
+    private System.Windows.Controls.TextBlock AcqInfoText => AcqCard.AcqInfoText;
+    private System.Windows.Controls.WrapPanel AcqFieldsPanel => AcqCard.AcqFieldsPanel;
+
     private static readonly Color IdleDot = Color.FromRgb(0x5A, 0x6B, 0x84);
     private static readonly Color OnlineDot = Color.FromRgb(0x15, 0x80, 0x3D);
 
@@ -143,6 +166,15 @@ public partial class MainWindow : Window
         SaveCard.SaveShotButton.Click += SaveScreenshot_Click;
         SaveCard.SaveWaveButton.Click += ShowWaveform_Click;
         SaveCard.SaveRefreshPrefixButton.Click += RefreshPrefix_Click;
+        GeneratorCard.GenApplyButton.Click += ApplyGenerator_Click;
+        GeneratorCard.GenOutputButton.Click += GenOutputButton_Click;
+        GeneratorCard.GenReadButton.Click += ReadDgStatus_Click;
+        TimebaseCard.TbAutoButton.Click += AutoTimebase_Click;
+        TimebaseCard.TbMinusButton.Click += NudgeTimebaseMinus_Click;
+        TimebaseCard.TbPlusButton.Click += NudgeTimebasePlus_Click;
+        TimebaseCard.TbSetButton.Click += SetTimebase_Click;
+        AcqCard.AcqReadButton.Click += ReadAcquisition_Click;
+        AcqCard.AcqApplyButton.Click += ApplyAcquisition_Click;
 
         // Keep the log box from dragging the page scroll position to the bottom.
         LogBox.AddHandler(FrameworkElement.RequestBringIntoViewEvent,

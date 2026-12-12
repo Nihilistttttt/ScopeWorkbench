@@ -1,0 +1,84 @@
+<ctrl:CardFrame x:Class="ScopeWorkbench.Controls.Cards.GeneratorCard"
+                xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                xmlns:ctrl="clr-namespace:ScopeWorkbench.Controls">
+    <!--
+        B4-3 卡片拆分：信号发生器 DG4102 卡。
+        纯视图：应用/开启输出/读取 三个按钮的 Click 特性已删除，由 MainWindow 构造函数挂接
+        （GenApplyButton / GenOutputButton / GenReadButton）。
+        频率-相位-Vpp-偏置-高-低 的联动（TextChanged/UnitChanged）同样由 MainWindow 构造函数挂接。
+    -->
+    <GroupBox>
+        <GroupBox.Header>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="信号发生器 DG4102" Style="{StaticResource CardHeaderTitle}"/>
+                <Border Grid.Column="1" Style="{StaticResource HeaderChip}" ToolTip="信号源回读">
+                    <StackPanel Orientation="Horizontal">
+                        <Ellipse Style="{StaticResource ChipDot}"/>
+                        <TextBlock x:Name="GenStatusText" Text="未连接" Style="{StaticResource ChipText}"/>
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </GroupBox.Header>
+        <StackPanel>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="频率" Style="{StaticResource Label}"/>
+                <ctrl:NumberUnitBox x:Name="GenFreqBox" Grid.Column="1" Margin="0,0,10,0"
+                                    Units="Hz,kHz,MHz" BaseUnit="Hz" Unit="Hz" Text="10"/>
+                <TextBlock Grid.Column="2" Text="相位" Style="{StaticResource Label}"/>
+                <ctrl:NumberUnitBox x:Name="GenPhaseBox" Grid.Column="3"
+                                    Units="deg,rad" BaseUnit="deg" Unit="deg" Text="0"/>
+            </Grid>
+            <Grid Margin="0,8,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="Vpp" Style="{StaticResource Label}"/>
+                <ctrl:NumberUnitBox x:Name="GenVppBox" Grid.Column="1" Margin="0,0,10,0"
+                                    Units="V,mV" BaseUnit="V" Unit="V" Text="1.0"/>
+                <TextBlock Grid.Column="2" Text="偏置" Style="{StaticResource Label}"/>
+                <ctrl:NumberUnitBox x:Name="GenOffsetBox" Grid.Column="3"
+                                    AutoConvert="False"
+                                    Units="V,mV,uV" BaseUnit="V" Unit="V" Text="0"/>
+            </Grid>
+            <Grid Margin="0,8,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="高" Style="{StaticResource Label}"/>
+                <ctrl:NumberUnitBox x:Name="GenHighBox" Grid.Column="1" Margin="0,0,10,0"
+                                    AutoConvert="False"
+                                    Units="V,mV,uV" BaseUnit="V" Unit="V" Text="0.5"/>
+                <TextBlock Grid.Column="2" Text="低" Style="{StaticResource Label}"/>
+                <ctrl:NumberUnitBox x:Name="GenLowBox" Grid.Column="3"
+                                    AutoConvert="False"
+                                    Units="V,mV,uV" BaseUnit="V" Unit="V" Text="-0.5"/>
+            </Grid>
+            <TextBlock Text="Vpp/偏置 ↔ 高/低 自动换算 · 硬限 4 Vpp"
+                       Style="{StaticResource Meta}" Margin="0,6,0,0"/>
+            <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                <Button x:Name="GenApplyButton" Content="应用" Style="{StaticResource PrimaryButton}" MinWidth="72"/>
+                <Button x:Name="GenOutputButton" Content="开启输出" Style="{StaticResource GoodOutlineButton}"
+                        Margin="12,0,8,0"
+                        ToolTip="按当前状态切换 :OUTP1:STAT ON/OFF"/>
+                <Button x:Name="GenReadButton" Content="读取" MinWidth="62" Margin="0"/>
+            </StackPanel>
+        </StackPanel>
+    </GroupBox>
+</ctrl:CardFrame>
