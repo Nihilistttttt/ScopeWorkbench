@@ -97,13 +97,11 @@ public partial class MainWindow : Window
     private System.Windows.Controls.TextBox PeriodsBox => TimebaseCard.PeriodsBox;
     private Controls.NumberUnitBox TimebaseBox => TimebaseCard.TimebaseBox;
     private System.Windows.Controls.CheckBox FollowDgFreqCheck => TimebaseCard.FollowDgFreqCheck;
-    private System.Windows.Controls.TextBlock TimebaseResultText => TimebaseCard.TimebaseResultText;
 
     private System.Windows.Controls.TextBlock AcqStatusText => AcqCard.AcqStatusText;
     private System.Windows.Controls.ComboBox AcqModeBox => AcqCard.AcqModeBox;
     private System.Windows.Controls.ComboBox MemoryDepthBox => AcqCard.MemoryDepthBox;
     private System.Windows.Controls.TextBox AcqAvgBox => AcqCard.AcqAvgBox;
-    private System.Windows.Controls.TextBlock AcqInfoText => AcqCard.AcqInfoText;
     private System.Windows.Controls.WrapPanel AcqFieldsPanel => AcqCard.AcqFieldsPanel;
 
     private System.Windows.Controls.TextBlock TriggerStatusText => TrigCard.TriggerStatusText;
@@ -1299,7 +1297,6 @@ public partial class MainWindow : Window
             {
                 double seconds = periods / freq / 10.0;
                 await SetTimebaseCoreAsync(seconds);
-                TimebaseResultText.Text = $"{periods} 周期 @ {freq:G6} Hz → 时基 {seconds:G6} s/div（跟随源）";
                 Log($"时基跟随：{freq:G6} Hz, {periods} 周期 → {seconds:G6} s/div");
             }
         }
@@ -1830,24 +1827,29 @@ public partial class MainWindow : Window
     /// </summary>
     /// <remarks>
     /// <para>
-    /// 三张卡（时基 424 / 采样 296 / 发生器 504，均为含间距的外框宽）在通道卡(616)右侧怎么摆，
-    /// 取决于右侧还剩多少：
+    /// 三张卡（时基 424×152 / 采样 296×152 / 发生器 656×256，均为含 16 DIP 间距的外框尺寸，
+    /// 实测值随卡片内容变）在通道卡(616)右侧怎么摆，取决于右侧还剩多少：
     /// </para>
     /// <list type="number">
-    ///   <item><b>形态 2（需 视口 ≥ 616+928 = 1544，实际升档阈值 1552）</b>：左列 时基/采样 竖排 424×384，右列 发生器 504，
-    ///     整组 928×384 —— 高度正好等于通道卡，通道卡右侧**零竖向空洞**。</item>
-    ///   <item><b>形态 1（需 视口 ≥ 616+720 = 1336，实际升档阈值 1344）</b>：上排 时基|采样 720×192，下排 发生器 504，
-    ///     整组 720×488。发生器落在时基/采样正下方，把原来那块 720×192 的空洞填掉，
-    ///     代价是整排被撑到 488 高、通道卡下方留一条 616×104 的窄带（面积远小于填掉的洞）。</item>
-    ///   <item><b>形态 0（更窄，例如 1280 视口 1200.8）</b>：右侧只剩 584，720 装不下。
-    ///     采样折到时基下方 → 列组 424×384（仍与通道卡等高，不留洞），
+    ///   <item><b>形态 2（需 视口 ≥ 616+1080 = 1696，实际升档阈值 1704）</b>：
+    ///     左列 时基/采样 竖排 424，右列 发生器 656，整组 1080×384
+    ///     —— 高度等于通道卡，通道卡右侧**零竖向空洞**。</item>
+    ///   <item><b>形态 1（需 视口 ≥ 616+720 = 1336，实际升档阈值 1344）</b>：
+    ///     上排 时基|采样 720×152，下排 发生器 656，整组 720×408。
+    ///     发生器落在时基/采样正下方，把原来那块 720×152 的空洞填掉。</item>
+    ///   <item><b>形态 0（更窄，例如 1280 视口 1200.8）</b>：右侧只剩 584，720（也小于发生器 656）都装不下。
+    ///     采样折到时基下方 → 列组 424×304，
     ///     发生器**移出列组**、作为普通卡在 PageGrid 里紧跟列组流动 ——
-    ///     否则列组会变成 424×680，通道卡右侧反而多出一条 616×296 的新洞。</item>
+    ///     否则列组会被撑成 656 宽、整组换到通道卡下方，通道卡右侧直接空出一整块。</item>
     /// </list>
     /// <para>
     /// 实现只用两个 <c>MaxWidth</c>（外层决定"发生器换不换行"、内层决定"采样换不换行"）
     /// 加一次 <c>Children</c> 搬移；不重建卡片、不动任何卡片内容。卡片之间的 16 DIP 间距由
     /// <see cref="CardFrame"/> 自带，这里不加 Margin。
+    /// </para>
+    /// <para>
+    /// 形态 1 的列组宽取 <c>max(时基+采样, 发生器)</c>：上排是时基|采样，下排是发生器自己一行，
+    /// 任一边更宽都得让列组跟上，否则 WrapPanel 会按 MaxWidth 把更宽的那张卡再挤一行，列组高度失控。
     /// </para>
     /// <para>
     /// 切换带 8/24 DIP 迟滞（升档 8、降档 24，宽 32 DIP 死区）：形态变化会让页面变高/变矮、
@@ -1868,11 +1870,16 @@ public partial class MainWindow : Window
 
         double stacked = Math.Max(tb, acq);      // 时基/采样 竖排宽度 = 424
         double sideBySide = tb + acq;            // 时基|采样 并排宽度 = 720
-        double widthState2 = stacked + gen;      // 竖排 + 发生器在右 = 928
-        double widthState1 = sideBySide;         // 发生器在第二行 = 720
+        double widthState2 = stacked + gen;      // 竖排 + 发生器在右 = 424 + 发生器宽
+        // 形态 1 的列组宽必须取「时基|采样」和「发生器」两者的 max：
+        // 上排是 时基|采样(720)，下排是发生器自己一行。列组宽小于发生器宽时，发生器会被
+        //   WrapPanel 按 MaxWidth 挤成两行 → 列组变高、通道卡右侧反而多出一条新洞。
+        // 发生器卡按语义重排成 4 组×3 行后宽度涨到 ~656（> 原来的 504，仍 < 720），
+        // 所以这里写 max 是给"以后发生器再变宽"兜底；当前实测 max() 取到的仍是 720。
+        double widthState1 = Math.Max(sideBySide, gen);   // 发生器在第二行 = max(720, 发生器宽)
 
-        double threshold1 = widestCard + widthState1;   // 1336
-        double threshold2 = widestCard + widthState2;   // 1544
+        double threshold1 = widestCard + widthState1;   // 616 + 720 = 1336
+        double threshold2 = widestCard + widthState2;   // 616 + 424 + 发生器宽
 
         // 迟滞口径：升档只多留 8 DIP（保证四档常测宽度都落在预期形态，不因迟滞被推到下一档），
         // 降档要退 24 DIP 才动。为什么上下不对称：形态变化会让页面变高/变矮 → 竖向滚动条出现/消失
@@ -2112,7 +2119,6 @@ public partial class MainWindow : Window
         }
         var seconds = periods / freq / 10.0;
         TimebaseBox.SetBaseValue(seconds);
-        TimebaseResultText.Text = $"{periods} 周期 = {periods / freq * 1000:G6} ms，时基 {seconds:G6} s/div";
         Log($"自动时基: {freq} Hz, {periods} 周期 -> {seconds:G6} s/div");
         try
         {
@@ -2197,7 +2203,9 @@ public partial class MainWindow : Window
             scope.Query(":ACQuire:MDEPth?", 5000),
             scope.Query(":ACQuire:AVERages?", 5000)
         });
-        AcqInfoText.Text = $"采样率 {SiNum(r[0], "Sa/s")}    实际深度 {SiNum(r[1], "pts")}    平均 {FmtNum(r[2])}";
+        // 采样卡原本有一条常驻的「采样率 / 实际深度 / 平均次数」提示行，用户删掉了（省高度），
+        // 读数改为只进运行日志；平均次数仍回填到输入框。
+        Log($"采样读取：采样率 {SiNum(r[0], "Sa/s")} · 实际深度 {SiNum(r[1], "pts")} · 平均 {FmtNum(r[2])}");
         if (TryNum(r[2], out var avg)) AcqAvgBox.Text = ((int)Math.Round(avg)).ToString();
     }
 
