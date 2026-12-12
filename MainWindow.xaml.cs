@@ -127,6 +127,21 @@ public partial class MainWindow : Window
     private System.Windows.Controls.TextBox CurBYBox => CursorCard.CurBYBox;
     private System.Windows.Controls.TextBlock CursorResultText => CursorCard.CursorResultText;
 
+    private System.Windows.Shapes.Ellipse ScopeRowDot => DeviceCard.ScopeRowDot;
+    private System.Windows.Controls.TextBlock ScopeRowText => DeviceCard.ScopeRowText;
+    private System.Windows.Controls.Button ConnectScopeRowButton => DeviceCard.ConnectScopeRowButton;
+    private System.Windows.Shapes.Ellipse DgRowDot => DeviceCard.DgRowDot;
+    private System.Windows.Controls.TextBlock DgRowText => DeviceCard.DgRowText;
+    private System.Windows.Controls.Primitives.ToggleButton DeviceDetailBtn => DeviceCard.DeviceDetailBtn;
+    private System.Windows.Controls.StackPanel DeviceDetailPanel => DeviceCard.DeviceDetailPanel;
+    private System.Windows.Controls.Primitives.Popup DeviceDetailPopup => DeviceCard.DeviceDetailPopup;
+    private System.Windows.Controls.TextBox ScopeIpBox => DeviceCard.ScopeIpBox;
+    private System.Windows.Controls.TextBox DgResourceBox => DeviceCard.DgResourceBox;
+    private System.Windows.Controls.TextBlock ScopeInfoText => DeviceCard.ScopeInfoText;
+    private System.Windows.Controls.TextBlock DgInfoText => DeviceCard.DgInfoText;
+    private System.Windows.Controls.TextBox EspIpBox => DeviceCard.EspIpBox;
+    private System.Windows.Controls.TextBlock EspDetailText => DeviceCard.EspDetailText;
+
     private static readonly Color IdleDot = Color.FromRgb(0x5A, 0x6B, 0x84);
     private static readonly Color OnlineDot = Color.FromRgb(0x15, 0x80, 0x3D);
 
@@ -212,6 +227,14 @@ public partial class MainWindow : Window
         TrigCard.EspBurstButton.Click += EspBurst_Click;
         CursorCard.CursorApplyButton.Click += ApplyCursor_Click;
         CursorCard.CursorReadButton.Click += ReadCursor_Click;
+        DeviceCard.ConnectScopeRowButton.Click += ConnectScope_Click;
+        DeviceCard.DevConnectDgButton.Click += ConnectDg_Click;
+        DeviceCard.DevScanScopeButton.Click += DiscoverScopes_Click;
+        DeviceCard.DevScopeStatusButton.Click += ReadScopeStatus_Click;
+        DeviceCard.DevEnumerateDgButton.Click += DiscoverDg_Click;
+        DeviceCard.DevDgStatusButton.Click += ReadDgStatus_Click;
+        DeviceCard.DevScanEspButton.Click += DiscoverEsp_Click;
+        DeviceCard.DevTestEspButton.Click += TestEsp_Click;
 
         // Keep the log box from dragging the page scroll position to the bottom.
         LogBox.AddHandler(FrameworkElement.RequestBringIntoViewEvent,
