@@ -9,14 +9,16 @@
         列宽来自 Themes/DesignTokens.xaml 的 W_RowCol* 令牌，与 MathRow.xaml / 批量条逐列一致，
         保证 CH 与 MATH 的字段起点、状态 chip 位置完全重合。
 
-        表头化（本轮）：垂直/偏移/反相/带宽/耦合/探头 的行内标签全部删除，改为卡片顶部
-        ChannelCard.xaml 的 ChannelHeaderRow 统一显示；行内只剩控件本身（12px 的辅助文字
-        从每行都画一遍变成只画一遍，省下的宽度就是列宽收缩的来源）。
-        · 垂直/偏移：NumberUnitBox 直接落在列里（旧结构是「Auto 标签列 + 数字框」的两列 Grid）；
-        · 反相：裸勾选框（32×30 命中区，语义由表头“反相”+ ToolTip 承载——与第 1 列“显示”
-          的裸勾选框保持同一种形态）；
-        · 带宽/耦合/探头：ComboBox 直接落在列里（旧结构是「32 DIP 标签槽 + 框」两列 Grid），
-          统一走 Themes/Controls.xaml 的 RowFieldCombo 样式（Padding=2,0，无两侧留白）。
+        表头化（第一轮）：垂直/偏移/反相/带宽/耦合/探头 的行内标签全部删除，
+        改由卡片顶部 ChannelHeaderRow 统一显示；行内只剩控件本身。
+
+        第二轮对齐口径（用户反馈「表头居中对齐下方」「中间空的太多，适当空，不挤就行」）：
+          · 每条列宽 = 控件实测宽 + 8，控件在本列内 HorizontalAlignment="Center"
+            → 控件两侧各 4 DIP，相邻两列控件之间正好 8 DIP（不再靠 Margin 加右距）；
+          · 表头文字同样居中，因此"表头中心 = 控件中心"是几何上自然成立的，Δ=0；
+          · 因此这里**不再**写 Margin="{StaticResource FieldGapRight}" ——
+            列宽已含 8 DIP，再叠 8 会在右侧变成 16 且把控件推离列中心。
+        列宽令牌的推导写在 DesignTokens.xaml 里（含 NumberUnitBox 101 造成的 11 DIP 间距）。
 
         动态部分：名称列（色条+文字）由 MainWindow.SetTitle 设置；
         控件 MinWidth（StretchCtl）与事件挂接同样留在 MainWindow；x:Name 一律未改。
@@ -36,40 +38,40 @@
             <ColumnDefinition Width="{StaticResource W_RowColStatus}"/>
         </Grid.ColumnDefinitions>
 
-        <!-- 0：名称（共用部件：色条 + 文字，五行统一固定列宽，右距 12） -->
+        <!-- 0：名称（共用部件：色条 + 文字；居中后列中心 = 部件中心，与表头「通道」同中心） -->
         <cards:ChannelNameTag x:Name="NameTag" VerticalAlignment="Center"
-                              Width="{x:Static cards:ChannelNameTag.NameColumnWidth}"
-                              Margin="0,0,12,0"/>
+                              HorizontalAlignment="Center"
+                              Width="{x:Static cards:ChannelNameTag.NameColumnWidth}"/>
 
-        <!-- 1：显示开关（表头“显示”） -->
-        <CheckBox x:Name="EnCheck" Grid.Column="1" IsChecked="True" VerticalAlignment="Center" Margin="0,0,12,0"
+        <!-- 1：显示开关（表头“显示”）；模板里勾选框 16 + 文字位 8 = 24，居中后两侧 4 -->
+        <CheckBox x:Name="EnCheck" Grid.Column="1" IsChecked="True"
+                  HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0"
                   ToolTip="显示该通道"/>
 
-        <!-- 2：垂直（表头“垂直”；行内不再有“垂直”二字，省掉 30 DIP 标签宽度） -->
-        <ctrl:NumberUnitBox x:Name="ScaleBox" Grid.Column="2" HorizontalAlignment="Left" VerticalAlignment="Center"
-                            Margin="{StaticResource FieldGapRight}"
+        <!-- 2：垂直（表头“垂直”）—— NumberUnitBox 自带定宽 101，居中后两侧 5.5 -->
+        <ctrl:NumberUnitBox x:Name="ScaleBox" Grid.Column="2"
+                            HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0"
                             Units="V,mV,uV" BaseUnit="V" Unit="V" Text="0.2"
                             AutoConvert="False" FieldHeight="30"/>
 
         <!-- 3：偏移（表头“偏移”） -->
-        <ctrl:NumberUnitBox x:Name="OffsetBox" Grid.Column="3" HorizontalAlignment="Left" VerticalAlignment="Center"
-                            Margin="{StaticResource FieldGapRight}"
+        <ctrl:NumberUnitBox x:Name="OffsetBox" Grid.Column="3"
+                            HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0"
                             Units="V,mV,uV" BaseUnit="V" Unit="V" Text="0"
                             AutoConvert="False" FieldHeight="30"/>
 
-        <!-- 4：反相（表头“反相”；裸勾选框 32×30 —— 命中区覆盖整格，勾选框本身仍 16×16 居中） -->
+        <!-- 4：反相（表头“反相”）；裸勾选框 32×30 命中区，居中后两侧 4 -->
         <CheckBox x:Name="InvertCheck" Grid.Column="4" Width="32" Height="30"
-                  HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0"
+                  HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0"
                   ToolTip="勾选=该通道反相（波形上下翻转）"/>
 
         <!--
           5/6/7：带宽 / 耦合 / 探头（表头“带宽/耦合/探头”）。
-          ComboBox 直接从列起点排起 → 三个框的左缘与表头文字、与 MATH 行首框左缘逐像素重合。
+          框宽 40（RowComboWidth 实测）+ 列 48 → 居中后两侧各 4，相邻框间距 8 DIP。
         -->
         <ComboBox x:Name="BwCombo" Grid.Column="5" SelectedIndex="2" Height="30"
                   Style="{StaticResource RowFieldCombo}"
-                  HorizontalAlignment="Left" VerticalAlignment="Center"
-                  Margin="{StaticResource FieldGapRight}"
+                  HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0"
                   Width="{StaticResource W_RowFieldCombo}"
                   ctrl:UiHelpers.AutoWidth="Row">
             <ComboBoxItem Content="OFF"/><ComboBoxItem Content="20M"/><ComboBoxItem Content="100M"/><ComboBoxItem Content="200M"/>
@@ -77,8 +79,7 @@
 
         <ComboBox x:Name="CoupCombo" Grid.Column="6" SelectedIndex="0" Height="30"
                   Style="{StaticResource RowFieldCombo}"
-                  HorizontalAlignment="Left" VerticalAlignment="Center"
-                  Margin="{StaticResource FieldGapRight}"
+                  HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0"
                   Width="{StaticResource W_RowFieldCombo}"
                   ctrl:UiHelpers.AutoWidth="Row">
             <ComboBoxItem Content="DC"/><ComboBoxItem Content="AC"/><ComboBoxItem Content="GND"/>
@@ -86,16 +87,15 @@
 
         <ComboBox x:Name="ProbeCombo" Grid.Column="7" SelectedIndex="0" Height="30"
                   Style="{StaticResource RowFieldCombo}"
-                  HorizontalAlignment="Left" VerticalAlignment="Center"
-                  Margin="{StaticResource FieldGapRight}"
+                  HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0"
                   Width="{StaticResource W_RowFieldCombo}"
                   ctrl:UiHelpers.AutoWidth="Row">
             <ComboBoxItem Content="1X"/><ComboBoxItem Content="10X"/><ComboBoxItem Content="100X"/>
         </ComboBox>
 
-        <!-- 8：（CH 行留空；MATH 行的 ✕ 删除按钮在 MathRow 的跨列容器里，落在 col7 的探头框下方） -->
+        <!-- 8：（CH 行留空；MATH 行的 ✕ 删除按钮在 MathRow 的跨列 Grid 里，收在探头框右缘） -->
 
-        <!-- 9：状态 chip（固定宽槽 W_RowColStatus，靠右；与 MathRow / 批量条同一 x 坐标） -->
+        <!-- 9：状态 chip（撑满 W_RowColStatus 72，右对齐 ≡ 居中；与 MathRow / 批量条同一 x） -->
         <Border x:Name="StatusChip" Grid.Column="9" CornerRadius="9" Padding="8,2,8,2"
                 Background="{StaticResource SurfaceChip}" BorderThickness="0"
                 VerticalAlignment="Center" HorizontalAlignment="Right"

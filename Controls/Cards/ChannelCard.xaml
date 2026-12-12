@@ -9,7 +9,7 @@
         由 MainWindow 构造函数挂接（ChannelOverwriteButton / ChannelApplyButton /
         ChannelReadButton / ChannelAddMathButton）。批量条的「跟随源」勾选事件同样挂接在 MainWindow。
 
-        表头化（用户要求「垂直、偏移、带宽等题头全部单独放最上面一行，省的占用宽度」）：
+        表头化（第一轮，用户要求「垂直、偏移、带宽等题头全部单独放最上面一行」）：
           · 新增 ChannelHeaderRow —— 与 CH/MATH 行、批量条**逐列同宽**的 10 列 Grid，
             只放 12px 灰字标签；行内原来的「垂直/偏移/带宽/耦合/探头/反相」文字全部删除。
           · 为什么用“同一组列令牌各写一遍”而不是 Grid.IsSharedSizeScope + SharedSizeGroup：
@@ -18,9 +18,13 @@
             用它反而要改成 Auto 列 —— 一旦列宽交给内容决定，行内控件本身宽度的任何变化
             （字号调大、回读值变长）都会让各行 col9 起点漂移，chip 立刻错位（前几轮反复修过的坑）。
             令牌写死 + 每处引用同一份令牌，既保证逐列同源，又不让内容反推列宽。
-          · 表头行只画一遍文字：CH1-4 + MATH1 五行省下 6 段 × 5 行的标签宽度，
-            字段列宽因此从 176/72 收到 120/36，卡片总宽 936 → 712 DIP。
-          · 表头标签左对齐到列起点（= 控件的左缘），col9「状态」右对齐到 chip 右缘。
+          · 表头行只画一遍文字：CH1-4 + MATH1 五行省下 6 段 × 5 行的标签宽度。
+
+        第二轮（用户反馈「表头居中对齐下方」「中间空的太多，适当空，不挤就行」）：
+          · 列宽口径改为「控件实测宽 + 8」，控件在列内居中 → 两侧各 4、相邻控件间正好 8 DIP；
+            表头文字同样居中，于是表头中心 = 控件中心（几何上成立，实测 Δ≤0.5 DIP）。
+            列宽合计 596 → 卡片 622 → ceil8 = 624 DIP（第一轮是 684/712）。
+          · 因此表头**不再**左对齐到列起点，也不再靠"和控件左缘重合"来表达列归属。
     -->
     <GroupBox>
         <GroupBox.Header>
@@ -43,8 +47,9 @@
         <StackPanel>
             <!--
                 表头行：列宽令牌与 ChannelRow.xaml / MathRow.xaml / 批量条完全同源。
-                文字口径 12px + TextMuted（与原来的行内标签一致），左对齐到列起点，
-                因此每个表头文字与它下面控件的左缘像素级重合。
+                文字口径 12px + TextMuted（与原来的行内标签一致）。
+                全部 HorizontalAlignment="Center" → 每个表头文字的中心与下方控件的中心重合
+                （控件在同名列内也是居中）；col9「状态」同理（chip 撑满 72，居中 ≡ 右对齐）。
             -->
             <Grid x:Name="ChannelHeaderRow" Margin="0,0,0,4">
                 <Grid.ColumnDefinitions>
@@ -62,32 +67,32 @@
 
                 <TextBlock Grid.Column="0" Text="通道" FontSize="12"
                            Foreground="{StaticResource TextMuted}" Margin="0"
-                           VerticalAlignment="Center" HorizontalAlignment="Left"/>
+                           VerticalAlignment="Center" HorizontalAlignment="Center"/>
                 <TextBlock Grid.Column="1" Text="显示" FontSize="12"
                            Foreground="{StaticResource TextMuted}" Margin="0"
-                           VerticalAlignment="Center" HorizontalAlignment="Left"/>
+                           VerticalAlignment="Center" HorizontalAlignment="Center"/>
                 <TextBlock Grid.Column="2" Text="垂直" FontSize="12"
                            Foreground="{StaticResource TextMuted}" Margin="0"
-                           VerticalAlignment="Center" HorizontalAlignment="Left"/>
+                           VerticalAlignment="Center" HorizontalAlignment="Center"/>
                 <TextBlock Grid.Column="3" Text="偏移" FontSize="12"
                            Foreground="{StaticResource TextMuted}" Margin="0"
-                           VerticalAlignment="Center" HorizontalAlignment="Left"/>
+                           VerticalAlignment="Center" HorizontalAlignment="Center"/>
                 <TextBlock Grid.Column="4" Text="反相" FontSize="12"
                            Foreground="{StaticResource TextMuted}" Margin="0"
-                           VerticalAlignment="Center" HorizontalAlignment="Left"/>
+                           VerticalAlignment="Center" HorizontalAlignment="Center"/>
                 <TextBlock Grid.Column="5" Text="带宽" FontSize="12"
                            Foreground="{StaticResource TextMuted}" Margin="0"
-                           VerticalAlignment="Center" HorizontalAlignment="Left"/>
+                           VerticalAlignment="Center" HorizontalAlignment="Center"/>
                 <TextBlock Grid.Column="6" Text="耦合" FontSize="12"
                            Foreground="{StaticResource TextMuted}" Margin="0"
-                           VerticalAlignment="Center" HorizontalAlignment="Left"/>
+                           VerticalAlignment="Center" HorizontalAlignment="Center"/>
                 <TextBlock Grid.Column="7" Text="探头" FontSize="12"
                            Foreground="{StaticResource TextMuted}" Margin="0"
-                           VerticalAlignment="Center" HorizontalAlignment="Left"/>
-                <!-- 8：空（CH 行留空列，MATH 的 ✕ 落在 col7 探头框下方，不进此列） -->
+                           VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                <!-- 8：空（CH 行留空列；MATH 的 ✕ 收在探头框右缘，不进此列） -->
                 <TextBlock Grid.Column="9" Text="状态" FontSize="12"
                            Foreground="{StaticResource TextMuted}" Margin="0"
-                           VerticalAlignment="Center" HorizontalAlignment="Right"/>
+                           VerticalAlignment="Center" HorizontalAlignment="Center"/>
             </Grid>
 
             <StackPanel x:Name="ChannelRowsPanel"/>
@@ -95,10 +100,11 @@
             <StackPanel>
                 <!--
                     批量条：与 ChannelRow.xaml 完全同构的 10 列 Grid，列宽令牌同源
-                    （Themes/DesignTokens.xaml 的 W_RowCol*），因此每个字段的 x 起点
+                    （Themes/DesignTokens.xaml 的 W_RowCol*），因此每个字段的 x 中心
                     与上方 CH/MATH 行逐列重合 —— 也正因为列宽固定，批量条虽然与表头之间
                     隔着通道行和一条分隔线，字段含义依然由表头唯一确定，不再各自带标签。
                     控件顺序保持用户调整后的顺序不变：批量/垂直/偏移/反相/带宽/耦合/探头/跟随源。
+                    对齐口径与行内一致：居中、无右距 Margin（间距由列宽自带）。
                 -->
                 <Grid Margin="0,3,0,3">
                     <Grid.ColumnDefinitions>
@@ -114,37 +120,35 @@
                         <ColumnDefinition Width="{StaticResource W_RowColStatus}"/>
                     </Grid.ColumnDefinitions>
 
-                    <!-- 0：批量（对齐上方名称列） -->
-                    <TextBlock Text="批量" Style="{StaticResource Label}" Margin="0" VerticalAlignment="Center"/>
+                    <!-- 0：批量（对齐上方名称列，同列居中） -->
+                    <TextBlock Text="批量" Style="{StaticResource Label}" Margin="0"
+                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
 
                     <!-- 1：（空，上方是显示开关） -->
 
                     <!-- 2：垂直 -->
                     <ctrl:NumberUnitBox x:Name="BatchScale" Grid.Column="2"
-                                        HorizontalAlignment="Left" VerticalAlignment="Center"
-                                        Margin="{StaticResource FieldGapRight}"
+                                        HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0"
                                         AutoConvert="False"
                                         Units="V,mV,uV" BaseUnit="V" Unit="V" Text="0.2"
                                         FieldHeight="30"/>
 
                     <!-- 3：偏移 -->
                     <ctrl:NumberUnitBox x:Name="BatchOffset" Grid.Column="3"
-                                        HorizontalAlignment="Left" VerticalAlignment="Center"
-                                        Margin="{StaticResource FieldGapRight}"
+                                        HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0"
                                         AutoConvert="False"
                                         Units="V,mV,uV" BaseUnit="V" Unit="V" Text="0"
                                         FieldHeight="30"/>
 
                     <!-- 4：反相（裸勾选框，语义由表头“反相”承载） -->
                     <CheckBox x:Name="BatchInvert" Grid.Column="4" Width="32" Height="30"
-                              HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0"
+                              HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0"
                               ToolTip="勾选=批量设为反相"/>
 
                     <!-- 5：带宽 -->
                     <ComboBox x:Name="BatchBw" Grid.Column="5" SelectedIndex="1" Height="30"
                               Style="{StaticResource RowFieldCombo}"
-                              HorizontalAlignment="Left" VerticalAlignment="Center"
-                              Margin="{StaticResource FieldGapRight}"
+                              HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0"
                               Width="{StaticResource W_RowFieldCombo}"
                               ctrl:UiHelpers.AutoWidth="Row">
                         <ComboBoxItem Content="OFF"/><ComboBoxItem Content="20M"/><ComboBoxItem Content="100M"/><ComboBoxItem Content="200M"/>
@@ -153,8 +157,7 @@
                     <!-- 6：耦合 -->
                     <ComboBox x:Name="BatchCoupling" Grid.Column="6" SelectedIndex="0" Height="30"
                               Style="{StaticResource RowFieldCombo}"
-                              HorizontalAlignment="Left" VerticalAlignment="Center"
-                              Margin="{StaticResource FieldGapRight}"
+                              HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0"
                               Width="{StaticResource W_RowFieldCombo}"
                               ctrl:UiHelpers.AutoWidth="Row">
                         <ComboBoxItem Content="DC"/><ComboBoxItem Content="AC"/><ComboBoxItem Content="GND"/>
@@ -163,8 +166,7 @@
                     <!-- 7：探头 -->
                     <ComboBox x:Name="BatchProbe" Grid.Column="7" SelectedIndex="0" Height="30"
                               Style="{StaticResource RowFieldCombo}"
-                              HorizontalAlignment="Left" VerticalAlignment="Center"
-                              Margin="{StaticResource FieldGapRight}"
+                              HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0"
                               Width="{StaticResource W_RowFieldCombo}"
                               ctrl:UiHelpers.AutoWidth="Row">
                         <ComboBoxItem Content="1X"/><ComboBoxItem Content="10X"/><ComboBoxItem Content="100X"/>
@@ -172,9 +174,9 @@
 
                     <!-- 8：（空，与上方 CH 行一致） -->
 
-                    <!-- 9：跟随源（跨 col8-9，Action 槽 8 DIP 后仍有 80 DIP 承载“跟随源”四字） -->
+                    <!-- 9：跟随源（跨 col8-9 = 8+72 = 80 DIP；居中后右缘 586 < chip 右缘 596，不溢出） -->
                     <CheckBox x:Name="BatchFollow" Grid.Column="8" Grid.ColumnSpan="2" Content="跟随源"
-                              VerticalAlignment="Center" Margin="0"
+                              HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0"
                               ToolTip="总设置：垂直挡位按信号源幅度自动选 1-2-5 标准挡位；信号源 Vpp 变化自动应用（作用于所有显示开的 CH）"/>
                 </Grid>
                 <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
