@@ -70,11 +70,8 @@
         <Grid Grid.Column="5" VerticalAlignment="Center" Margin="0,0,12,0">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
-            <TextBlock Text="源A" FontSize="12" Foreground="{StaticResource TextMuted}"
-                       VerticalAlignment="Center" Margin="0,0,6,0"/>
-            <ComboBox x:Name="SourceA" Grid.Column="1" SelectedIndex="0" Height="30"
+            <ComboBox x:Name="SourceA"  SelectedIndex="0" Height="30"
                       HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0">
                 <ComboBoxItem Content="CH1"/><ComboBoxItem Content="CH2"/><ComboBoxItem Content="CH3"/><ComboBoxItem Content="CH4"/>
             </ComboBox>
@@ -84,11 +81,8 @@
         <Grid Grid.Column="6" VerticalAlignment="Center" Margin="0,0,12,0">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
-            <TextBlock Text="运算" FontSize="12" Foreground="{StaticResource TextMuted}"
-                       VerticalAlignment="Center" Margin="0,0,6,0"/>
-            <ComboBox x:Name="OpCombo" Grid.Column="1" SelectedIndex="0" Height="30"
+            <ComboBox x:Name="OpCombo" SelectedIndex="0" Height="30"
                       HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0">
                 <ComboBoxItem Content="+"/><ComboBoxItem Content="−"/><ComboBoxItem Content="×"/><ComboBoxItem Content="÷"/>
             </ComboBox>
@@ -100,8 +94,6 @@
                 <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
-            <TextBlock Text="源B" FontSize="12" Foreground="{StaticResource TextMuted}"
-                       VerticalAlignment="Center" Margin="0,0,6,0"/>
             <ComboBox x:Name="SourceB" Grid.Column="1" SelectedIndex="1" Height="30"
                       HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0">
                 <ComboBoxItem Content="CH1"/><ComboBoxItem Content="CH2"/><ComboBoxItem Content="CH3"/><ComboBoxItem Content="CH4"/>
@@ -109,7 +101,7 @@
         </Grid>
 
         <!-- 8：状态 chip（固定宽槽 W_RowStatusSlot） -->
-        <Border x:Name="StatusChip" Grid.Column="8" CornerRadius="9" Padding="8,2,8,2"
+        <Border x:Name="StatusChip" Grid.Column="9" CornerRadius="9" Margin="8,0,2,0" Padding="8,2,8,2"
                 Background="{StaticResource SurfaceChip}" BorderThickness="0"
                 VerticalAlignment="Center"
                 Width="72" ToolTip="未读取">
@@ -122,8 +114,8 @@
         </Border>
 
         <!-- 9：删除按钮（✕，靠右） -->
-        <Button x:Name="DelButton" Grid.Column="9" Content="✕" Width="30" MinWidth="30" Padding="0"
-                VerticalAlignment="Center" HorizontalAlignment="Right" Margin="8,0,2,0"
+        <Button x:Name="DelButton" Grid.Column="8" Content="✕" Width="30" MinWidth="30" Padding="0"
+                VerticalAlignment="Center" HorizontalAlignment="Right" 
                 ToolTip="删除该数学通道"/>
     </Grid>
 </UserControl>
