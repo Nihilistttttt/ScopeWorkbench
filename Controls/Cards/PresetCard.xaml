@@ -7,6 +7,27 @@
         纯视图：应用/保存当前/新建/编辑/删除 五个按钮的 Click 特性已删除，
         由 MainWindow 构造函数挂接（PresetApplyButton / PresetSaveButton /
         PresetNewButton / PresetEditButton / PresetDeleteButton）。
+
+        ===== 竖排 + 按键改 3 行 × 2 列（本轮：用户要求"把方案切换放进信号发生器右侧那块空区"） =====
+        原来是「下拉 + 应用」一行 + 5 个按钮横排 → 344×160（外框），又宽又矮，
+        塞不进"发生器右侧、采样下方"那块**窄而高**的空区（实测空区 161×256，见 SyncGenBand 注释）。
+        先按"单列 6 行"试过并**实测**：6 行 = 下拉 30 + 5×32 + 5×8 间隙 = 230，
+        加上卡头 36 与内边距 25.6 → 296 高（外框 312），比空区高 56 —— 单列放不下。
+        所以按用户说的"放不下就调整按键行列数目"，改成：
+          行 1：下拉（占满宽）
+          行 2：应用 | 保存当前
+          行 3：新建 | 编辑
+          行 4：删除（跨两列，危险操作单独一行更醒目）
+        实测 136×216（外框 152×232），宽高都在空区里，还留出 9 / 24 DIP 余量。
+        ⚠ 竖排/双列下不能再让按钮吃默认样式里的 MinWidth=66（那是为横排对齐定的），
+          两个 66 并排要 140 宽就塞不下了。这里显式 MinWidth="0" + Padding="4,0"，
+          按钮宽度由文字实测决定（"保存当前" 64、"应用/新建/编辑" 38），不写死像素。
+        ⚠ PresetSelectBox 宽度不要写死：UiHelpers.ApplyTo → AutoSizeCombo 会按最长选项
+          （方案1…方案10）实测出 Width，条目再多也不会截断。
+        ⚠ 卡头标题从「方案组（一键切换）」收成「方案组」：加上"0 套"徽标后卡头要 175 宽，
+          会反超按钮列成为宽度驱动者（实测会顶到 184 外框，超过空区 161）。
+          "一键切换"的含义本来就在 GroupBox 的 ToolTip 里写着，没丢信息。
+        x:Name 一个都没改：MainWindow 的构造函数挂 Click、方案组仓储、UpdatePresetChrome 全按名字取控件。
     -->
     <GroupBox ToolTip="把多套通道/时基/触发/信号源/测量项存成方案，一键来回切换。">
         <GroupBox.Header>
@@ -15,7 +36,7 @@
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
-                <TextBlock Text="方案组（一键切换）" Style="{StaticResource CardHeaderTitle}"/>
+                <TextBlock Text="方案组" Style="{StaticResource CardHeaderTitle}"/>
                 <Border Grid.Column="1" Style="{StaticResource HeaderChip}" ToolTip="已保存方案数量">
                     <StackPanel Orientation="Horizontal">
                         <Ellipse Style="{StaticResource ChipDot}"/>
@@ -24,23 +45,39 @@
                 </Border>
             </Grid>
         </GroupBox.Header>
-        <StackPanel>
-            <Grid>
+        <StackPanel MinWidth="96">
+            <ComboBox x:Name="PresetSelectBox" HorizontalAlignment="Left"
+                      ToolTip="选择方案后点【应用】一键切换全部参数"/>
+
+            <!-- 按钮区：两列（列 1 = 8 DIP 空隙），三行之间 8 DIP -->
+            <Grid Margin="0,8,0,0">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="8"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
-                <ComboBox x:Name="PresetSelectBox" Grid.Column="0" Margin="0,0,8,0"
-                          ToolTip="选择方案后点【应用】一键切换全部参数"/>
-                <Button Grid.Column="1" x:Name="PresetApplyButton" Content="应用" Style="{StaticResource PrimaryButton}"
-                        MinWidth="72"/>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+
+                <Button Grid.Row="0" Grid.Column="0" x:Name="PresetApplyButton" Content="应用"
+                        Style="{StaticResource PrimaryButton}"
+                        MinWidth="0" Padding="4,0" HorizontalAlignment="Stretch" Margin="0"/>
+                <Button Grid.Row="0" Grid.Column="2" x:Name="PresetSaveButton" Content="保存当前"
+                        MinWidth="0" Padding="4,0" HorizontalAlignment="Stretch" Margin="0"
+                        ToolTip="用界面现有参数覆盖当前方案；编辑可增删测量项（最多 10 项）"/>
+
+                <Button Grid.Row="1" Grid.Column="0" x:Name="PresetNewButton" Content="新建"
+                        MinWidth="0" Padding="4,0" HorizontalAlignment="Stretch" Margin="0,8,0,0"/>
+                <Button Grid.Row="1" Grid.Column="2" x:Name="PresetEditButton" Content="编辑"
+                        MinWidth="0" Padding="4,0" HorizontalAlignment="Stretch" Margin="0,8,0,0"/>
+
+                <Button Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="3" x:Name="PresetDeleteButton"
+                        Content="删除" Style="{StaticResource DangerOutlineButton}"
+                        MinWidth="0" Padding="4,0" HorizontalAlignment="Stretch" Margin="0,8,0,0"/>
             </Grid>
-            <WrapPanel Margin="0,8,0,0">
-                <Button x:Name="PresetSaveButton" Content="保存当前" ToolTip="用界面现有参数覆盖当前方案；编辑可增删测量项（最多 10 项）" Margin="0,0,8,8"/>
-                <Button x:Name="PresetNewButton" Content="新建" MinWidth="64" Margin="0,0,8,8"/>
-                <Button x:Name="PresetEditButton" Content="编辑" MinWidth="64" Margin="0,0,8,8"/>
-                <Button x:Name="PresetDeleteButton" Content="删除" Style="{StaticResource DangerOutlineButton}" MinWidth="64"/>
-            </WrapPanel>
         </StackPanel>
     </GroupBox>
 </ctrl:CardFrame>

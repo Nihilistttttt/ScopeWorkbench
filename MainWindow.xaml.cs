@@ -1852,6 +1852,13 @@ public partial class MainWindow : Window
     /// 任一边更宽都得让列组跟上，否则 WrapPanel 会按 MaxWidth 把更宽的那张卡再挤一行，列组高度失控。
     /// </para>
     /// <para>
+    /// 形态 1 的底行还带「方案组（一键切换）」卡（用户第 8 条意见：把方案切换放进"发生器右侧、
+    /// 采样下方"那块空区）。那块空区只有 ~161×256（1536 视口实测），所以 PresetCard 被改成
+    /// 竖排 + 3 行 × 2 列按钮（136×216，外框 152×232）。它**不是无条件**进列组的：
+    /// 只有"通道卡 + 列组(含方案组) ≤ 页内容宽"时才进（1536 视口刚好够：1424 ≤ 1432.8），
+    /// 窄一档（1471）就退回 PageGrid 的原有位置（运行日志之后），不会顶出横向滚动条。
+    /// </para>
+    /// <para>
     /// 切换带 8/24 DIP 迟滞（升档 8、降档 24，宽 32 DIP 死区）：形态变化会让页面变高/变矮、
     /// 竖向滚动条随之出现/消失（视口宽跳 17 DIP），死区比这 17 DIP 宽，收敛后不会再翻回去。
     /// </para>
@@ -1865,6 +1872,7 @@ public partial class MainWindow : Window
         double tb = Footprint(TimebaseCard);
         double acq = Footprint(AcqCard);
         double gen = Footprint(GeneratorCard);
+        double preset = Footprint(PresetCard);
         // 首帧卡片还没量出来时不要做任何切换（否则会把 MaxWidth 设成 0，整列塌掉）。
         if (tb <= 0 || acq <= 0 || gen <= 0) return;
 
@@ -1901,8 +1909,27 @@ public partial class MainWindow : Window
         double topMax = target == 1 ? double.PositiveInfinity : stacked;
         if (!GenBandTop.MaxWidth.Equals(topMax)) GenBandTop.MaxWidth = topMax;
 
+        // 方案组（一键切换）卡：挂进形态 1 的**底行**（发生器右侧），填掉"发生器右侧、采样下方"那格。
+        // 三条判定，全用实测值，没有写死数字：
+        //   1) 只有形态 1 才有底行（形态 0 列组只有 424 宽；形态 2 是"左列竖排 + 右列发生器"的单行）；
+        //   2) 底行宽 = 发生器 + 方案组，列组宽要跟着更宽的那边走；
+        //   3) 通道卡 + 列组必须留在页内容宽以内，否则会顶出横向滚动条 / 越出页边距。
+        // ⚠ 这条判定**不能**反过来喂给 threshold1/threshold2：列组变宽 → 阈值变 → 形态变 →
+        //   方案组又进又出 —— 那就是反馈环（在临界宽度上必然来回翻）。所以形态只用"不含方案组"的
+        //   宽度算，方案组进来只把**同一个形态**的列组 MaxWidth 放宽。
+        double contentRight = PageGrid.Width - 24;                    // 页内容右缘（页边距 3U = 24）
+        double bottomRow = gen + preset;                              // 底行 = 发生器 + 方案组
+        double bandState1 = Math.Max(sideBySide, bottomRow);          // 形态 1 带方案组的列组宽
+        bool presetFits = preset > 0 && target == 1 &&
+                          widestCard + bandState1 <= contentRight;
+
         // 外层：形态 2 让发生器留在第一行（右列），形态 1 让它换到第二行，形态 0 移出列组。
-        double bandMax = target switch { 2 => widthState2, 1 => widthState1, _ => stacked };
+        double bandMax = target switch
+        {
+            2 => widthState2,
+            1 => presetFits ? bandState1 : widthState1,
+            _ => stacked,
+        };
         if (!GenBand.MaxWidth.Equals(bandMax)) GenBand.MaxWidth = bandMax;
 
         bool genBelongsInBand = target != 0;
@@ -1921,6 +1948,28 @@ public partial class MainWindow : Window
                 if (GeneratorCard.Parent is System.Windows.Controls.Panel old) old.Children.Remove(GeneratorCard);
                 int bandIndex = PageGrid.Children.IndexOf(GenBand);
                 PageGrid.Children.Insert(bandIndex >= 0 ? bandIndex + 1 : PageGrid.Children.Count, GeneratorCard);
+            }
+        }
+
+        // 方案组：进得去就插在 GeneratorCard 之后（同一底行），进不去就回 PageGrid 原来那一带
+        // （运行日志之后、测量之前 —— 与 XAML 里的声明顺序一致，别让它掉到页面最底）。
+        if (PresetCard == null) return;
+        if (presetFits)
+        {
+            if (!ReferenceEquals(PresetCard.Parent, GenBand))
+            {
+                if (PresetCard.Parent is System.Windows.Controls.Panel old) old.Children.Remove(PresetCard);
+                int genIndex = GenBand.Children.IndexOf(GeneratorCard);
+                GenBand.Children.Insert(genIndex >= 0 ? genIndex + 1 : GenBand.Children.Count, PresetCard);
+            }
+        }
+        else
+        {
+            if (!ReferenceEquals(PresetCard.Parent, PageGrid))
+            {
+                if (PresetCard.Parent is System.Windows.Controls.Panel old) old.Children.Remove(PresetCard);
+                int logIndex = PageGrid.Children.IndexOf(LogCard);
+                PageGrid.Children.Insert(logIndex >= 0 ? logIndex + 1 : PageGrid.Children.Count, PresetCard);
             }
         }
     }
