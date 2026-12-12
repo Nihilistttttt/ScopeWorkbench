@@ -21,41 +21,47 @@
       用 GridLength 令牌而不是 Double：ColumnDefinition.Width 本身就是 GridLength，
       XAML 里可直接 Width="{StaticResource ...}"，避免两行各写一遍字面量导致漂移。
 
-      演进（三轮，都在同一份令牌上收口）：
+      演进（四轮，都在同一份令牌上收口）：
       ① 表头化——行内「垂直/偏移/带宽…」标签全部搬到 ChannelCard.xaml 的
          ChannelHeaderRow，字段列不再预留 32 DIP 标签槽；
-      ② 本轮口径（用户反馈「表头居中对齐下方」「中间空的太多，适当空，不挤就行」）：
+      ② 口径（用户反馈「表头居中对齐下方」「中间空的太多，适当空，不挤就行」）：
          **列宽 = 控件实测宽 + 8，控件在列内 HorizontalAlignment="Center"**。
          控件居中后两侧各 4 DIP，相邻两列的控件之间正好 8 DIP；表头文字同样居中，
          于是「表头中心 = 控件中心」是几何上自然成立的（Δ=0），
-         不再依赖上一轮那种"表头左缘贴列起点、控件也贴列起点"的间接关系。
+         不再依赖"表头左缘贴列起点、控件也贴列起点"的间接关系；
+      ③ 勾选框修形——隐式 CheckBox 模板把 16×16 的 box 贴控件最左、右边还有 8 DIP 的
+         空 Content 位，所以裸勾选框必须显式 Width=16，框本体才会落在列中心；
+      ④ 本轮（连带收缩）——勾选框从 32/24 收到 16 之后，Enable/Invert 两列仍按旧控件宽
+         定在 32/40，变成"两侧各空 8/12 DIP"，比旁边的字段列（两侧各 4）明显更空。
+         两列一起收到 **24 = 16 框 + 8**，与全文口径对齐。
       逐列推导（控件宽全部实测，不写死）：
       · Name 72        = 名称部件 64（ChannelNameTag.NameColumnWidth 实测值，不是 72）+ 8 → 4/4
                          （名称部件本身是"色条 + 文字"的左对齐整体，居中后两侧各 4 DIP 呼吸）
-      · Enable 32      = 裸勾选框 24（模板 16 勾选框 + 8 文字位余量）+ 8 → 4/4
+      · Enable 24      = 裸勾选框 16（= 模板 box 本体宽，内容为空故不需要 8 DIP 文字位）+ 8 → 4/4
       · Scale/Offset 112 = NumberUnitBox 101（数字区 64 + 间隙 5 + 单位框 32，均实测）
                          + 11 → 两侧各 5.5
-      · Invert 40      = 裸勾选框命中区 32 + 8 → 4/4（表头“反相”居中后正好压在框上方）
+      · Invert 24      = 裸勾选框 16 + 8 → 4/4（表头“反相”居中后压在框正上方）
       · FieldA/B/C 48  = 选择框 40（TextMetrics.RowComboWidth："200M" 32.69 +
                          RowComboChrome 6 → ceil8）+ 8 → 4/4
-                         上一轮这里是 72（40+8+24 余量），相邻框之间空 32 DIP，
-                         正是用户红框圈出的"中间空的太多"；本轮 24 余量全部取消。
+                         更早这里还是 72（40+8+24 余量），相邻框之间空 32 DIP，
+                         正是用户红框圈出的"中间空的太多"；那 24 余量早已取消。
       · Action 8       = 探头框右缘（col7 中心 + 20）到 chip 的呼吸；
                          MATH 的 ✕ 用它右侧的 8 DIP 收在探头框右缘上（见 MathRow.xaml）
       · Status 72      = chip 定宽（撑满列，右对齐≡居中）→ 三套 Grid 的 chip 同一 x
       副作用（唯一）：101 不是 8 的倍数，Scale↔Offset 之间的实际间距是 5.5+5.5 = 11 DIP，
-      其余相邻列对都是 8 DIP。不为此改 NumberUnitBox 的 MeasureOverride 内部几何
-      ——时基/触发/信号源卡都在用它，改内部的风险远大于 3 DIP 的视觉差。
+      其余相邻列对都是 8 DIP（Enable↔Scale、Invert↔带宽 这类"跨列对"一侧是 4、一侧是 5.5
+      → 实测 9.6）。不为此改 NumberUnitBox 的 MeasureOverride 内部几何
+      ——时基/触发/信号源卡都在用它，改内部的风险远大于 1.6 DIP 的视觉差。
       不用 *：WrapPanel 用有限宽度测量卡片，星号列会把卡片撑宽，破坏内容定宽布局。
       批量条复用同一组令牌，逐列对齐不回归；CH1-4 / MATH1 五行 chip 同 x。
       单位全部是 DIP（截图在 125% 缩放下 1 DIP = 1.25px）。
-      列宽合计 592 → 卡片（GroupBox 2×12 padding + 2×1 边框）618 → ceil8 = 624 DIP。
+      列宽合计 568 → 卡片（GroupBox 2×12 padding + 2×1 边框）594 → ceil8 = 600 DIP。
     -->
     <GridLength x:Key="W_RowColName">72</GridLength>
-    <GridLength x:Key="W_RowColEnable">32</GridLength>
+    <GridLength x:Key="W_RowColEnable">24</GridLength>
     <GridLength x:Key="W_RowColScale">112</GridLength>
     <GridLength x:Key="W_RowColOffset">112</GridLength>
-    <GridLength x:Key="W_RowColInvert">40</GridLength>
+    <GridLength x:Key="W_RowColInvert">24</GridLength>
     <GridLength x:Key="W_RowColFieldA">48</GridLength>
     <GridLength x:Key="W_RowColFieldB">48</GridLength>
     <GridLength x:Key="W_RowColFieldC">48</GridLength>
