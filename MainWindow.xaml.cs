@@ -162,8 +162,9 @@ public partial class MainWindow : Window
     private System.Windows.Controls.WrapPanel MeasureItemsPanel => MeasureCard.MeasureItemsPanel;
     private System.Windows.Controls.Button StatToggleButton => MeasureCard.StatToggleButton;
     private System.Windows.Controls.TextBlock StatResultText => MeasureCard.StatResultText;
-    private System.Windows.Controls.TextBox ScpiCommandBox => MeasureCard.ScpiCommandBox;
-    private System.Windows.Controls.TextBlock ScpiResultText => MeasureCard.ScpiResultText;
+    // 用户第 13 条：SCPI 调试行并入运行日志卡，控件挂在 LogCard 上
+    private System.Windows.Controls.TextBox ScpiCommandBox => LogCard.ScpiCommandBox;
+    private System.Windows.Controls.TextBlock ScpiResultText => LogCard.ScpiResultText;
     private System.Windows.Controls.ComboBox DvmSourceBox => MeasureCard.DvmSourceBox;
     private System.Windows.Controls.ComboBox DvmModeBox => MeasureCard.DvmModeBox;
     private System.Windows.Controls.ComboBox CounterSourceBox => MeasureCard.CounterSourceBox;
@@ -293,9 +294,9 @@ public partial class MainWindow : Window
         MeasureCard.MeasAddItemButton.Click += AddMeasureItem_Click;
         MeasureCard.StatToggleButton.Click += ApplyStatistics_Click;
         MeasureCard.MeasResetStatButton.Click += ResetStatistics_Click;
-        MeasureCard.MeasReadStatButton.Click += ReadStatistics_Click;
-        MeasureCard.ScpiCommandBox.KeyDown += ScpiCommandBox_KeyDown;
-        MeasureCard.MeasSendScpiButton.Click += SendScpi_Click;
+        // 用户第 13 条：SCPI 调试行并入运行日志卡；「读取统计」按钮删除（打开/复位后本就回读一次）
+        LogCard.ScpiCommandBox.KeyDown += ScpiCommandBox_KeyDown;
+        LogCard.MeasSendScpiButton.Click += SendScpi_Click;
         MeasureCard.MeasReadDvmButton.Click += ReadDvm_Click;
         MeasureCard.MeasReadCounterButton.Click += ReadCounter_Click;
 
@@ -1973,11 +1974,13 @@ public partial class MainWindow : Window
         }
         else
         {
-            if (!ReferenceEquals(GeneratorCard.Parent, PageGrid))
+            if (!ReferenceEquals(GeneratorCard.Parent, RightCol))
             {
                 if (GeneratorCard.Parent is System.Windows.Controls.Panel old) old.Children.Remove(GeneratorCard);
-                int bandIndex = PageGrid.Children.IndexOf(GenBand);
-                PageGrid.Children.Insert(bandIndex >= 0 ? bandIndex + 1 : PageGrid.Children.Count, GeneratorCard);
+                // 形态 0：发生器移出列组，插回右列（列组下方、测量卡上方）——右列是纵排 StackPanel，
+                // 与列组/测量卡的间距恒为 2U，不受左列通道卡高度影响。
+                int bandIndex = RightCol.Children.IndexOf(GenBand);
+                RightCol.Children.Insert(bandIndex >= 0 ? bandIndex + 1 : RightCol.Children.Count, GeneratorCard);
             }
         }
 
@@ -3538,7 +3541,7 @@ public partial class MainWindow : Window
         StatToggleButton.Content = on ? "关闭统计" : "打开统计";
     }
 
-    private async void ReadStatistics_Click(object sender, RoutedEventArgs e) => await RunUiAsync(ReadStatisticsCoreAsync);
+    // 用户第 13 条：独立的「读取统计」按钮删除（ApplyStatistics/ResetStatistics 完成后都会走一次回读）。
 
     // 统计覆盖「测量项」里所有已打开的项目，所以这里按行逐项读，不再需要单选某项/某个源。
     private async Task ReadStatisticsCoreAsync()
@@ -3936,6 +3939,11 @@ public partial class MainWindow : Window
         Log($"已删除测量方案「{set.Name}」");
     }
 
+    // ---------------- DVM / 计数器：用户第 13 条改为**开关**，不再放单独的"读取"按钮 ----------------
+    // 开 = 使能 + 回读一次当前值（给即时反馈）；关 = 关闭使能。状态由界面自己记（_dvmOn/_counterOn），
+    // 与「打开统计」的开关口径一致；仪器侧真值不回读校验（这两条 ENAB 写入无失败分支）。
+    private bool _dvmOn, _counterOn;
+
     private async void ReadDvm_Click(object sender, RoutedEventArgs e)
     {
         await RunUiAsync(async () =>
@@ -3943,15 +3951,27 @@ public partial class MainWindow : Window
             var scope = RequireScope();
             var src = ComboText(DvmSourceBox);
             var mode = ComboText(DvmModeBox);
-            var val = await Task.Run(() =>
+            if (_dvmOn)
             {
-                scope.Write(":DVM:ENAB ON");
-                scope.Write(":DVM:SOUR " + src);
-                scope.Write(":DVM:MODE " + mode);
-                return scope.Query(":DVM:CURR?", 8000);
-            });
-            DvmCounterText.Text = $"DVM {src} {mode} = {FmtNum(val)} V";
-            Log(DvmCounterText.Text);
+                await Task.Run(() => scope.Write(":DVM:ENAB OFF"));
+                _dvmOn = false;
+                DvmCounterText.Text = "DVM 已关闭";
+                Log("DVM 已关闭（:DVM:ENAB OFF）");
+            }
+            else
+            {
+                var val = await Task.Run(() =>
+                {
+                    scope.Write(":DVM:ENAB ON");
+                    scope.Write(":DVM:SOUR " + src);
+                    scope.Write(":DVM:MODE " + mode);
+                    return scope.Query(":DVM:CURR?", 8000);
+                });
+                _dvmOn = true;
+                DvmCounterText.Text = $"DVM {src} {mode} = {FmtNum(val)} V";
+                Log(DvmCounterText.Text);
+            }
+            MeasureCard.MeasReadDvmButton.Content = _dvmOn ? "关闭 DVM" : "开启 DVM";
         });
     }
 
@@ -3961,16 +3981,28 @@ public partial class MainWindow : Window
         {
             var scope = RequireScope();
             var src = ComboText(CounterSourceBox);
-            var val = await Task.Run(() =>
+            if (_counterOn)
             {
-                scope.Write(":COUNTER:ENAB ON");
-                scope.Write(":COUNTER:SOUR " + src);
-                scope.Write(":COUNTER:MODE FREQ");
-                scope.Write(":COUNTER:NDIG 6");
-                return scope.Query(":COUNTER:CURR?", 8000);
-            });
-            DvmCounterText.Text = $"COUNTER {src} = {FmtNum(val)} Hz";
-            Log(DvmCounterText.Text);
+                await Task.Run(() => scope.Write(":COUNTER:ENAB OFF"));
+                _counterOn = false;
+                DvmCounterText.Text = "计数器 已关闭";
+                Log("计数器 已关闭（:COUNTER:ENAB OFF）");
+            }
+            else
+            {
+                var val = await Task.Run(() =>
+                {
+                    scope.Write(":COUNTER:ENAB ON");
+                    scope.Write(":COUNTER:SOUR " + src);
+                    scope.Write(":COUNTER:MODE FREQ");
+                    scope.Write(":COUNTER:NDIG 6");
+                    return scope.Query(":COUNTER:CURR?", 8000);
+                });
+                _counterOn = true;
+                DvmCounterText.Text = $"COUNTER {src} = {FmtNum(val)} Hz";
+                Log(DvmCounterText.Text);
+            }
+            MeasureCard.MeasReadCounterButton.Content = _counterOn ? "关闭计数器" : "开启计数器";
         });
     }
 

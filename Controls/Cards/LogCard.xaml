@@ -6,6 +6,9 @@
         B4-3 卡片拆分（样板批次）：运行日志卡。
         纯视图：根节点 = CardFrame（洞洞板口径由 CardFrame 保证），GroupBox 原样搬入；
         x:Name 保持原名（生成的 internal 字段归本卡类）；事件一律留驻 MainWindow.xaml.cs。
+        用户第 13 条：SCPI 自由命令（输入框 + 发送 + 响应）从测量卡并入本卡 —— 它本质是调试工具，
+        和运行日志放一起；x:Name 不变（ScpiCommandBox / MeasSendScpiButton / ScpiResultText），
+        MainWindow 的挂接与 SCPI 逻辑零改动。
     -->
     <GroupBox>
         <GroupBox.Header>
@@ -19,9 +22,29 @@
                            FontSize="12" HorizontalAlignment="Right"/>
             </Grid>
         </GroupBox.Header>
-        <TextBox x:Name="LogBox" Height="96" IsReadOnly="True" AcceptsReturn="True"
-                 VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
-                 FontFamily="Consolas, Microsoft YaHei UI" FontSize="12"
-                 Background="{StaticResource SurfaceField}" Padding="8,6"/>
+        <StackPanel>
+            <!-- SCPI 调试行：长文本输入不参与"按字数定量"，靠 * 列撑满 -->
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="SCPI" Style="{StaticResource Label}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                <TextBox x:Name="ScpiCommandBox" Grid.Column="1" Margin="0,0,8,0" MinWidth="200"
+                         ctrl:UiHelpers.AutoWidth="Off"
+                         FontFamily="Consolas, Microsoft YaHei UI" FontSize="12"
+                         ToolTip="任意示波器命令：以 ? 结尾会读回响应，否则直接下发并回读 :SYST:ERR?（命令会立即执行，慎用）"/>
+                <Button Grid.Column="2" x:Name="MeasSendScpiButton" Content="发送" MinWidth="52" Margin="0,0,8,0"/>
+                <TextBlock Grid.Column="3" x:Name="ScpiResultText" Style="{StaticResource Meta}" FontSize="12"
+                           Margin="0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                           ToolTip="最近一条 SCPI 的响应"/>
+            </Grid>
+            <TextBox x:Name="LogBox" Height="96" Margin="0,8,0,0" IsReadOnly="True" AcceptsReturn="True"
+                     VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                     FontFamily="Consolas, Microsoft YaHei UI" FontSize="12"
+                     Background="{StaticResource SurfaceField}" Padding="8,6"/>
+        </StackPanel>
     </GroupBox>
 </ctrl:CardFrame>

@@ -25,7 +25,15 @@
                 </Border>
             </Grid>
         </GroupBox.Header>
-        <StackPanel>
+        <!--
+            用户第 13 条：触发卡右缘与通道卡右缘对齐 —— 通道可见 600，本卡加宽到可见 600（外框 616）。
+            宽度驱动者 = 内容层 MinWidth=574（574 + 25.6 内边距 = 599.6 → ceil8 = 600）。
+            各行都给了伸缩填充列（Star），加宽后填满行宽、不出现卡内右侧空白：
+              行 1（源/边沿/电平/应用触发）：电平框列 Star，电平输入框随之拉宽；
+              行 2（SINGLE/复位/STOP）：本行内容本来就短，保持靠左（与改前一致）；
+              ESP 面板：间隔提示/等效间隔/GPIO 状态文本列 Star，跟着拉伸。
+        -->
+        <StackPanel MinWidth="574">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>
@@ -33,8 +41,7 @@
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
                 <TextBlock Text="源" Style="{StaticResource Label}"/>
@@ -97,7 +104,7 @@
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
                         </Grid.ColumnDefinitions>
                         <TextBlock Text="频率" Style="{StaticResource Label}"/>
                         <ctrl:NumberUnitBox x:Name="EspFreqBox" Grid.Column="1" Margin="4,0,10,0"
@@ -106,10 +113,11 @@
                         <TextBlock Grid.Column="2" Text="周期数" Style="{StaticResource Label}"/>
                         <TextBox x:Name="EspCycleBox" Grid.Column="3" Text="1"
                                  Style="{StaticResource TinyBox}" Margin="4,0,10,0"/>
-                        <TextBlock Grid.Column="6" Text="间隔 ms（留空则用频率×周期）" Style="{StaticResource Meta}"/>
                         <CheckBox x:Name="EspFollowFreqCheck" Grid.Column="4" Content="跟随源" FontSize="12.5"
                                   VerticalAlignment="Center" Margin="0,0,10,0"
                                   ToolTip="勾选后频率自动等于信号发生器频率"/>
+                        <TextBlock Grid.Column="6" Text="间隔 ms（留空则用频率×周期）" Style="{StaticResource Meta}"
+                                   TextTrimming="CharacterEllipsis"/>
                     </Grid>
                     <Grid Margin="0,8,0,0">
                         <Grid.ColumnDefinitions>
@@ -117,8 +125,7 @@
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
                         <ToggleButton x:Name="EspOutputToggle" Content="输出低电平" Height="{StaticResource H_FieldSm}"
@@ -129,7 +136,7 @@
                                 Style="{StaticResource PrimaryButton}" ToolTip="按下方参数发送一次 P 脉冲"/>
                         <TextBlock Grid.Column="3" Text="等效间隔" Style="{StaticResource Label}" Margin="12,0,6,0"/>
                         <TextBlock Grid.Column="4" x:Name="EspIntervalPreview" Text="100 ms" Style="{StaticResource Meta}"
-                                   MinWidth="90"/>
+                                   Margin="0,0,10,0"/>
                         <CheckBox Grid.Column="5" x:Name="AutoSaveResetCheck" Content="捕获后自动保存"
                                   FontSize="12.5" Margin="10,0,0,0"/>
                     </Grid>
@@ -137,7 +144,7 @@
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
                         </Grid.ColumnDefinitions>
                         <TextBlock Text="间隔覆盖" Style="{StaticResource Label}"/>
                         <TextBox x:Name="EspIntervalBox" Grid.Column="1" Margin="4,0,10,0"

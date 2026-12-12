@@ -87,10 +87,7 @@
                             Height="34" Margin="0,0,8,0"
                             AutomationProperties.Name="界面微调"
                             ToolTip="打开界面参数微调：下拉宽度/字号/对齐等，实时预览、关闭即保存"/>
-                    <Button Content="信号源完整功能" Click="OpenSignalGenerator_Click"
-                            Height="34" MinWidth="124" Margin="0,0,8,0"
-                            AutomationProperties.Name="信号源完整功能"
-                            ToolTip="独立页面：DG4000 全部功能（波形/输出/扫描/脉冲串/调制/谐波/通道/系统）"/>
+                    <!-- 用户第 13 条：顶栏「信号源完整功能」按钮去掉 —— 发生器卡里的「完整功能…」入口保留 -->
                     <Button x:Name="ConnectMainButton" Content="自动连接"
                             Style="{StaticResource PrimaryButton}" Height="34" MinWidth="132"
                             Click="AutoConnect_Click"
@@ -125,73 +122,64 @@
                            Visibility="Collapsed" IsHitTestVisible="False"/>
                 <WrapPanel x:Name="PageGrid" Orientation="Horizontal" HorizontalAlignment="Left">
 
-                <!-- ===== 左栏原 7 张卡（顺序不变） ===== -->
+                <!-- ===== 双列结构（用户第 13 条） =====
+                     左列：通道 + 触发 —— 触发卡加宽到 616 外框（可见 600），
+                           右缘与通道卡右缘（可见 600）对齐；列内间距 = CardFrame 自带 2U。
+                     右列：通道卡右侧列组 + 测量卡 —— 测量卡直接跟在列组下方（StackPanel 纵排），
+                           与发生器卡的间距恒为 2U=16，**不再受左列通道卡高度影响**
+                           （旧单列流式布局里行高 = max(通道高, 列组高)，通道加一行 MATH 测量卡就被推下去）。 -->
 
-                    <!-- Channel matrix（B4-3 拆分为 Controls/Cards/ChannelCard.xaml） -->
-                    <cards:ChannelCard x:Name="ChannelCard"/>
+                    <StackPanel x:Name="LeftCol">
+                        <!-- Channel matrix（B4-3 拆分为 Controls/Cards/ChannelCard.xaml） -->
+                        <cards:ChannelCard x:Name="ChannelCard"/>
 
-                    <!--
-                        通道卡右侧列组（本轮）：时基 / 采样 / 信号发生器 一组，按视口在三种形态间切换
-                        （切换逻辑见 MainWindow.SyncGenBand）。动机：通道卡 616×368（可见尺寸），
-                        右侧原来只有时基+采样 两张矮卡，下方整条横向空白；
-                        而信号发生器卡曾被流式排到「方案组」那一带。
-                          形态 1（视口 ≥ 1344）：上排 [时基 424 | 采样 296] = 720，下排 [发生器 656]
-                                    → 列组 720×408，发生器落在时基/采样正下方（就是原来那块空洞的位置）
-                          形态 2（视口 ≥ 1704）：左列 [时基 / 采样] 竖排 424，右列 [发生器 656]
-                                    → 列组 1080×384，高度等于通道卡，通道卡右侧零竖向空洞
-                          形态 0（更窄）      ：采样折到时基下方 → 列组 424×304；
-                                    发生器移出列组，由 PageGrid 紧跟列组继续流动
-                        （阈值 = 616 + 列组宽 + 8 DIP 升档余量，由实测卡片宽现算，卡片一变就跟着变；
-                          完整口径见 SyncGenBand。）
-                        ⚠ 这里的容器只做"排列"，不给卡片传宽度约束：CardFrame 的内容始终按无限宽测量，
-                          所以嵌进 WrapPanel 也不会让卡片变形（B4-2 踩过的坑）。
-                          两个 MaxWidth 是唯一的状态开关：外层 GenBand 决定"发生器换不换行"，
-                          内层 GenBandTop 决定"采样换不换行"。具体取值见 SyncGenBand。
-                    -->
-                    <WrapPanel x:Name="GenBand" Orientation="Horizontal" HorizontalAlignment="Left">
-                        <WrapPanel x:Name="GenBandTop" Orientation="Horizontal">
-                            <!-- 时基（B4-2 窄列；B4-3 拆分为 Controls/Cards/TimebaseCard.xaml） -->
-                            <cards:TimebaseCard x:Name="TimebaseCard"/>
+                        <!-- Trigger + reset（B4-3 拆分为 Controls/Cards/TriggerCard.xaml） -->
+                        <cards:TriggerCard x:Name="TrigCard"/>
+                    </StackPanel>
 
-                            <!-- 采样（B4-3 拆分为 Controls/Cards/AcqCard.xaml；字段行窄视口折行逻辑见卡内说明） -->
-                            <cards:AcqCard x:Name="AcqCard"/>
+                    <StackPanel x:Name="RightCol">
+                        <!--
+                            通道卡右侧列组（B4-4）：时基 / 采样 / 信号发生器 / 方案组，
+                            按视口在三种形态间切换（切换逻辑见 MainWindow.SyncGenBand）。
+                              形态 1（视口 ≥ 1344）：上排 [时基 424 | 采样 296] = 720，下排 [发生器 664 | 方案组 200]
+                              形态 2（视口 ≥ 1712）：左列 [时基 / 采样] 竖排 424，右列 [发生器 664]，方案组回流 PageGrid
+                              形态 0（更窄）      ：采样折到时基下方 → 列组 424；发生器/方案组由代码搬回右列纵排
+                            ⚠ 容器只做"排列"，不给卡片传宽度约束（CardFrame 内容按无限宽测量，不会变形）；
+                              两个 MaxWidth 是唯一的状态开关，取值见 SyncGenBand。
+                        -->
+                        <WrapPanel x:Name="GenBand" Orientation="Horizontal" HorizontalAlignment="Left">
+                            <WrapPanel x:Name="GenBandTop" Orientation="Horizontal">
+                                <!-- 时基（B4-2 窄列；B4-3 拆分为 Controls/Cards/TimebaseCard.xaml） -->
+                                <cards:TimebaseCard x:Name="TimebaseCard"/>
+
+                                <!-- 采样（B4-3 拆分为 Controls/Cards/AcqCard.xaml；字段行窄视口折行逻辑见卡内说明） -->
+                                <cards:AcqCard x:Name="AcqCard"/>
+                            </WrapPanel>
+
+                            <!-- Generator（B4-3 拆分为 Controls/Cards/GeneratorCard.xaml） -->
+                            <cards:GeneratorCard x:Name="GeneratorCard"/>
                         </WrapPanel>
 
-                        <!-- Generator（B4-3 拆分为 Controls/Cards/GeneratorCard.xaml） -->
-                        <cards:GeneratorCard x:Name="GeneratorCard"/>
-                    </WrapPanel>
+                        <!-- Measurement（B4-3 拆分为 Controls/Cards/MeasureCard.xaml）
+                             测量卡 = 右列第二行：左缘 = 列组左缘 = 616（= 发生器卡左缘，用户第 10 条），
+                             顶缘 = 列组底缘 + 2U（固定间距，用户第 13 条）。 -->
+                        <Border x:Name="MeasureSlot">
+                            <cards:MeasureCard x:Name="MeasureCard"/>
+                        </Border>
+                    </StackPanel>
 
                     <!-- 光标（B4-3 拆分为 Controls/Cards/CursorCard.xaml，默认折叠） -->
                     <cards:CursorCard x:Name="CursorCard"/>
 
-                    <!-- Trigger + reset（B4-3 拆分为 Controls/Cards/TriggerCard.xaml） -->
-                    <cards:TriggerCard x:Name="TrigCard"/>
-
-                    <!-- Measurement（B4-3 拆分为 Controls/Cards/MeasureCard.xaml）
-                         用户第 9 条：测量卡与设备连接卡互换位置 —— 测量是控制面板，要占"触发卡右侧"那一整块。
-                         用户第 10 条：「卡片前端不要超过信号发生器卡片前端」。
-                         发生器卡左缘 = 通道卡外框右缘 = 616；测量卡排在触发卡（外框 584）之后，
-                         天生会左凸 32 DIP，所以这里补 32 DIP 左边距。
-                         **为什么用专用 wrapper 而不是改 CardFrame.Gutter 或撑宽触发卡**：
-                         · 触发卡是用户天天看的卡，不能为了对齐去改它的宽度（内容也没多）；
-                         · Gutter 是全局口径（16 DIP），动它会同时挪走 13 张卡。
-                         所以只给这一张卡一个只影响自己的定位包装：左边距 32 + 卡外框 800 = 832，
-                         触发卡 584 + 832 = 1416 ≤ 页内容右缘 1432.8（余 16.8）。
-                         窄视口折行时它也保持这个 32 缩进，和"发生器卡左缘"这一列对齐的口径一致。 -->
-                    <Border x:Name="MeasureSlot" Margin="32,0,0,0">
-                        <cards:MeasureCard x:Name="MeasureCard"/>
-                    </Border>
-
-                    <!-- Log（B4-3 拆分为 Controls/Cards/LogCard.xaml） -->
+                    <!-- Log（B4-3 拆分为 Controls/Cards/LogCard.xaml；SCPI 调试行已并入本卡，用户第 13 条） -->
                     <cards:LogCard x:Name="LogCard"/>
 
-                <!-- ===== 原右栏 6 张卡（顺序不变，改为流式） ===== -->
+                <!-- ===== 原 6 张卡（顺序不变，改为流式） ===== -->
 
                     <!-- Preset 方案组（B4-3 拆分为 Controls/Cards/PresetCard.xaml） -->
                     <cards:PresetCard x:Name="PresetCard"/>
 
-                    <!-- Device connection（B4-3 拆分为 Controls/Cards/DeviceCard.xaml，含详情 Popup）
-                         用户第 9 条：与测量卡互换位置，退到这里。 -->
+                    <!-- Device connection（B4-3 拆分为 Controls/Cards/DeviceCard.xaml，含详情 Popup） -->
                     <cards:DeviceCard x:Name="DeviceCard"/>
 
                     <!-- Save（B4-3 拆分为 Controls/Cards/SaveCard.xaml） -->
