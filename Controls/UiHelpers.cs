@@ -197,19 +197,26 @@ public static class UiHelpers
     }
 
     /// <summary>给下拉框挂"内容变了就重算"的钩子：Loaded / 选项变化 / 字体变化。</summary>
+    /// <remarks>
+    /// 钩子里必须**再判一次** <see cref="WantsAutoWidth"/>：<c>AutoWidth="Off"</c> 的控件
+    /// （宽度由 XAML 的 MinWidth / * 列 / 显式 Width 决定）如果在 Loaded 或字号变化时被
+    /// 无条件重算，就会立刻被改回"按内容定宽"，等于 Off 失效 ——
+    /// 实测：测量卡横排格子的两个下拉设了 Off + 显式 Width=86/62，首格在 Loaded 后被改回 104/80，
+    /// 一行只放得下 3 格（"≥4 格/行"失效）。
+    /// </remarks>
     private static void HookCombo(ComboBox cb)
     {
         if (cb == null || (bool)cb.GetValue(HookedProperty)) return;
         cb.SetValue(HookedProperty, true);
 
-        cb.Loaded += (_, _) => ApplyComboWidth(cb);
-        cb.ItemContainerGenerator.ItemsChanged += (_, _) => ApplyComboWidth(cb);
+        cb.Loaded += (_, _) => { if (WantsAutoWidth(cb)) ApplyComboWidth(cb); };
+        cb.ItemContainerGenerator.ItemsChanged += (_, _) => { if (WantsAutoWidth(cb)) ApplyComboWidth(cb); };
 
         // 字号/字体变化（含「界面参数」里改字号）也要重算，否则文字会被裁掉。
         foreach (DependencyProperty prop in new[] { Control.FontSizeProperty, Control.FontFamilyProperty })
         {
             var dpd = DependencyPropertyDescriptor.FromProperty(prop, typeof(ComboBox));
-            dpd?.AddValueChanged(cb, (_, _) => ApplyComboWidth(cb));
+            dpd?.AddValueChanged(cb, (_, _) => { if (WantsAutoWidth(cb)) ApplyComboWidth(cb); });
         }
     }
 

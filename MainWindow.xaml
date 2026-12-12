@@ -163,8 +163,9 @@
                     <!-- Trigger + reset（B4-3 拆分为 Controls/Cards/TriggerCard.xaml） -->
                     <cards:TriggerCard x:Name="TrigCard"/>
 
-                    <!-- Device connection（B4-3 拆分为 Controls/Cards/DeviceCard.xaml，含详情 Popup） -->
-                    <cards:DeviceCard x:Name="DeviceCard"/>
+                    <!-- Measurement（B4-3 拆分为 Controls/Cards/MeasureCard.xaml）
+                         用户第 9 条：测量卡与设备连接卡互换位置 —— 测量是控制面板，要占"触发卡右侧"那一整块。 -->
+                    <cards:MeasureCard x:Name="MeasureCard"/>
 
                     <!-- Log（B4-3 拆分为 Controls/Cards/LogCard.xaml） -->
                     <cards:LogCard x:Name="LogCard"/>
@@ -174,8 +175,9 @@
                     <!-- Preset 方案组（B4-3 拆分为 Controls/Cards/PresetCard.xaml） -->
                     <cards:PresetCard x:Name="PresetCard"/>
 
-                    <!-- Measurement（B4-3 拆分为 Controls/Cards/MeasureCard.xaml） -->
-                    <cards:MeasureCard x:Name="MeasureCard"/>
+                    <!-- Device connection（B4-3 拆分为 Controls/Cards/DeviceCard.xaml，含详情 Popup）
+                         用户第 9 条：与测量卡互换位置，退到这里。 -->
+                    <cards:DeviceCard x:Name="DeviceCard"/>
 
                     <!-- Save（B4-3 拆分为 Controls/Cards/SaveCard.xaml） -->
                     <cards:SaveCard x:Name="SaveCard"/>

@@ -4,38 +4,45 @@
                 xmlns:ctrl="clr-namespace:ScopeWorkbench.Controls">
     <!--
         B4-3 卡片拆分：方案组（一键切换）卡。
-        纯视图：应用/保存当前/新建/编辑/删除 五个按钮的 Click 特性已删除，
+        纯视图：应用/保存/新建/编辑/删除 五个按钮的 Click 特性已删除，
         由 MainWindow 构造函数挂接（PresetApplyButton / PresetSaveButton /
         PresetNewButton / PresetEditButton / PresetDeleteButton）。
 
-        ===== 竖排 + 按键改 3 行 × 2 列（本轮：用户要求"把方案切换放进信号发生器右侧那块空区"） =====
+        ===== 竖排 + 按键 3 行 × 2 列 =====
         原来是「下拉 + 应用」一行 + 5 个按钮横排 → 344×160（外框），又宽又矮，
-        塞不进"发生器右侧、采样下方"那块**窄而高**的空区（实测空区 161×256，见 SyncGenBand 注释）。
+        塞不进"发生器右侧、采样下方"那块**窄而高**的空区。
         先按"单列 6 行"试过并**实测**：6 行 = 下拉 30 + 5×32 + 5×8 间隙 = 230，
         加上卡头 36 与内边距 25.6 → 296 高（外框 312），比空区高 56 —— 单列放不下。
         所以按用户说的"放不下就调整按键行列数目"，改成：
           行 1：下拉（占满宽）
-          行 2：应用 | 保存当前
+          行 2：应用 | 保存
           行 3：新建 | 编辑
           行 4：删除（跨两列，危险操作单独一行更醒目）
-        实测 136×216（外框 152×232）。本轮用户又要求"与发生器等高、向右延拓" →
-        内容 126×176 → 可见 152×240 → 外框 168×256，与发生器逐位等高（详见下方 ⚠ 段）。
-        ⚠ 竖排/双列下不能再让按钮吃默认样式里的 MinWidth=66（那是为横排对齐定的），
-          两个 66 并排要 140 宽就塞不下了。这里显式 MinWidth="0" + Padding="2,0"，
-          按钮宽度由**列宽 MinWidth**（58 / 60）决定，不写死像素、也不吃按钮字号。
-        ⚠ Padding 为什么是 2 而不是 4：Padding=4 时按钮行 36 + 8 + 63.2 = 107.2，
-          在原先 110.4 的可用宽里只剩 3.2 DIP —— 字体替换/改文案任何一点变化都会把这行顶破，
-          卡一撑宽就会被 SyncGenBand 判为"塞不进列组"而弹回 PageGrid（用户看到"红框又空了"）。
-          收到 2 后按钮自身最小宽只占 99.2，余量交给确定列宽去分配。
-        ⚠ 为什么是 152×240（外框 168×256）而不是 spec 里的 160×240（外框 176×256）：
-          1536 档"最薄状态"是界面参数被重新应用后（发生器外框 656 → 664，成因是
-          UiHelpers 重算后 GenWaveCombo 由 96 变 104），616+664+176 = 1456 > 页宽−8 = 1448.8，
-          方案组会掉出列组；168 时 616+664+168 = 1448 ≤ 1448.8，仍在列组（余 0.8）。
-          所以 168 才是"任意状态下都站得住"的最大 8 倍数宽度。
+        尺寸演进：136×216（外框 152×232）→ 与发生器等高 152×240（外框 168×256）
+        → 本轮（用户第 9 条撤掉"延展"写法）**120×240（外框 136×256）**，高度不变、只收宽度。
+        ⚠ 为什么宽度必须收到 120（外框 136）：SyncGenBand 的右边界回到全页统一的 `页宽 − 24`，
+          1536 档可用 = 1432.8 − 通道卡 616 − 发生器 656 = 160.8 → 外框 ≤ 160 就够，
+          但"最薄状态"（界面参数重新应用后发生器 656 → 664，成因是 UiHelpers 重算后
+          GenWaveCombo 由 96 变 104）只剩 152.8；再留一点余量，外框取 136：
+          616+664+136 = 1416 ≤ 1432.8（余 16.8），1528 档 1416 ≤ 1424.8（余 32.8）——两档都站得住。
+        ⚠ **为什么徽标文字只留数字**：实测本卡的宽度驱动者是**内容层的 MinWidth**（=94），
+          卡头（标题「方案组」41.6 + 徽标 32.8 + 12 间距 = 86.4）和按钮行（88）都小于它，
+          所以卡宽 = ceil8(94 + 25.6) = ceil8(119.6) = 120（可见）/ 外框 136。
+          原来徽标写「0 套」时卡头 110.4 > 96，卡头才是驱动者 → 可见 136 / 外框 152，
+          1536 最薄状态只剩 0.8 DIP（就是上一轮 QA 判过的那种"2 DIP 余量"）。
+          把「套」收进 ToolTip、徽标 Padding 9→7 之后卡头降到 86.4，驱动者回到 MinWidth。
+          单位没丢：ToolTip 由 RefreshPresetCombo 写成「N 套方案」（三位数以上方案数会让卡头重新变成驱动者）。
+        ⚠ 按钮列 MinWidth 各 40（8 DIP 中间空隙），按钮自身 MinWidth="0" + Padding="2,0"，
+          宽度由列宽决定，不写死像素、也不吃按钮字号。
+        ⚠ 卡头标题从「方案组（一键切换）」收成「方案组」：原卡头文字 121.5 + 间隙 8 + 徽标 52
+          = 181.5，卡头会成为宽度驱动者（卡需 197.6 → 外框 ceil8 = 200，超过空区）。
+          "一键切换"的含义本来就在 GroupBox 的 ToolTip 里写着，没丢信息。
+        ⚠ 「保存当前」文案缩成「保存」（4 列宽放不下 4 个字且按钮列现在是确定值），
+          完整语义保留在 ToolTip："用界面现有参数覆盖当前方案；编辑可增删测量项（最多 10 项）"。
         ⚠ PresetSelectBox 宽度不要写死：UiHelpers.ApplyTo → AutoSizeCombo 会按最长选项
           （方案1…方案10）实测出 Width，条目再多、界面字号调大都不会截断（实测字号 20 时框宽 88）。
         ⚠ 卡头标题从「方案组（一键切换）」收成「方案组」：原卡头文字 121.5 + 间隙 8 + 徽标 52
-          = 181.5，卡头会成为宽度驱动者（卡需 197.6 → 外框 ceil8 = 200，超过空区 161）。
+          = 181.5，卡头会成为宽度驱动者（卡需 197.6 → 外框 ceil8 = 200，超过空区）。
           "一键切换"的含义本来就在 GroupBox 的 ToolTip 里写着，没丢信息。
         x:Name 一个都没改：MainWindow 的构造函数挂 Click、方案组仓储、UpdatePresetChrome 全按名字取控件。
     -->
@@ -47,30 +54,33 @@
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
                 <TextBlock Text="方案组" Style="{StaticResource CardHeaderTitle}"/>
-                <Border Grid.Column="1" Style="{StaticResource HeaderChip}" ToolTip="已保存方案数量">
+                <!-- 徽标：见卡头注释「为什么徽标文字只留数字」——本卡宽度驱动者是卡头（标题 + 徽标），
+                     不是按钮行，所以这里每 1 DIP 都直接变成卡宽。Padding 由 9 收到 7，文字不再带「套」，
+                     单位与完整语义放 ToolTip（MainWindow.RefreshPresetCombo 会同步写 N 套）。 -->
+                <Border Grid.Column="1" Style="{StaticResource HeaderChip}" Padding="7,0"
+                        ToolTip="已保存方案数量">
                     <StackPanel Orientation="Horizontal">
                         <Ellipse Style="{StaticResource ChipDot}"/>
-                        <TextBlock x:Name="PresetCountText" Text="0 套" Style="{StaticResource ChipText}"/>
+                        <TextBlock x:Name="PresetCountText" Text="0" Style="{StaticResource ChipText}"/>
                     </StackPanel>
                 </Border>
             </Grid>
         </GroupBox.Header>
-        <StackPanel MinWidth="96">
+        <StackPanel MinWidth="94">
             <ComboBox x:Name="PresetSelectBox" HorizontalAlignment="Left"
                       ToolTip="选择方案后点【应用】一键切换全部参数"/>
 
             <!--
                 按钮区：两列（列 1 = 8 DIP 空隙），三行之间 16 DIP。
-                列宽用 MinWidth（58 / 60）定死，让按钮行 = 58+8+60 = 126 DIP：
-                本卡是内容驱动 + ceil8，126 + 25.6(内边距) = 151.6 → 可见 152、外框 168。
-                这是"与发生器等高 + 向右延拓"能站住的最大宽度：
-                1536 档最薄状态（界面微调重新应用后发生器 664）= 616+664+168 = 1448 ≤ 页宽−8 = 1448.8。
+                列宽用 MinWidth（40 / 40）定死，让按钮行 = 40+8+40 = 88 DIP ——
+                这是**故意小于**内容层 MinWidth（94）的：按钮行不是宽度驱动者，
+                卡宽由 94 决定，按钮永远填满列宽不会把自己顶出卡外。
             -->
             <Grid Margin="0,16,0,0">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" MinWidth="58"/>
+                    <ColumnDefinition Width="Auto" MinWidth="40"/>
                     <ColumnDefinition Width="8"/>
-                    <ColumnDefinition Width="Auto" MinWidth="60"/>
+                    <ColumnDefinition Width="Auto" MinWidth="40"/>
                 </Grid.ColumnDefinitions>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
@@ -81,7 +91,7 @@
                 <Button Grid.Row="0" Grid.Column="0" x:Name="PresetApplyButton" Content="应用"
                         Style="{StaticResource PrimaryButton}"
                         MinWidth="0" Padding="2,0" HorizontalAlignment="Stretch" Margin="0"/>
-                <Button Grid.Row="0" Grid.Column="2" x:Name="PresetSaveButton" Content="保存当前"
+                <Button Grid.Row="0" Grid.Column="2" x:Name="PresetSaveButton" Content="保存"
                         MinWidth="0" Padding="2,0" HorizontalAlignment="Stretch" Margin="0"
                         ToolTip="用界面现有参数覆盖当前方案；编辑可增删测量项（最多 10 项）"/>
 

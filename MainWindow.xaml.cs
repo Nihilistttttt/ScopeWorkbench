@@ -159,7 +159,7 @@ public partial class MainWindow : Window
     private System.Windows.Controls.TextBlock MathResultText => MeasureCard.MathResultText;
     private System.Windows.Controls.ComboBox MeasurePresetSelectBox => MeasureCard.MeasurePresetSelectBox;
     private System.Windows.Controls.TextBlock MeasureCountText => MeasureCard.MeasureCountText;
-    private System.Windows.Controls.StackPanel MeasureItemsPanel => MeasureCard.MeasureItemsPanel;
+    private System.Windows.Controls.WrapPanel MeasureItemsPanel => MeasureCard.MeasureItemsPanel;
     private System.Windows.Controls.Button StatToggleButton => MeasureCard.StatToggleButton;
     private System.Windows.Controls.TextBlock StatResultText => MeasureCard.StatResultText;
     private System.Windows.Controls.TextBox ScpiCommandBox => MeasureCard.ScpiCommandBox;
@@ -290,7 +290,6 @@ public partial class MainWindow : Window
         MeasureCard.MeasSaveSetButton.Click += SaveMeasureSetCurrent_Click;
         MeasureCard.MeasNewSetButton.Click += NewMeasureSet_Click;
         MeasureCard.MeasDeleteSetButton.Click += DeleteMeasureSet_Click;
-        MeasureCard.MeasReadAllButton.Click += ReadAllMeasures_Click;
         MeasureCard.MeasAddItemButton.Click += AddMeasureItem_Click;
         MeasureCard.StatToggleButton.Click += ApplyStatistics_Click;
         MeasureCard.MeasResetStatButton.Click += ResetStatistics_Click;
@@ -1913,21 +1912,18 @@ public partial class MainWindow : Window
         // 三条判定，全用实测值，没有写死数字：
         //   1) 只有形态 1 才有底行（形态 0 列组只有 424 宽；形态 2 是"左列竖排 + 右列发生器"的单行）；
         //   2) 底行宽 = 发生器 + 方案组，列组宽要跟着更宽的那边走；
-        //   3) 通道卡 + 列组必须留在**列组专用右边界**以内，否则会顶出横向滚动条 / 越出页边距。
+        //   3) 通道卡 + 列组必须留在**页内容右缘**以内，否则会顶出横向滚动条 / 越出页边距。
         // ⚠ 这条判定**不能**反过来喂给 threshold1/threshold2：列组变宽 → 阈值变 → 形态变 →
         //   方案组又进又出 —— 那就是反馈环（在临界宽度上必然来回翻）。所以形态只用"不含方案组"的
         //   宽度算，方案组进来只把**同一个形态**的列组 MaxWidth 放宽。
-        // ⚠ 为什么右边界是 -8 而不是全页统一的 -24：用户要"方案组与发生器等高、并向右延拓"，
-        //   而这块槽位本身就是**页边距里多出来的空间**（通道卡右侧那截），不是常规卡位。
-        //   用户明确"基本只会存在全屏使用的场景"，所以只给这个列组放宽到 PageGrid.Width - 8：
-        //   吃掉 24 DIP 页边距里的 16，仍留 8 给滚动条/描边，不会越页、不会出横向滚动条。
-        //   其它卡一律按 3U = 24 的页边距走，`PageGrid.Width` 也仍由 SyncPageWidth 按最宽卡决定。
-        const double BandRightInset = 8;                              // 列组专用右侧留白（仅此处）
-        double bandRightLimit = PageGrid.Width - BandRightInset;       // 列组专用右边界（= 页宽 - 8）
+        // ⚠ 右边界回到全页统一的 `PageGrid.Width - 24`（用户第 9 条明确要求撤掉"延展一部分"的写法：
+        //   "不再使用加一个延展一部分的方案，而是默认就是留好了面积的方案"）。
+        //   所以方案组卡的宽度必须自己收进这个口径；收不进就退回 PageGrid，不做越界。
+        double contentRight = PageGrid.Width - 24;                    // 页内容右缘（页边距 3U = 24）
         double bottomRow = gen + preset;                              // 底行 = 发生器 + 方案组
         double bandState1 = Math.Max(sideBySide, bottomRow);          // 形态 1 带方案组的列组宽
         bool presetFits = preset > 0 && target == 1 &&
-                          widestCard + bandState1 <= bandRightLimit;
+                          widestCard + bandState1 <= contentRight;
 
         // 外层：形态 2 让发生器留在第一行（右列），形态 1 让它换到第二行，形态 0 移出列组。
         double bandMax = target switch
@@ -2802,7 +2798,10 @@ public partial class MainWindow : Window
         PresetSelectBox.Items.Clear();
         foreach (var p in _presets)
             PresetSelectBox.Items.Add(new ComboBoxItem { Content = p.Name });
-        PresetCountText.Text = $"{_presets.Count} 套";
+        // 徽标只显示数字（单位「套」放在 ToolTip）：这张卡的宽度驱动者是卡头，
+        // 详见 Controls/Cards/PresetCard.xaml 卡头注释。
+        PresetCountText.Text = _presets.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        PresetCountText.ToolTip = $"{_presets.Count} 套方案";
         if (!string.IsNullOrEmpty(keep))
         {
             foreach (ComboBoxItem it in PresetSelectBox.Items)
@@ -3560,18 +3559,22 @@ public partial class MainWindow : Window
         });
         var text = string.Join(Environment.NewLine, lines);
         if (valid == 0)
-            text += Environment.NewLine + "（这些测量项在仪器上没打开，统计读不到值；先点「读取全部」或应用测量方案）";
+            text += Environment.NewLine + "（这些测量项在仪器上没打开，统计读不到值；先按上面的「应用并读」把测量项下发到示波器）";
         StatResultText.Text = text;
     }
 
     // ---------------- 测量项列表（可增删，≤10） ----------------
 
+    // 横排"格子"：拖动把手 + 类型下拉 + 源下拉 + ✕。
+    // 用户第 9 条明确"控制面板不需要读值，只控制测量开关"，所以没有值列
+    // （原来的 Value 文本块、ReadAll 读值链路、「读取全部」按钮都删了）；
+    // 也没有 ↑/↓ 两个按钮（横排里别扭，而且每格多占 60 DIP 就做不到 ≥4 格/行），
+    // 排序只靠拖动把手 —— 见下面 root.PreviewMouseMove 的说明。
     private sealed class MeasureRowUi
     {
-        public Grid Root = null!;
+        public FrameworkElement Root = null!;
         public ComboBox Item = null!;
         public ComboBox Source = null!;
-        public TextBlock Value = null!;
     }
 
     private void AddMeasureItem_Click(object sender, RoutedEventArgs e) => AddMeasureItemRow(null);
@@ -3584,10 +3587,26 @@ public partial class MainWindow : Window
             return;
         }
 
-        var labels = new List<string>();
-        foreach (var e in MeasureCatalog.All) labels.Add(e.Label);
-
-        var item = new ComboBox { ItemsSource = labels, Height = 30, VerticalContentAlignment = VerticalAlignment.Center };
+        // 横排格子：下拉里显示 **SCPI 令牌**（也就是真正下发的名字），完整中文名放 ToolTip。
+        // 用完整中文（如「RRDelay 上升-上升延迟」）会把每格撑到 ~230 DIP，一行只能放 2~3 格。
+        //
+        // ⚠ 两个下拉的宽度是**定值**，并且显式 AutoWidth="Off" 退出自动定宽：
+        //   格子宽度 = 2(内边距) + 1(边框) + 10(把手) + 86(类型) + 2 + 62(源) + 2 + 20(✕) + 2 + 1 = 188 DIP，
+        //   加 4 DIP 格间距 = 192 → 设计面积 782 放 4 格（768，余 14.4）。
+        //   为什么必须关掉自动定宽：UiHelpers.AutoSizeCombo 会把 Width 改写成"最长选项实测"，
+        //   实测第一格就是这样被改成 104/80 的（卡片宽不变，但一行只放 3 格），
+        //   于是"≥4 格/行"会随「界面微调」重算而失效。这里要的是**结构性**的 4 格/行。
+        //   代价：字号放大时令牌在框内省略（完整名称在 ToolTip、也是示波器上的短名）。
+        var item = new ComboBox
+        {
+            Style = (Style)FindResource("RowFieldCombo"),
+            Height = 28,
+            Width = 86,
+            VerticalContentAlignment = VerticalAlignment.Center,
+        };
+        UiHelpers.SetAutoWidth(item, UiHelpers.AutoWidthMode.Off);
+        foreach (var e in MeasureCatalog.All)
+            item.Items.Add(new ComboBoxItem { Content = e.Token, ToolTip = e.Label });
         int idx = 0;
         if (seed != null)
         {
@@ -3596,97 +3615,67 @@ public partial class MainWindow : Window
         }
         item.SelectedIndex = idx;
 
-        var src = new ComboBox { Height = 30, Margin = new Thickness(8, 0, 0, 0) };
+        var src = new ComboBox
+        {
+            Style = (Style)FindResource("RowFieldCombo"),
+            Height = 28,
+            Width = 62,
+            Margin = new Thickness(2, 0, 0, 0),
+            VerticalContentAlignment = VerticalAlignment.Center,
+        };
+        UiHelpers.SetAutoWidth(src, UiHelpers.AutoWidthMode.Off);
         foreach (var s in new[] { "CH1", "CH2", "CH3", "CH4", "MATH1" })
             src.Items.Add(new ComboBoxItem { Content = s });
         SetComboText(src, SourceDisplay(seed?.Source));
-        UiHelpers.AutoSizeCombo(item);
-        UiHelpers.AutoSizeCombo(src);
 
-        // B1：测量值列宽 = 输入框同口径（5 字实测），不再写死 118。
-        double valWidth = TextMetrics.InputWidth(TextMetrics.InputChars);
-        var val = new TextBlock
+        var del = new Button
         {
-            Text = "—",
-            Width = valWidth,
-            TextAlignment = TextAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(8, 0, 8, 0),
-            FontFamily = new FontFamily("Consolas, Microsoft YaHei UI"),
-            FontSize = 13,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = new SolidColorBrush(Color.FromRgb(0x1D, 0x4E, 0xD8))
+            Content = "✕",
+            Width = 20,
+            MinWidth = 20,
+            Padding = new Thickness(0),
+            Margin = new Thickness(2, 0, 0, 0),
+            ToolTip = "删除该测量项",
         };
-
-        var del = new Button { Content = "✕", Width = UiTokens.D("W_MeasureBtn", 30), MinWidth = UiTokens.D("W_MeasureBtn", 30), Padding = new Thickness(0), ToolTip = "删除该测量项" };
-        var up = new Button
-        {
-            Content = "↑", Width = UiTokens.D("W_MeasureMove", 26), MinWidth = UiTokens.D("W_MeasureMove", 26), Padding = new Thickness(0),
-            Margin = new Thickness(0, 0, 4, 0), ToolTip = "上移（顺序 = 示波器 ITEM 槽位，从屏幕左到右）"
-        };
-        var down = new Button
-        {
-            Content = "↓", Width = UiTokens.D("W_MeasureMove", 26), MinWidth = UiTokens.D("W_MeasureMove", 26), Padding = new Thickness(0),
-            Margin = new Thickness(0, 0, 4, 0), ToolTip = "下移（顺序 = 示波器 ITEM 槽位，从屏幕左到右）"
-        };
-        // 行首拖动把手：测量行大部分宽度是下拉框，用把手拖动最稳。
+        // 格首拖动把手：格子大部分宽度是下拉框，用把手拖动最稳（横排后每格都有）。
         var grip = new TextBlock
         {
             Text = "⋮⋮",
-            Width = UiTokens.D("W_MeasureGrip", 18),
+            Width = 10,
             Cursor = Cursors.SizeAll,
             VerticalAlignment = VerticalAlignment.Center,
             HorizontalAlignment = HorizontalAlignment.Center,
             Foreground = new SolidColorBrush(Color.FromRgb(0x8A, 0x99, 0xAE)),
-            ToolTip = "按住拖动可调整顺序"
+            ToolTip = "按住拖动可调整顺序（左→右 = 示波器 ITEM 从左到右）"
         };
 
-        var root = new Grid { Margin = new Thickness(0, 0, 0, 6) };
-        root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(valWidth) });
-        root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        Grid.SetColumn(grip, 0);
-        Grid.SetColumn(item, 1);
-        Grid.SetColumn(src, 2);
-        Grid.SetColumn(val, 3);
-        Grid.SetColumn(up, 4);
-        Grid.SetColumn(down, 5);
-        Grid.SetColumn(del, 6); del.HorizontalAlignment = HorizontalAlignment.Right;
-        root.Children.Add(grip);
-        root.Children.Add(item);
-        root.Children.Add(src);
-        root.Children.Add(val);
-        root.Children.Add(up);
-        root.Children.Add(down);
-        root.Children.Add(del);
+        // 一个"格子"：Border 包一行（把手 / 类型 / 源 / ✕），横向排进 MeasureItemsPanel。
+        var line = new StackPanel { Orientation = Orientation.Horizontal };
+        line.Children.Add(grip);
+        line.Children.Add(item);
+        line.Children.Add(src);
+        line.Children.Add(del);
+        var root = new Border
+        {
+            Child = line,
+            Padding = new Thickness(2, 2, 2, 2),
+            Margin = new Thickness(0, 0, 4, 8),
+            CornerRadius = new CornerRadius(6),
+            Background = (Brush)FindResource("SurfaceField"),
+            BorderBrush = (Brush)FindResource("BorderSubtle"),
+            BorderThickness = new Thickness(1),
+        };
 
-        var row = new MeasureRowUi { Root = root, Item = item, Source = src, Value = val };
+        var row = new MeasureRowUi { Root = root, Item = item, Source = src };
         del.Click += (_, _) =>
         {
             MeasureItemsPanel.Children.Remove(root);
             _measureRows.Remove(row);
             UpdateMeasureCount();
         };
-        up.Click += async (_, _) =>
-        {
-            int i = _measureRows.IndexOf(row);
-            if (i <= 0) return;
-            MoveMeasureRow(row, _measureRows[i - 1]);
-            await SyncMeasureOrderAsync();
-        };
-        down.Click += async (_, _) =>
-        {
-            int i = _measureRows.IndexOf(row);
-            if (i < 0 || i >= _measureRows.Count - 1) return;
-            MoveMeasureRowAt(row, i + 1);
-            await SyncMeasureOrderAsync();
-        };
 
-        // 拖动排序：界面从上到下 = 示波器 ITEM1..ITEM10 从屏幕左到右。
+        // 拖动排序：横排折行后，界面**从左到右、先行后列** = 示波器 ITEM1..ITEM10 从屏幕左到右。
+        // 拖动是二维的（同行左右、跨行上下），所以两个轴都留判据，但主判据是 X（横向为主）。
         // 松手后如果示波器在线，顺手按新顺序把测量项重新写进槽位，保证两边顺序一致。
         root.AllowDrop = true;
         Point? dragStart = null;
@@ -3747,13 +3736,13 @@ public partial class MainWindow : Window
         UpdateMeasureCount();
     }
 
-    // 顺序变化后按新顺序重写示波器测量槽位：界面第 1 行 = 屏幕最左的 ITEM1。
+    // 顺序变化后按新顺序重写示波器测量槽位：界面第 1 格（最左）= 屏幕最左的 ITEM1。
     private async Task SyncMeasureOrderAsync()
     {
         var items = CaptureMeasureRows();
         if (_scope?.IsConnected != true)
         {
-            Log($"测量项顺序已调整（{items.Count} 项）：界面从上到下 = 示波器从左到右；连接后点「读取全部」按新顺序下发");
+            Log($"测量项顺序已调整（{items.Count} 项）：界面从左到右 = 示波器从左到右；连接后点「应用并读」按新顺序下发");
             return;
         }
         await RunUiAsync(async () =>
@@ -3763,7 +3752,7 @@ public partial class MainWindow : Window
             {
                 scope.Write(":MEASure:CLEar ALL");
                 // 仪器侧 ITEM1..ITEM10 在屏幕上是**从右往左**排的（12-11 实测：直接按列表顺序写会左右相反）。
-                // 所以倒着写：界面第 1 行落到最后打开的槽位，屏幕从左到右才与界面从上到下一致。
+                // 所以倒着写：界面第 1 格落到最后打开的槽位，屏幕从左到右才与界面从左到右一致。
                 int n = 0;
                 for (int i = items.Count - 1; i >= 0 && n < 10; i--)
                 {
@@ -3776,7 +3765,7 @@ public partial class MainWindow : Window
                     n++;
                 }
             });
-            Log($"测量项顺序已下发 {items.Count} 项（屏幕从左到右 = 界面从上到下）");
+            Log($"测量项顺序已下发 {items.Count} 项（屏幕从左到右 = 界面从左到右）");
         }, "测量项顺序已同步到示波器");
     }
 
@@ -3795,30 +3784,10 @@ public partial class MainWindow : Window
         return ChanName(s);
     }
 
-    private async void ReadAllMeasures_Click(object sender, RoutedEventArgs e)
-    {
-        await RunUiAsync(async () =>
-        {
-            var scope = RequireScope();
-            if (_measureRows.Count == 0) { Log("没有测量项可读取"); return; }
-            foreach (var row in _measureRows)
-            {
-                var token = MeasureCatalog.All[row.Item.SelectedIndex].Token;
-                var srcScpi = SourceScpi(ComboText(row.Source));
-                try
-                {
-                    var val = await Task.Run(() => scope.Query($":MEAS:ITEM? {token},{srcScpi}", 8000));
-                    row.Value.Text = FmtNum(val);
-                }
-                catch (Exception ex)
-                {
-                    row.Value.Text = "错误";
-                    Log($"测量 {token} {ComboText(row.Source)} 失败: {ex.Message}");
-                }
-            }
-            Log($"已读取 {_measureRows.Count} 个测量项");
-        });
-    }
+    // 用户第 9 条：测量卡是**控制面板**，"不需要实际去读值，只单纯控制测量开关"。
+    // 所以原来的 ReadAllMeasures_Click（逐项 :MEAS:ITEM? 查询 + 把值写进行内 Value 文本）
+    // 连同 Value 列、「读取全部」按钮一起删掉了；"应用"= 把当前测量项按顺序写进示波器槽位，
+    // 复用 SyncMeasureOrderAsync（它本来就是 :MEAS:CLEar ALL + 逐项 :MEAS:ITEM 下发）。
 
     // ---------------- 测量方案（测量项集合） ----------------
 
@@ -3869,13 +3838,16 @@ public partial class MainWindow : Window
         UpdateMeasureCount();
     }
 
-    private void ApplyMeasureSet_Click(object sender, RoutedEventArgs e)
+    private async void ApplyMeasureSet_Click(object sender, RoutedEventArgs e)
     {
         var set = SelectedMeasureSet();
         if (set == null) { MessageBox.Show(this, "请先选择一套测量方案（或先「存为方案」）。"); return; }
         LoadMeasureRows(set.Items);
         Log($"已加载测量方案「{set.Name}」（{set.Items.Count} 项）");
-        ReadAllMeasures_Click(sender, e);
+        // 先按新测量项顺序同步到示波器槽位（离线时 SyncMeasureOrderAsync 只写日志，不弹错）。
+        await SyncMeasureOrderAsync();
+        // 统计开着且在线时顺手刷新一次统计读数（统计覆盖全部已开测量项，不是逐项读值）。
+        if (_statOn && _scope?.IsConnected == true) await RunUiAsync(ReadStatisticsCoreAsync);
     }
 
     private void SaveMeasureSetCurrent_Click(object sender, RoutedEventArgs e)
