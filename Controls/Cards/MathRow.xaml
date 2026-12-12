@@ -44,8 +44,8 @@
                               HorizontalAlignment="Center"
                               Width="{x:Static cards:ChannelNameTag.NameColumnWidth}"/>
 
-        <!-- 1：显示开关（表头“显示”） -->
-        <CheckBox x:Name="EnCheck" Grid.Column="1" IsChecked="True"
+        <!-- 1：显示开关（表头“显示”）；Width=16 = 勾选框本体宽（见 ChannelRow.xaml 的说明） -->
+        <CheckBox x:Name="EnCheck" Grid.Column="1" Width="16" Height="30" IsChecked="True"
                   HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0"
                   ToolTip="显示该数学通道"/>
 
@@ -61,8 +61,8 @@
                             Units="V,mV,uV" BaseUnit="V" Unit="V" Text="0"
                             AutoConvert="False" FieldHeight="30"/>
 
-        <!-- 4：反相（表头“反相”）；裸勾选框 32×30，MATH 专属提示保留 -->
-        <CheckBox x:Name="InvertCheck" Grid.Column="4" Width="32" Height="30"
+        <!-- 4：反相（表头“反相”）；Width=16 = 勾选框本体宽，MATH 专属提示保留 -->
+        <CheckBox x:Name="InvertCheck" Grid.Column="4" Width="16" Height="30"
                   HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0"
                   ToolTip="运算结果反相（对 FFT 无效）"/>
 

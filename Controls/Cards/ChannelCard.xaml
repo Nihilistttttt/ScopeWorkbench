@@ -140,8 +140,8 @@
                                         Units="V,mV,uV" BaseUnit="V" Unit="V" Text="0"
                                         FieldHeight="30"/>
 
-                    <!-- 4：反相（裸勾选框，语义由表头“反相”承载） -->
-                    <CheckBox x:Name="BatchInvert" Grid.Column="4" Width="32" Height="30"
+                    <!-- 4：反相（裸勾选框，语义由表头“反相”承载）；Width=16 = 勾选框本体宽 -->
+                    <CheckBox x:Name="BatchInvert" Grid.Column="4" Width="16" Height="30"
                               HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0"
                               ToolTip="勾选=批量设为反相"/>
 
