@@ -74,10 +74,25 @@ public sealed class ScopeClient : IDisposable
             // P2: 判空必须在锁内。放在锁外时，Ensure() 通过之后、进锁之前
             // 另一线程 Dispose 会把 _stream 置空 → NullReferenceException（不是预期的异常类型）
             Ensure();
-            var data = Encoding.ASCII.GetBytes(command.Trim() + "\n");
-            _stream!.Write(data, 0, data.Length);
-            _stream.Flush();
+            // 12-13 用户报告：LXI 瞬态抖动（socket 10060/10054）直接以英文原文弹到 UI 是误报。
+            // 在传输层自动重连一次并重发：设置命令幂等（重复下发无害），不会产生误操作。
+            try
+            {
+                WriteCore(command);
+            }
+            catch (Exception ex) when (IsTransient(ex) && CanReconnect())
+            {
+                Reconnect();
+                WriteCore(command);
+            }
         }
+    }
+
+    private void WriteCore(string command)
+    {
+        var data = Encoding.ASCII.GetBytes(command.Trim() + "\n");
+        _stream!.Write(data, 0, data.Length);
+        _stream.Flush();
     }
 
     public string Query(string command, int timeoutMs = 4000)
@@ -89,12 +104,47 @@ public sealed class ScopeClient : IDisposable
             {
                 return QueryCore(command, timeoutMs);
             }
-            catch (IOException)
+            catch (Exception ex) when (IsTransient(ex))
             {
-                // 读超时后迟到的回复会污染下一次读取：清掉残留字节再重试一次
+                // 读超时/断线后迟到的回复会污染下一次读取：清掉残留字节再重试一次
                 DrainStale();
             }
-            return QueryCore(command, timeoutMs);
+            try
+            {
+                return QueryCore(command, timeoutMs);
+            }
+            catch (Exception ex) when (IsTransient(ex) && CanReconnect())
+            {
+                // 第二次仍失败 = socket 真的抖断了：静默重连一次再问，恢复对 UI 透明
+                Reconnect();
+                return QueryCore(command, timeoutMs);
+            }
+        }
+    }
+
+    /// <summary>瞬态传输类异常（读/写超时、连接被复位、socket 已废弃），可通过重连恢复。</summary>
+    private static bool IsTransient(Exception ex)
+        => ex is SocketException or IOException or ObjectDisposedException;
+
+    private bool _reconnecting;   // 防递归：重连过程中的 *IDN? 校验失败直接上抛，不再套重连
+
+    private bool CanReconnect() => !_reconnecting && Host.Length > 0;
+
+    /// <summary>静默重连（复用 <see cref="Connect"/> 的完整握手 + *IDN? 校验）。失败时抛中文提示。</summary>
+    private void Reconnect()
+    {
+        _reconnecting = true;
+        try
+        {
+            Connect(Host);
+        }
+        catch (Exception ex)
+        {
+            throw new IOException($"与示波器（{Host}）的连接中断，自动重连失败，请点【连示波器】重连。({ex.Message})", ex);
+        }
+        finally
+        {
+            _reconnecting = false;
         }
     }
 
@@ -256,10 +306,7 @@ public sealed class ScopeClient : IDisposable
             _stream!.ReadTimeout = 300;
             while (_stream.ReadByte() >= 0) { }
         }
-        catch (IOException)
-        {
-        }
-        catch (ObjectDisposedException)
+        catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException)
         {
         }
         finally
@@ -279,10 +326,7 @@ public sealed class ScopeClient : IDisposable
             _stream.ReadTimeout = 100;
             while (_stream.ReadByte() >= 0) { }
         }
-        catch (IOException)
-        {
-        }
-        catch (ObjectDisposedException)
+        catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException)
         {
         }
         finally
@@ -297,7 +341,22 @@ public sealed class ScopeClient : IDisposable
         lock (_sync)
         {
             PreDrain();
-            Write(command);
+            try
+            {
+                return QueryBinaryCore(command);
+            }
+            catch (Exception ex) when (IsTransient(ex) && CanReconnect())
+            {
+                // 大块波形下载中断线：重连后整块重下（:WAV:BEGIN/END 是绝对坐标，重发幂等）
+                Reconnect();
+                return QueryBinaryCore(command);
+            }
+        }
+    }
+
+    private byte[] QueryBinaryCore(string command)
+    {
+        Write(command);
             int ch = ReadByte();
             while (ch == '\r' || ch == '\n' || ch == ' ')
                 ch = ReadByte();
@@ -328,7 +387,6 @@ public sealed class ScopeClient : IDisposable
             }
             MarkIoOk(); // SW-07: 二进制块读完整 → 链路正常
             return data;
-        }
     }
 
     public string ReadLine(int timeoutMs = 4000)

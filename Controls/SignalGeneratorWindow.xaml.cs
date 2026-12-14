@@ -19,6 +19,7 @@ public partial class SignalGeneratorWindow : Window
     public SignalGeneratorWindow(DgController dg)
     {
         InitializeComponent();
+        WindowStyleScope.ApplyAppIcon(this);
         _dg = dg;
 
         // B2：与主窗口同一套钳位（这个窗口也是直连 DG 的入口，必须一起挡住）。

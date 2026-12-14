@@ -18,6 +18,24 @@ public partial class App : Application
         DispatcherUnhandledException += OnDispatcherUnhandledException;
         AppDomain.CurrentDomain.UnhandledException += OnDomainUnhandledException;
         TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
+
+        // [诊断]（2026-12-12 夜间出现无痕"崩溃"：事件日志/WER/crash.log 全空）：
+        // ProcessExit 只在**优雅退出**（含 Environment.Exit）时触发，被 taskkill/强杀不会触发。
+        // 下次再消失：swb_diag.log 有 [exit] 行 = 优雅退出（看退出码追调用链）；
+        // 没有 = 被外部强杀（排查是谁杀的）。
+        ExitTrace($"App ctor pid={Environment.ProcessId}");
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => ExitTrace("ProcessExit（优雅退出）");
+        Exit += (_, e) => ExitTrace($"Application.Exit code={e.ApplicationExitCode}");
+    }
+
+    private static void ExitTrace(string what)
+    {
+        try
+        {
+            File.AppendAllText(Path.Combine(Path.GetTempPath(), "swb_diag.log"),
+                $"{DateTime.Now:HH:mm:ss.fff}  [exit] {what}\n");
+        }
+        catch { /* 诊断失败不影响主流程 */ }
     }
 
     private static void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)

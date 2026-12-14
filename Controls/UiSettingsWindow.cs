@@ -30,6 +30,7 @@ public sealed class UiSettingsWindow : Window
         // B0（样式上移）守卫：同 PresetEditorWindow——本窗历史上只吃到 App 级"无箭头 ComboBox"，
         // 其余控件（Button/TextBlock）是 WPF 默认外观，这里恢复到旧口径。
         WindowStyleScope.PreserveLegacyLook(this);
+        WindowStyleScope.ApplyAppIcon(this);
         Build();
     }
 

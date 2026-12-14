@@ -8,9 +8,13 @@
     <UseWPF>true</UseWPF>
     <PlatformTarget>x64</PlatformTarget>
     <AssemblyName>ScopeWorkbench</AssemblyName>
-    <ApplicationIcon />
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
+  <ItemGroup>
+    <!-- 应用图标（exe 文件图标 + 窗口标题栏/任务栏）：12-13 用户提供图片生成的多尺寸 ico -->
+    <Resource Include="Assets\app.ico" />
+  </ItemGroup>
   <ItemGroup>
     <Content Include="Remote\mobile.html">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>

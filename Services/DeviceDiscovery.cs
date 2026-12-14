@@ -52,6 +52,49 @@ public static class DeviceDiscovery
         return result;
     }
 
+    /// <summary>
+    /// 扫描网线接入的 RIGOL DG 信号发生器（2026-12-14 用户要求：信号源加网线连接支持）。
+    /// 与示波器同走 5555 端口，按 *IDN? 型号（DG 开头）区分——同一网段上示波器和 DG 都会应答，
+    /// 靠型号过滤避免把示波器当成信号源。
+    /// </summary>
+    public static async Task<IReadOnlyList<ScopeCandidate>> FindDgLanAsync(
+        IProgress<string>? progress = null, CancellationToken ct = default)
+    {
+        var candidates = BuildScopeCandidates();
+        var found = new List<string>();
+        var gate = new SemaphoreSlim(192);
+        var tasks = candidates.Select(async ip =>
+        {
+            await gate.WaitAsync(ct);
+            try
+            {
+                if (await ProbeAsync(ip, 5555, 120, ct))
+                    lock (found) found.Add(ip);
+            }
+            finally { gate.Release(); }
+        });
+        await Task.WhenAll(tasks);
+
+        var result = new List<ScopeCandidate>();
+        foreach (var ip in found.Distinct())
+        {
+            try
+            {
+                using var probe = new ScopeClient();
+                probe.Connect(ip, 5555, 1200);
+                var idn = probe.Query("*IDN?");
+                var model = idn.Split(',').Length >= 2 ? idn.Split(',')[1].Trim() : "";
+                if (model.StartsWith("DG", StringComparison.OrdinalIgnoreCase))
+                    result.Add(new ScopeCandidate(ip, idn));
+            }
+            catch
+            {
+            }
+        }
+        progress?.Report($"网线扫描完成，找到 {result.Count} 台 DG 信号发生器");
+        return result;
+    }
+
     public static async Task<IReadOnlyList<string>> FindEspAsync(
         IProgress<string>? progress = null, CancellationToken ct = default)
     {

@@ -54,6 +54,18 @@ public sealed class PresetProfile
     public double DgPhase { get; set; } = 0;         // deg
     public double DgVpp { get; set; } = 1;           // Vpp（硬限 4）
     public double DgOffset { get; set; } = 0;        // V
+
+    /// <summary>电源配置（2026-12-14 用户要求纳入方案组）。</summary>
+    public bool HasPower { get; set; } = true;
+    /// <summary>跟踪模式：0=分开 1=串联 2=并联（与电源卡 PowerTrackBox 同口径）。</summary>
+    public int PowerTrack { get; set; } = 0;
+    public double PowerV1 { get; set; } = 3.3;       // V
+    public double PowerI1 { get; set; } = 0.2;       // A
+    public double PowerV2 { get; set; } = 3.3;       // V
+    public double PowerI2 { get; set; } = 0.2;       // A
+    // 注意：电源输出开关不入方案（与 DG「仅设参数不改输出开关」同一安全口径；
+    // 且串联/并联切换时设备联动，带输出切换不安全——应用方案时若模式变化会先关输出并提示）。
+
     public List<MeasurePreset> Measures { get; set; } = new();
 
     public PresetProfile Clone()

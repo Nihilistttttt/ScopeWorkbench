@@ -1,9 +1,9 @@
 # ScopeWorkbench 项目交接文档
 
-- 更新日期：2026-12-12
+- 更新日期：2026-12-14
 - 项目：`D:\Libraries\Projects\ScopeWorkbench`（.NET 8 / WPF / WinExe x64 / SDK 风格 csproj）
-- 当前 HEAD：`f778d96` + 本次文档同步提交（UI 收尾基线是 `9e9a575`；`git log --oneline -20` 可看全貌）
-- 配套文档：`docs/AUDIT-2026-12-11.md`（审计）、`docs/UI-RESTRUCTURE-DESIGN.md`（重构设计契约，§6/§7 已回填完成状态与决议）、`docs/UI-TOKENS.md`（令牌说明）
+- 当前基线：12-13 → 12-14 功能批次已整体提交（电源卡 / 方案组默认方案 / DG 网线修复 / 触发双行制等）；`git log --oneline -30` 可看全貌
+- 配套文档：`docs/DEVLOG-2026-12-13_14.md`（**12-13/14 开发经历与经验教训 T1–T12，先读**）、`docs/AUDIT-2026-12-11.md`（审计）、`docs/UI-RESTRUCTURE-DESIGN.md`（重构设计契约）、`docs/UI-TOKENS.md`（令牌说明）
 
 ---
 
@@ -11,7 +11,7 @@
 
 **铁律（用户明确要求，违反必返工）：任何仪器相关功能，先用旁路 SCPI 脚本在真机上按编程手册验证命令语义，验证通过后再改软件。** 不要凭文档推测就写进代码——`:MEASure:STATistic:ITEM?` 查询会自动打开统计显示这种坑就是实机才发现的。
 
-现状一句话：软件已完成 UI 结构重构（13 张卡 + 2 种动态行全部一卡/一行一 XAML、洞洞板栅格对齐、按内容定宽、首适装箱、顶部栅格开关），编译 0 错 0 警告，工作树干净；`ScopeClient` 的 P2 并发/连接隐患已收口并有硬件无关自检；**仪器 SCPI 逻辑本身自 UI 重构起未改动，仍待真机回归**。
+现状一句话：UI 重构基线之上，12-13/14 又交付了一批仪器功能——电源控制卡（SPD3303X-E）、触发双行制与单次捕获恢复、周期峰值分析、波形 CSV 离线预览、DG 网线接入+回退发现、「开启输出=先应用」、MATH 菜单自动 MOFF、方案组（电源入方案+默认方案+美化编辑窗）；编译 0 错 0 警告，本轮功能全部真机验证通过。**注意：WPF 当前跑在软件渲染模式**（系统级硬件加速故障，见 DEVLOG §1.9），硬件加速恢复后需删除 `DisableHWAcceleration` 注册表键并回归窗口渲染。
 
 ---
 
@@ -41,7 +41,12 @@ WPF 桌面程序，通过 LAN（示波器，默认 `169.254.10.201:5555`）和 U
 | `Themes/Palette.xaml` | 纯颜色画刷（含栅格线 GridLineMinor/Major） | |
 | `Themes/Controls.xaml` | 所有样式/模板 | App.xaml 合并顺序 DesignTokens→Palette→Controls 不可调，否则启动即崩 |
 | `Services/ScopeClient.cs` | 示波器 TCP 客户端：`LockExclusive` 排他锁、`TryQuery` 不排队、Ping 心跳、失败计数判离线 | `LockExclusive` 用 Monitor，**using 块内绝不能 await** |
-| `Services/DgController.cs` | 信号源控制，电压钳位（Vpp≤4、高低电平±5、高−低≤4），InvariantCulture 格式化 | |
+| `Services/DgController.cs` | 信号源控制，电压钳位（Vpp≤4、高低电平±5、高−低≤4），InvariantCulture 格式化 | **LAN 模式 Query 前必须排空接收缓冲**（DG4102 应答残留坑，DEVLOG T3）；同一时间只允许一个客户端连 DG |
+| `Services/SpdController.cs` | SPD3303X-E 电源（VXI-11 单连接长持有）；CH3 防呆抛异常；串/并联 CH2 输出联动禁用 | 本机固件无 CH3 远程开关（1.01.01.02.03 起）；改前跑 `tools/Spd3303SelfTest` |
+| `Controls/Cards/PowerCard.xaml(.cs)` | 电源控制卡（模式/电压/电流/输出） | 输出开关不入方案组；「开启输出」先走 `ApplyPowerCoreAsync` |
+| `Analysis/` | 周期峰值分析（CyclePeakAnalyzer）与 CSV 波形解析（WaveCsv），纯函数 + record 结果，不抛异常 | 供 WaveformWindow 使用，与 UI 解耦 |
+| `Assets/app.ico` | 应用图标（主窗/各独立窗口共用，ApplyAppIcon 缺失静默降级） | |
+| `tools/Spd3303SelfTest/` | 电源 SCPI 旁路自检（Python） | 独立脚本，不进主工程编译 |
 | `Services/JsonFileStore.cs` | 原子持久化（tmp→File.Replace→.bak），损坏文件隔离 `.bad-时间戳` | 方案丢失路径已止血 |
 | `Services/AppSettings.cs` / `UiSettings.cs` | 业务设置 / 界面参数（字号、对齐等） | 旧字段迁移会落盘 |
 | `tools/ScopeClientSelfTest/` | 硬件无关的 `ScopeClient` 自检（本地假 SCPI 服务器） | 独立 csproj，主工程用 `Compile Remove tools/**/*.cs` 排除；**改 `ScopeClient` 后必须跑一次** |
@@ -74,10 +79,17 @@ WPF 桌面程序，通过 LAN（示波器，默认 `169.254.10.201:5555`）和 U
 | 持久化损坏 | 方案全丢 | tmp→Replace→.bak 原子写；损坏文件隔离 `.bad-时间戳` 并提示 |
 | 写后不校验 | 谎报"已同步" | 应用通道后读回校验 |
 | 心跳自愈 | 掉线后一直显示在线 | `Ping()` 300ms 查 `:TRIG:STAT?`，连续 5 次失败判离线并自动重连 |
+| **DG LAN 应答残留** | FUNC? 读到 OUTP? 的 ON/OFF、空应答解析成 0 → "频率必须为正"假拒绝 | `Query()` 读前 `Socket.Poll` 排空接收缓冲 + 空应答抛错；多客户端并发查询会串台（DEVLOG T3） |
+| **SCPI 错误队列残留** | 测新命令报 -100 假阴性（如 `:SYST:KEY:PRES MOFF` 第一次测报错） | 测试前循环清空 SYST:ERR? 队列再测（DEVLOG T2） |
+| **Loaded 里挂 Loaded** | 启动自动应用默认方案哑火、无日志 | Loaded 只触发一次，在处理器内直接 await（DEVLOG T5） |
+| **WPF 窗口白屏** | 独立窗口客户区纯白、主窗停更、无异常记录 | 系统级硬件加速故障：`HKCU\...\Avalon.Graphics\DisableHWAcceleration=1` 软件渲染（DEVLOG T6/§1.9） |
+| **ESP/DG IP 漂移** | ICS DHCP 重新分配后写死的 IP 失联 | 在线发现 + 心跳，不写死 IP |
 
 ---
 
 ## 5. 本轮改动索引（2026-12-11 → 12）
+
+> 12-13 → 12-14 批次的开发经历与教训见 `docs/DEVLOG-2026-12-13_14.md`（含主题化的功能清单与 T1–T12）。
 
 | 提交 | 内容 |
 |---|---|
@@ -132,7 +144,7 @@ python -c "from PIL import ImageGrab; ImageGrab.grab().save(r'C:/Users/hp/AppDat
 
 - ~~**P2 遗留**：`ScopeClient.Write()` 的 `Ensure()` 在锁外；`Connect` 失败瞬间短暂显示在线。~~ **已修（`fa1b9f6`）**：判空进锁、失败统一 `Dispose` 回滚、`Dispose` 用 `Monitor.TryEnter(800ms)` 与 IO 串行化、`_failCount` 改 `volatile`；超时残留的 `ConnectAsync` 任务挂观察者，不再产生 UnobservedTaskException。离线自检 10 项覆盖这四个边界。
 - ~~**文档同步**：`docs/UI-RESTRUCTURE-DESIGN.md` 中的 B4–B6 计划写于拆分前，行文仍是未来时。~~ **已同步**：§6 开头回填实际交付路径（B5 实际未建 `FollowSourceCoordinator`，改用 MainWindow 转发属性迁移法；B6 未拆 3 张测量卡），§7 末尾回填 7 项决议结果。
-- **真机回归**：本轮纯 UI 改动未重跑全部 SCPI 功能，建议按第 4 节坑位表逐项实机回归（尤其统计开关、MATH 收敛、跟随源）。**2026-12-12 尝试时示波器不可达**（`169.254.10.201` 与旧 APIPA `169.254.164.194` 均报 WinError 10051，网卡上没有该网段），需上机后补。
+- **真机回归**：12-14 批次的功能（电源应用/开输出先应用/DG LAN 修复/方案默认自动应用）已真机验证通过；更早的 SCPI 功能（统计开关、MATH 收敛、跟随源）按第 4 节坑位表逐项实机回归。
 - **六频点差分链路补偿**：`10 Hz` 读数不刷新问题仍待修（2026-12-11 起挂账）；手机端暂缓。
 - **测试**：`ScopeClient` 已有硬件无关自检（`tools/ScopeClientSelfTest`，10 项）；UI/布局与 SCPI 时序仍无自动化，靠编译 + 截图 + 真机手工。
 

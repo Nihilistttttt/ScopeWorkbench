@@ -86,10 +86,13 @@
                         ToolTip="开/关双向切换：当前开着就关，关着就开"/>
                 <Button x:Name="MeasResetStatButton" Content="复位" MinWidth="52" Margin="0,0,8,0"
                         ToolTip="清空历史数据（:MEASure:STATistic:RESet），统计保持开启"/>
-                <!-- 用户第 13 条：「读取统计」删掉 —— 打开统计/复位之后本来就会回读一次，单独的读取按钮没有意义 -->
-                <TextBlock  x:Name="StatResultText" Style="{StaticResource Meta}"
-                            Margin="0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Text="—"
-                            FontWeight="SemiBold" ToolTip="当前 / 最大 / 最小 / 平均 / 标准差 / 次数"/>
+                <!-- 用户 12-13 条：统计次数目标值 —— capture_prep 等统计计数涨到此值再截图 -->
+                <TextBlock Text="统计次数" Style="{StaticResource Label}" Margin="8,0,6,0"
+                           VerticalAlignment="Center"/>
+                <TextBox x:Name="StatCountBox" Text="10" Width="46" Margin="0,0,8,0"
+                         VerticalContentAlignment="Center"
+                         ToolTip="统计计数目标 n：远程 capture_prep 会先复位统计，等计数 ≥ 此值再截图（低频/大时基下计数涨得慢）"/>
+                <!-- 用户 12-13 条：统计数值（当前/最大/最小/平均/σ/n）不在软件里显示 —— 看示波器屏幕即可，StatResultText 删除 -->
             </WrapPanel>
             <!-- MaxWidth 必须绑回 MeasureBody.MinWidth：
                  CardFrame 的内部约定是"内容按无限宽测量"（见 Controls/CardFrame.cs 的 remarks），

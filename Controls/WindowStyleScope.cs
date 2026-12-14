@@ -53,6 +53,23 @@ internal static class WindowStyleScope
     };
 
     /// <summary>
+    /// 统一设置窗口图标（12-13：用户提供的图片生成的 Assets/app.ico，主窗/各独立窗口共用）。
+    /// 图标资源缺失只降级不抛错，不影响功能。
+    /// </summary>
+    public static void ApplyAppIcon(Window window)
+    {
+        try
+        {
+            window.Icon = System.Windows.Media.Imaging.BitmapFrame.Create(
+                new Uri("pack://application:,,,/Assets/app.ico", UriKind.Absolute));
+        }
+        catch
+        {
+            // 资源缺失/解码失败：保持 WPF 默认图标，不影响功能
+        }
+    }
+
+    /// <summary>
     /// 让 <paramref name="window"/> 恢复到 B0 之前的皮肤：
     /// 屏蔽 B0 新增的 App 级隐式样式，ComboBox 则回到旧的"无箭头"口径（<c>NoArrowComboBox</c>）。
     /// 必须在窗口内容创建（XAML 的 InitializeComponent 或代码构建 UI）**之前**调用。

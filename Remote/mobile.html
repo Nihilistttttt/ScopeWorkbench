@@ -2,115 +2,236 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#0b1220">
 <title>ScopeWorkbench 手机控制</title>
 <style>
 :root{
-  --bg:#0b1020;--card:#141b30;--line:#25304d;--text:#e8eefc;--muted:#8fa0c4;
-  --accent:#49a6ff;--ok:#39d98a;--warn:#ffb020;--danger:#ff5d6c;
+  --bg:#0b1220;--bg2:#0e1729;--card:#121b30;--card2:#16203a;--line:#223052;--line2:#2c3d68;
+  --text:#e9effd;--muted:#8da0c6;--faint:#5c6f96;
+  --accent:#4d9fff;--accent2:#2276dc;--ok:#39d98a;--warn:#ffb020;--danger:#ff5d6c;
+  --shadow:0 10px 30px rgba(0,0,0,.35);
 }
-*{box-sizing:border-box}
-body{margin:0;background:linear-gradient(180deg,#0a0f1e,#101a30 60%,#0a0f1e);color:var(--text);
-  font:14px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Noto Sans SC",sans-serif;padding:10px 10px 30px}
-h1{font-size:18px;margin:2px 0 8px;display:flex;align-items:center;gap:8px}
-.dot{width:9px;height:9px;border-radius:50%;background:var(--muted);box-shadow:0 0 0 3px #1f2a44}
-.dot.ok{background:var(--ok);box-shadow:0 0 0 3px #123a2a}
-.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin:10px 0}
-.card h2{font-size:14px;margin:0 0 10px;color:#bcd2ff;font-weight:600;letter-spacing:.02em}
-.row{display:flex;gap:8px;align-items:center;margin:7px 0;flex-wrap:wrap}
-label{color:var(--muted);font-size:12px;min-width:54px}
-input,select{flex:1;min-width:72px;background:#0d1527;border:1px solid #2b3857;color:var(--text);
-  border-radius:9px;padding:9px 10px;font-size:14px;outline:none}
-input:focus,select:focus{border-color:var(--accent)}
-button{background:#1d2b49;color:var(--text);border:1px solid #31456e;border-radius:10px;padding:10px 12px;
-  font-size:14px;font-weight:600}
-button.primary{background:linear-gradient(180deg,#2f8fff,#2276dc);border-color:#3b97ff}
-button.good{background:linear-gradient(180deg,#25b978,#199c62);border-color:#3ddb95}
-button.warn{background:linear-gradient(180deg,#d58a12,#b37208);border-color:#f0a72c}
-button.danger{background:linear-gradient(180deg,#d94a58,#b8323f);border-color:#ff6b78}
-button:active{transform:translateY(1px)}
-.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-.ch{display:grid;grid-template-columns:44px 1fr 1fr 66px;gap:6px;align-items:center;margin:6px 0}
-.ch .tag{font-weight:700;color:#cfe1ff;font-size:13px}
-.ch input[type=checkbox]{flex:none;width:22px;height:22px;accent-color:var(--accent)}
-.hint{color:var(--muted);font-size:12px;margin-top:6px}
-.status{font-size:12px;color:var(--muted);white-space:pre-wrap;word-break:break-all}
-.badge{font-size:11px;padding:2px 7px;border-radius:999px;background:#1b2742;color:#9fb4dc;border:1px solid #2b3b5e}
-.badge.ok{color:#9cf3c6;border-color:#23664a;background:#10261d}
-.toolbar{display:flex;gap:8px;flex-wrap:wrap}
-.toolbar button{flex:1}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;padding:0}
+body{background:
+  radial-gradient(1200px 500px at 50% -140px,#16294d 0%,transparent 60%),
+  linear-gradient(180deg,var(--bg),var(--bg2));
+  color:var(--text);min-height:100vh;
+  font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Noto Sans SC",sans-serif;
+  padding:max(10px,env(safe-area-inset-top)) 12px calc(24px + env(safe-area-inset-bottom))}
+
+/* ===== 顶栏 ===== */
+header{position:sticky;top:0;z-index:20;margin:-10px -12px 10px;padding:10px 14px 8px;
+  background:linear-gradient(180deg,rgba(11,18,32,.97),rgba(11,18,32,.88) 80%,transparent);
+  backdrop-filter:blur(8px)}
+.top{display:flex;align-items:center;gap:9px}
+.top h1{font-size:16.5px;margin:0;font-weight:700;letter-spacing:.02em;flex:1}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--muted);box-shadow:0 0 0 3px #26314d;flex:none}
+.dot.ok{background:var(--ok);box-shadow:0 0 0 3px rgba(57,217,138,.18);animation:pulse 2.2s infinite}
+@keyframes pulse{0%,100%{box-shadow:0 0 0 3px rgba(57,217,138,.18)}50%{box-shadow:0 0 0 6px rgba(57,217,138,.08)}}
+.chips{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
+.chip{font-size:11px;padding:3px 9px;border-radius:999px;background:#131e37;border:1px solid var(--line);
+  color:var(--muted);display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.chip b{font-weight:600;color:var(--text)}
+.chip.ok{border-color:#1f5c40;background:#0f2419;color:#8fe7bb}
+.chip.err{border-color:#5c2733;background:#241318;color:#ff9aa4}
+#link{font-size:11.5px;color:var(--faint);margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* ===== 卡片 ===== */
+.card{background:linear-gradient(180deg,var(--card),var(--bg2));border:1px solid var(--line);
+  border-radius:16px;padding:14px 14px 13px;margin:12px 0;box-shadow:var(--shadow)}
+.card h2{display:flex;align-items:center;gap:8px;font-size:14.5px;margin:0 0 4px;color:#c6d8ff;font-weight:700}
+.card h2 .ic{width:26px;height:26px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;
+  background:#1a2a4d;border:1px solid var(--line2);font-size:13.5px;flex:none}
+.card .sub{font-size:11.5px;color:var(--faint);margin:0 0 10px}
+.readout{font-size:12px;color:var(--muted);background:#0d1526;border:1px dashed var(--line);border-radius:10px;
+  padding:7px 10px;margin-top:9px;white-space:pre-wrap;word-break:break-all;min-height:20px}
+.readout:empty{display:none}
+.readout b{color:#a8c8ff;font-weight:600}
+
+/* ===== 表单 ===== */
+.row{display:flex;gap:8px;align-items:center;margin:9px 0;flex-wrap:wrap}
+.field{flex:1;min-width:96px;display:flex;align-items:center;background:#0c1425;
+  border:1px solid #26355a;border-radius:11px;overflow:hidden}
+.field:focus-within{border-color:var(--accent);box-shadow:0 0 0 2.5px rgba(77,159,255,.15)}
+.field .unit{font-size:11px;color:var(--faint);padding:0 9px;flex:none;border-left:1px solid #1f2c4d;align-self:stretch;display:flex;align-items:center}
+.field .lbl{font-size:11px;color:var(--faint);padding:0 0 0 9px;flex:none}
+.field input,.field select{flex:1;min-width:0;background:transparent;border:0;color:var(--text);
+  padding:10px 9px;font-size:15px;outline:none;-webkit-appearance:none;appearance:none}
+.field select{background-image:linear-gradient(45deg,transparent 50%,var(--faint) 50%),linear-gradient(135deg,var(--faint) 50%,transparent 50%);
+  background-position:calc(100% - 16px) 55%,calc(100% - 11px) 55%;background-size:5px 5px;background-repeat:no-repeat;padding-right:26px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+
+/* ===== 按钮 ===== */
+button{background:#1c2a4b;color:var(--text);border:1px solid #33476f;border-radius:12px;padding:11px 12px;
+  font-size:14px;font-weight:600;transition:transform .06s,filter .15s;touch-action:manipulation}
+button:active{transform:scale(.97);filter:brightness(1.15)}
+button.primary{background:linear-gradient(180deg,#3d95ff,#2270d8);border-color:#4d9fff;box-shadow:0 4px 14px rgba(46,120,230,.28)}
+button.good{background:linear-gradient(180deg,#27c078,#149a5e);border-color:#3ddb95;box-shadow:0 4px 14px rgba(31,170,106,.25)}
+button.danger{background:linear-gradient(180deg,#e04755,#bb3240);border-color:#ff6b78;box-shadow:0 4px 14px rgba(210,60,75,.22)}
+button.warn{background:linear-gradient(180deg,#e09a17,#b87508);border-color:#f0a72c}
+.toolbar{display:flex;gap:8px;margin-top:10px}
+.toolbar button{flex:1;min-height:44px}
+.toolbar.g2{display:grid;grid-template-columns:1fr 1fr}
+.toolbar.g3{display:grid;grid-template-columns:repeat(3,1fr)}
+
+/* ===== 开关 ===== */
+.switches{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin:4px 0 2px}
+.sw{display:flex;align-items:center;gap:9px;background:#0d1526;border:1px solid var(--line);
+  border-radius:12px;padding:9px 11px;cursor:pointer;user-select:none}
+.sw input{display:none}
+.sw .track{width:40px;height:23px;border-radius:999px;background:#26324f;position:relative;flex:none;
+  transition:background .18s;margin-left:auto}
+.sw .track::after{content:"";position:absolute;top:2.5px;left:3px;width:18px;height:18px;border-radius:50%;
+  background:#93a5c8;transition:all .18s}
+.sw input:checked + .track{background:#1d5f3f}
+.sw input:checked + .track::after{left:19px;background:#5ef0a8}
+.sw .tag{font-weight:700;font-size:13.5px;color:#cfe1ff}
+.sw.on .tag{color:#8fe7bb}
+
+/* ===== 分段选择 ===== */
+.seg{display:flex;background:#0c1425;border:1px solid #26355a;border-radius:12px;padding:3px;gap:3px;margin:6px 0}
+.seg button{flex:1;background:transparent;border:0;border-radius:9px;padding:9px 4px;font-size:13px;
+  color:var(--muted);box-shadow:none;min-height:0}
+.seg button.sel{background:#27406f;color:#dbe9ff;font-weight:700}
+
+/* ===== 折叠 ===== */
+details.adv summary{cursor:pointer;list-style:none;color:var(--faint);font-size:12px;padding:7px 2px 2px;
+  display:flex;align-items:center;gap:6px}
+details.adv summary::-webkit-details-marker{display:none}
+details.adv summary::before{content:"▸";transition:transform .15s;font-size:11px}
+details.adv[open] summary::before{transform:rotate(90deg)}
+
+/* ===== Toast ===== */
+#toast{position:fixed;left:50%;bottom:calc(26px + env(safe-area-inset-bottom));transform:translateX(-50%) translateY(8px);
+  background:#1d2c50;border:1px solid #38508a;color:#dbe9ff;padding:11px 18px;border-radius:13px;font-size:13.5px;
+  box-shadow:var(--shadow);opacity:0;pointer-events:none;transition:all .22s;z-index:50;max-width:86vw;text-align:center}
+#toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+#toast.err{background:#3a1a22;border-color:#7a3540;color:#ffc2c8}
 </style>
 </head>
 <body>
-<h1><span id="dot" class="dot"></span>ScopeWorkbench 手机控制</h1>
-<div class="status" id="link">连接中…</div>
 
-<div class="card">
-  <h2>通道</h2>
-  <div class="ch"><span class="tag">CH1</span><select id="bw1"><option>OFF</option><option>20M</option><option>100M</option><option>200M</option></select><input id="sc1" value="0.2"><input id="of1" value="0"></div>
-  <div class="ch"><span class="tag">CH2</span><select id="bw2"><option>OFF</option><option>20M</option><option>100M</option><option>200M</option></select><input id="sc2" value="0.2"><input id="of2" value="0"></div>
-  <div class="ch"><span class="tag">CH3</span><select id="bw3"><option>OFF</option><option>20M</option><option>100M</option><option>200M</option></select><input id="sc3" value="0.2"><input id="of3" value="0"></div>
-  <div class="ch"><span class="tag">CH4</span><select id="bw4"><option>OFF</option><option>20M</option><option>100M</option><option>200M</option></select><input id="sc4" value="0.2"><input id="of4" value="0"></div>
-  <div class="hint">顺序：带宽 / V/div / 偏移(V)；每行右侧开关控制显示。</div>
-  <div class="row">
-    <input type="checkbox" id="en1" checked><span class="tag">CH1</span>
-    <input type="checkbox" id="en2" checked><span class="tag">CH2</span>
-    <input type="checkbox" id="en3" checked><span class="tag">CH3</span>
-    <input type="checkbox" id="en4" checked><span class="tag">CH4</span>
+<header>
+  <div class="top"><span id="dot" class="dot"></span><h1>峰值检测测量台</h1></div>
+  <div class="chips">
+    <span class="chip" id="chipScope">示波器 · 未连</span>
+    <span class="chip" id="chipDg">信号源 · 未连</span>
+    <span class="chip" id="chipTb">时基 · —</span>
   </div>
-  <div class="row"><label>批量</label><select id="bbw"><option>20M</option><option>100M</option><option>200M</option><option>OFF</option></select>
-    <input id="bsc" placeholder="V/div"><input id="bof" placeholder="offset V"><button class="primary" onclick="applyAll()">应用</button></div>
-  <div class="toolbar"><button onclick="applyCh(1)">CH1</button><button onclick="applyCh(2)">CH2</button><button onclick="applyCh(3)">CH3</button><button onclick="applyCh(4)">CH4</button></div>
-</div>
+  <div id="link">连接中…</div>
+</header>
 
+<!-- ===== 通道（批量） ===== -->
 <div class="card">
-  <h2>时基与采样</h2>
-  <div class="row"><label>频率 Hz</label><input id="freq" value="10"><label>周期数</label><input id="periods" value="5">
-    <button class="primary" onclick="autoTimebase()">自动时基</button></div>
-  <div class="row"><label>时基 s/div</label><input id="tb" placeholder="0.05"><button onclick="setTimebase()">设置</button>
-    <button onclick="nudgeTimebase(-1)">细调 -</button><button onclick="nudgeTimebase(1)">细调 +</button></div>
-  <div class="row"><label>采样</label><select id="acq"><option>NORM</option><option>HRES</option><option>PEAK</option><option>AVER</option></select>
-    <label>深度</label><select id="mdep"><option>AUTO</option><option>1k</option><option>10k</option><option>100k</option><option>1M</option><option>10M</option><option>25M</option></select>
-    <button onclick="applyAcq()">应用</button></div>
+  <h2><span class="ic">📊</span>通道 · 批量</h2>
+  <p class="sub">带宽 / 垂直挡位 / 偏移一次性应用到 CH1–CH4</p>
+  <div class="grid2">
+    <div class="field"><span class="lbl">带宽</span>
+      <select id="bbw"><option>20M</option><option>100M</option><option>200M</option><option>OFF</option></select></div>
+    <div class="field"><span class="lbl">挡位</span><input id="bsc" placeholder="V/div" inputmode="decimal"><span class="unit">V/div</span></div>
+  </div>
+  <div class="field" style="margin-top:8px"><span class="lbl">偏移</span><input id="bof" placeholder="offset" inputmode="decimal"><span class="unit">V</span></div>
+  <div class="toolbar g2">
+    <button class="primary" onclick="applyAll()">应用全部通道</button>
+    <button onclick="readCh()">回读通道</button>
+  </div>
+  <details class="adv"><summary>单独通道显示开关</summary>
+    <div class="switches">
+      <label class="sw"><span class="tag">CH1</span><input type="checkbox" id="en1" onchange="applyCh(1)" checked><span class="track"></span></label>
+      <label class="sw"><span class="tag">CH2</span><input type="checkbox" id="en2" onchange="applyCh(2)" checked><span class="track"></span></label>
+      <label class="sw"><span class="tag">CH3</span><input type="checkbox" id="en3" onchange="applyCh(3)" checked><span class="track"></span></label>
+      <label class="sw"><span class="tag">CH4</span><input type="checkbox" id="en4" onchange="applyCh(4)" checked><span class="track"></span></label>
+    </div>
+    <div class="hint" style="color:var(--faint);font-size:11.5px;margin-top:6px">开关切换即下发；挡位/偏移用上面批量值</div>
+  </details>
+  <div class="readout" id="roCh"></div>
 </div>
 
+<!-- ===== 触发 ===== -->
 <div class="card">
-  <h2>触发 / 复位捕获</h2>
-  <div class="row"><label>源</label><select id="tsrc"><option>CH1</option><option>CH2</option><option>CH3</option><option selected>CH4</option></select>
-    <label>边沿</label><select id="tedge"><option>POS</option><option>NEG</option></select>
-    <label>电平 V</label><input id="tlev" value="0.3"></div>
-  <div class="toolbar"><button class="primary" onclick="single()">SINGLE</button>
-    <button class="warn" onclick="resetCapture()">连按复位捕获</button></div>
-  <div class="row"><label>脉冲</label><input id="pulse" value="P 10 1"><label>次数</label><input id="pcount" value="1"><label>间隔 ms</label><input id="pint" value="200"></div>
-  <div class="hint">SINGLE 默认先切 CH4、进入 WAIT；STOP 后自动把源切回 CH3。再次 SINGLE 仍会先切 CH4。</div>
+  <h2><span class="ic">⚡</span>触发</h2>
+  <p class="sub" id="roTrigSub">边沿触发 · 源 / 边沿 / 电平</p>
+  <div class="grid2">
+    <div class="field"><span class="lbl">源</span>
+      <select id="tsrc"><option>CH1</option><option>CH2</option><option>CH3</option><option selected>CH4</option></select></div>
+    <div class="field"><span class="lbl">边沿</span>
+      <select id="tedge"><option>POS</option><option>NEG</option></select></div>
+  </div>
+  <div class="field" style="margin-top:8px"><span class="lbl">电平</span><input id="tlev" value="0.3" inputmode="decimal"><span class="unit">V</span></div>
+  <div class="toolbar g2">
+    <button class="good" onclick="single()">SINGLE 单次</button>
+    <button onclick="applyTrigger()">应用触发</button>
+  </div>
+  <details class="adv"><summary>复位捕获（ESP8266 连按）参数</summary>
+    <div class="row" style="margin-top:6px">
+      <div class="field"><span class="lbl">脉冲</span><input id="pulse" value="P 10 1"></div>
+      <div class="field"><span class="lbl">次数</span><input id="pcount" value="1" inputmode="numeric"></div>
+    </div>
+    <div class="field"><span class="lbl">间隔</span><input id="pint" value="200" inputmode="numeric"><span class="unit">ms</span></div>
+    <div class="toolbar"><button class="warn" onclick="resetCapture()">执行连按复位捕获</button></div>
+  </details>
+  <div class="readout" id="roTrig"></div>
 </div>
 
+<!-- ===== 信号发生器 ===== -->
 <div class="card">
-  <h2>信号发生器</h2>
-  <div class="row"><label>频率</label><input id="gf" value="10"><label>Vpp</label><input id="gv" value="1"></div>
-  <div class="row"><label>偏置</label><input id="go" value="0"><label>相位°</label><input id="gp" value="0"></div>
-  <div class="row"><label>模式</label><select id="gmode" onchange="genMode()"><option value="amp">幅度+偏置</option><option value="hl">高/低电平</option></select>
-    <label>高</label><input id="gh" value="0.75"><label>低</label><input id="gl" value="0.25"></div>
-  <div class="toolbar"><button class="good" onclick="applyGen(true)">输出 ON</button><button class="danger" onclick="applyGen(false)">输出 OFF</button></div>
+  <h2><span class="ic">∿</span>信号发生器</h2>
+  <p class="sub">DG4102 · 正弦输出</p>
+  <div class="seg" id="gmodeSeg">
+    <button class="sel" data-mode="amp" onclick="genMode('amp',this)">幅度 + 偏置</button>
+    <button data-mode="hl" onclick="genMode('hl',this)">高 / 低电平</button>
+  </div>
+  <div id="genAmp">
+    <div class="grid2">
+      <div class="field"><span class="lbl">频率</span><input id="gf" value="10" inputmode="decimal"><span class="unit">Hz</span></div>
+      <div class="field"><span class="lbl">幅度</span><input id="gv" value="1" inputmode="decimal"><span class="unit">Vpp</span></div>
+    </div>
+    <div class="field" style="margin-top:8px"><span class="lbl">偏置</span><input id="go" value="0" inputmode="decimal"><span class="unit">V</span></div>
+  </div>
+  <div id="genHl" style="display:none">
+    <div class="grid2">
+      <div class="field"><span class="lbl">高电平</span><input id="gh" value="0.75" inputmode="decimal"><span class="unit">V</span></div>
+      <div class="field"><span class="lbl">低电平</span><input id="gl" value="0.25" inputmode="decimal"><span class="unit">V</span></div>
+    </div>
+  </div>
+  <div class="field" style="margin-top:8px"><span class="lbl">相位</span><input id="gp" value="0" inputmode="decimal"><span class="unit">°</span></div>
+  <div class="toolbar g2">
+    <button class="good" onclick="applyGen(true)">输出 ON</button>
+    <button class="danger" onclick="applyGen(false)">输出 OFF</button>
+  </div>
+  <div class="readout" id="roGen"></div>
 </div>
 
+<!-- ===== 保存 ===== -->
 <div class="card">
-  <h2>保存</h2>
-  <div class="row"><label>前缀</label><input id="prefix" placeholder="留空自动时间戳"></div>
-  <div class="row"><label>目录</label><input id="dir" placeholder="留空使用电脑默认目录"></div>
-  <div class="toolbar"><button class="primary" onclick="saveWave()">保存截图+CSV</button><button onclick="saveShot()">只存截图</button></div>
+  <h2><span class="ic">💾</span>保存</h2>
+  <p class="sub">文件保存在电脑上 · 前缀留空自动生成时间戳</p>
+  <div class="field"><span class="lbl">前缀</span><input id="prefix" placeholder="留空 = 自动时间戳"></div>
+  <div class="toolbar g2">
+    <button class="primary" onclick="saveWave()">截图 + CSV</button>
+    <button onclick="saveShot()">仅截图</button>
+  </div>
+  <div class="readout" id="roSave"></div>
 </div>
 
-<div class="card">
-  <h2>自校正与状态</h2>
-  <div class="row"><label>等待 s</label><input id="calwait" value="60"><button class="warn" onclick="selfCal()">执行自校正</button></div>
-  <div class="hint">请先断开所有通道。完成后电脑会播音并恢复校正前设置。</div>
-</div>
-
-<div class="card"><h2>状态</h2><div class="status" id="status">—</div></div>
+<div id="toast"></div>
 
 <script>
 const $ = id => document.getElementById(id);
+let _genMode = 'amp', _lastStatus = null;
+
+/* Toast 替代 alert：不打断操作流 */
+let _toastTimer = null;
+function toast(msg, err=false){
+  const t = $('toast');
+  t.textContent = msg;
+  t.className = 'show' + (err ? ' err' : '');
+  clearTimeout(_toastTimer);
+  _toastTimer = setTimeout(()=>t.className='', 2200);
+}
+
 async function post(action, extra={}) {
   const body = Object.assign({action}, extra);
   const r = await fetch('/api/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
@@ -119,45 +240,76 @@ async function post(action, extra={}) {
   return j;
 }
 function num(id,def=0){const v=parseFloat($(id).value);return isFinite(v)?v:def}
-function chPayload(n){return {action:'channel',channel:n,enabled:$( 'en'+n).checked,bw:$('bw'+n).value,scale:num('sc'+n,0.2),offset:num('of'+n,0)}}
+function nan2null(v){return isFinite(v)?v:null}
+
+async function run(fn,okmsg){
+  try{await fn();toast(okmsg);await refresh()}catch(e){toast(e.message||e,true)}
+}
+
+/* ===== 通道 ===== */
+function chPayload(n){return {action:'channel',channel:n,enabled:$('en'+n).checked,bw:$('bbw').value,
+  scale:nan2null(num('bsc',NaN)),offset:nan2null(num('bof',NaN))}}
 async function applyCh(n){await run(()=>post('channel',chPayload(n)),'CH'+n+' 已应用')}
 async function applyAll(){
-  const bw=$('bbw').value, sc=num('bsc',NaN), of=num('bof',NaN);
-  await run(()=>post('channels',{bw,scale:isFinite(sc)?sc:null,offset:isFinite(of)?of:null}),'批量通道已应用');
+  const bw=$('bbw').value;
+  await run(()=>post('channels',{bw,scale:nan2null(num('bsc',NaN)),offset:nan2null(num('bof',NaN))}),'批量通道已应用');
 }
-function autoTimebase(){
-  const f=num('freq',10), p=num('periods',5);
-  $('tb').value=(p/f/10).toPrecision(6);
-}
-async function setTimebase(){await run(()=>post('timebase',{seconds:num('tb',0.05)}),'时基已设置')}
-async function nudgeTimebase(dir){await run(()=>post('timebase_nudge',{steps:dir}),'时基已细调')}
-async function applyAcq(){await run(()=>post('acquisition',{mode:$('acq').value,depth:$('mdep').value}),'采样已设置')}
+async function readCh(){await run(()=>post('status'),'已回读')}
+
+/* ===== 触发 ===== */
+async function applyTrigger(){await run(()=>post('trigger',{source:$('tsrc').value,edge:$('tedge').value,level:num('tlev',0)}),'触发已应用')}
 async function single(){await run(()=>post('single',{source:$('tsrc').value,edge:$('tedge').value,level:num('tlev',0)}),'SINGLE 已进入 WAIT')}
 async function resetCapture(){await run(()=>post('reset_capture',{edge:$('tedge').value,level:num('tlev',0),pulse:$('pulse').value,count:parseInt($('pcount').value)||1,interval_ms:parseInt($('pint').value)||200}),'复位捕获完成')}
+
+/* ===== 信号发生器 ===== */
+function genMode(mode,btn){
+  if(mode) _genMode = mode;
+  document.querySelectorAll('#gmodeSeg button').forEach(b=>b.classList.toggle('sel', (btn? b===btn : b.dataset.mode===_genMode)));
+  $('genAmp').style.display = _genMode==='amp' ? '' : 'none';
+  $('genHl').style.display  = _genMode==='hl'  ? '' : 'none';
+}
 async function applyGen(on){
-  const mode=$('gmode').value;
-  const extra={frequency:num('gf',10),vpp:num('gv',1),offset:num('go',0),phase:num('gp',0),output:!!on,mode};
-  if(mode==='hl'){extra.high=num('gh',0.75);extra.low=num('gl',0.25)}
+  const extra={mode:_genMode,frequency:num('gf',10),vpp:num('gv',1),offset:num('go',0),phase:num('gp',0),output:!!on};
+  if(_genMode==='hl'){extra.high=num('gh',0.75);extra.low=num('gl',0.25)}
   await run(()=>post('generator',extra),on?'信号源输出 ON':'信号源输出 OFF');
 }
-function genMode(){const hl=$('gmode').value==='hl';$('gh').disabled=!hl;$('gl').disabled=!hl;$('gv').disabled=hl;$('go').disabled=hl}
-async function saveWave(){await run(()=>post('save',{prefix:$('prefix').value,directory:$('dir').value,waveform:true}),'已保存')}
-async function saveShot(){await run(()=>post('save',{prefix:$('prefix').value,directory:$('dir').value,waveform:false}),'截图已保存')}
-async function selfCal(){if(!confirm('请先断开所有通道！继续执行自校正？'))return;await run(()=>post('self_cal',{wait_seconds:num('calwait',60)}),'自校正完成，已恢复设置')}
-async function run(fn,okmsg){
-  try{await fn();$('link').textContent=okmsg;await refresh()}catch(e){alert(e.message||e)}
+
+/* ===== 保存 ===== */
+async function saveWave(){await run(()=>post('save',{prefix:$('prefix').value,waveform:true}),'已保存到电脑')}
+async function saveShot(){await run(()=>post('save',{prefix:$('prefix').value,waveform:false}),'截图已保存到电脑')}
+
+/* ===== 状态轮询 ===== */
+function setChip(id, ok, on, off){
+  const el=$(id);
+  el.textContent=(on?'':'')+((ok===undefined)?'…':(ok?on:off));
+  el.className='chip '+(ok===true?'ok':ok===false?'err':'');
 }
+function fill(j){
+  _lastStatus=j;
+  setChip('chipScope', j.scope_connected, '示波器 · 在线', '示波器 · 未连');
+  setChip('chipDg',    j.dg_connected,    '信号源 · 在线', '信号源 · 未连');
+  const tb=(j.scope_status||'').match(/([\d.eE+-]+)\s*s\/div/);
+  $('chipTb').textContent='时基 · '+(tb?fmtTb(parseFloat(tb[1])):'—');
+  if(j.scope_status)   $('roCh').innerHTML  = '当前 <b>'+esc(j.scope_status)+'</b>';
+  if(j.trigger_status !== undefined) $('roTrig').textContent = '触发状态: '+j.trigger_status;
+  if(j.generator_status){
+    $('roGen').innerHTML='<b>'+esc(j.generator_status)+'</b>';
+    const m=j.generator_status.match(/Out=(ON|OFF)/);
+    if(m) $('roGen').innerHTML += m[1]==='ON'?'　<span style="color:#8fe7bb">● 输出中</span>':'　<span style="color:#ff9aa4">● 已关</span>';
+  }
+  if(j.save_prefix) $('roSave').textContent='上次前缀: '+j.save_prefix;
+}
+function fmtTb(v){
+  if(v>=1)return v+' s';if(v>=1e-3)return (v*1e3)+' ms';
+  if(v>=1e-6)return (v*1e6)+' µs';return (v*1e9)+' ns';
+}
+function esc(s){const d=document.createElement('div');d.textContent=s;return d.innerHTML}
 async function refresh(){
   try{
     const r=await fetch('/api/status',{cache:'no-store'});const j=await r.json();
     $('dot').className='dot '+((j.scope_connected||j.dg_connected)?'ok':'');
-    $('link').textContent=(j.device_text||'')+(j.remote_url?'   '+j.remote_url:'');
-    const s=[];
-    if(j.scope_status)s.push('示波器: '+j.scope_status);
-    if(j.trigger_status)s.push('触发: '+j.trigger_status);
-    if(j.generator_status)s.push('信号源: '+j.generator_status);
-    if(j.save_prefix)s.push('保存前缀: '+j.save_prefix);
-    $('status').textContent=s.join('\n')||'—';
+    $('link').textContent=(j.device_text||'')+(j.remote_url?'　'+j.remote_url:'');
+    fill(j);
   }catch(e){$('dot').className='dot';$('link').textContent='电脑服务未连接';}
 }
 genMode();refresh();setInterval(refresh,2000);

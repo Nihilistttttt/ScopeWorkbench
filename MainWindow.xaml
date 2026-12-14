@@ -4,6 +4,7 @@
         xmlns:ctrl="clr-namespace:ScopeWorkbench.Controls"
         xmlns:cards="clr-namespace:ScopeWorkbench.Controls.Cards"
         Title="ScopeWorkbench" Height="860" Width="1240"
+        Icon="/Assets/app.ico"
         MinHeight="800" MinWidth="1280"
         WindowState="Maximized"
         WindowStartupLocation="CenterScreen"
@@ -60,6 +61,13 @@
                         <StackPanel Orientation="Horizontal">
                             <Ellipse x:Name="DgDot" Style="{StaticResource ChipDot}"/>
                             <TextBlock x:Name="HeaderDgText" Text="信号源 未连接" Style="{StaticResource ChipText}"/>
+                        </StackPanel>
+                    </Border>
+                    <!-- 电源（2026-12-14 用户要求：顶部信号源与 ESP 之间加电源状态指示） -->
+                    <Border Style="{StaticResource Chip}" ToolTip="SPD3303X-E 电源连接状态">
+                        <StackPanel Orientation="Horizontal">
+                            <Ellipse x:Name="HeaderPowerDot" Style="{StaticResource ChipDot}"/>
+                            <TextBlock x:Name="HeaderPowerText" Text="电源 未连接" Style="{StaticResource ChipText}"/>
                         </StackPanel>
                     </Border>
                     <Border Style="{StaticResource Chip}" ToolTip="ESP8266 脉冲控制端连接状态（可选设备）">
@@ -129,7 +137,13 @@
                            与发生器卡的间距恒为 2U=16，**不再受左列通道卡高度影响**
                            （旧单列流式布局里行高 = max(通道高, 列组高)，通道加一行 MATH 测量卡就被推下去）。 -->
 
-                    <StackPanel x:Name="LeftCol">
+                    <!-- [布局冻结 2026-12-14] 左列钉死 616：诊断日志（swb_diag.log）证实"保存后变单列"的根源是
+                         左列里有卡的文本会随状态变长（设备卡 IDN/VISA 状态行没有封顶，实测 left 616→680/784/976），
+                         rowNeed 一超过视口，WrapPanel 就把整个右列折到左列下方。
+                         钉死宽度的安全性：CardFrame.MeasureOverride 永远按无限宽自测内容、卡片左对齐不拉伸，
+                         所以约束传不进卡片内部，卡片外观完全不变；万一以后有内容想超 616，
+                         也只是溢出绘制（由各卡内的 MaxWidth 封顶兜住），绝不会再把右列挤下去。 -->
+                    <StackPanel x:Name="LeftCol" Width="616">
                         <!-- Channel matrix（B4-3 拆分为 Controls/Cards/ChannelCard.xaml） -->
                         <cards:ChannelCard x:Name="ChannelCard"/>
 
@@ -140,9 +154,9 @@
                              MinWidth=574 与触发卡内容同宽 → 外框同为 600，右缘对齐） -->
                         <cards:SaveCard x:Name="SaveCard"/>
 
-                        <!-- Device connection（B4-3 拆分为 Controls/Cards/DeviceCard.xaml，含详情 Popup；
-                             用户第 19 条：外框 616 与保存卡一致；用户第 20 条：挪进左列消除列间空白） -->
-                        <cards:DeviceCard x:Name="DeviceCard"/>
+                        <!-- 电源控制（2026-12-14 用户要求：保存卡下方加电源卡，功能全放上；
+                             MinWidth=574 与保存卡内容同宽 → 外框同为 616，右缘对齐） -->
+                        <cards:PowerCard x:Name="PowerCard"/>
                     </StackPanel>
 
                     <StackPanel x:Name="RightCol">
@@ -189,6 +203,11 @@
                             <!-- Mobile（B4-3 拆分为 Controls/Cards/RemoteCard.xaml） -->
                             <cards:RemoteCard x:Name="RemoteCard"/>
                         </StackPanel>
+
+                        <!-- Device connection（2026-12-14 用户要求：挪到自校正/手机控制下方；
+                             内容 MinWidth=822 → 外框 864，左缘对齐自校正卡左缘、右缘对齐手机控制卡右缘；
+                             含电源连接组 + 详情 Popup，改动详见 DeviceCard.xaml 卡内注释） -->
+                        <cards:DeviceCard x:Name="DeviceCard"/>
                     </StackPanel>
 
                     <!-- 光标（B4-3 拆分为 Controls/Cards/CursorCard.xaml，默认折叠） -->

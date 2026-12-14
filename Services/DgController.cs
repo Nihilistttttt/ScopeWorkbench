@@ -1,19 +1,33 @@
 using System.Globalization;
 using System.IO;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Text;
 
 namespace ScopeWorkbench.Services;
 
-/// <summary>RIGOL DG4102 control through NI-VISA visa32.dll.</summary>
+/// <summary>RIGOL DG4102 control through NI-VISA visa32.dll (USB) or raw TCP 5555 (LAN).</summary>
+/// <remarks>
+/// 2026-12-14 用户要求：信号源加上网线连接支持。
+/// - 资源串为纯 IPv4（如 169.254.102.87）或 TCPIP::host[:port]::SOCKET 形式时走<b>裸 TCP 5555</b>
+///   （DG4000 系列 LAN 与示波器同一套 SCPI-raw 协议，实测 DG4102@169.254.102.87:5555 可控）；
+/// - 其余（USB0::…::INSTR）仍走 NI-VISA。两种传输共用同一把 _sync 锁与同一套 SCPI 方法。
+/// - 连接成功后 LAN 资源串统一规范化为 TCPIP::host::5555::SOCKET 存盘/显示。
+/// </remarks>
 public sealed class DgController : IDisposable
 {
     public const double MaxVpp = 4.0;
     public const string DefaultResource = "USB0::0x1AB1::0x0641::DG4E184350235::INSTR";
+    public const int LanPort = 5555;
 
     private uint _rm;
     private uint _session;
     private bool _open;
+
+    // 网线（LAN）传输状态；_isLan=true 时 VISA 字段全部无效
+    private TcpClient? _tcp;
+    private NetworkStream? _stream;
+    private bool _isLan;
 
     // SW-10: 同一 VISA 会话被 UI 线程、Task.Run、信号源窗口、远程命令同时使用，
     // 不串行就会"读到别人的回包"（实测表现是幅度/相位值串台）。与 ScopeClient 对齐，
@@ -78,38 +92,102 @@ public sealed class DgController : IDisposable
         return result.Where(s => !string.IsNullOrWhiteSpace(s)).Distinct().ToList();
     }
 
+    /// <summary>
+    /// 判断资源串是否为网线（LAN）形式并解析出主机与端口。
+    /// 接受：纯 IPv4（169.254.102.87）、TCPIP[0]::host[::port][::SOCKET/INSTR]。
+    /// </summary>
+    public static bool TryParseLan(string? resource, out string host, out int port)
+    {
+        host = "";
+        port = LanPort;
+        var r = (resource ?? "").Trim();
+        if (r.Length == 0) return false;
+        if (r.StartsWith("TCPIP", StringComparison.OrdinalIgnoreCase))
+        {
+            var parts = r.Split("::");
+            if (parts.Length < 2) return false;
+            host = parts[1].Trim();
+            if (parts.Length >= 3 && int.TryParse(parts[2], out var p) && p > 0) port = p;
+            return host.Length > 0;
+        }
+        if (System.Net.IPAddress.TryParse(r, out var ip) &&
+            ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+        {
+            host = r;
+            return true;
+        }
+        return false;
+    }
+
     public void Open(string? resource = null)
     {
         // SW-10: 打开/校验/首次 *IDN? 整段进锁，避免与其它线程的旧会话 IO 交叠。
         lock (_sync)
         {
             Dispose();
+            Resource = string.IsNullOrWhiteSpace(resource) ? DefaultResource : resource.Trim();
+
+            if (TryParseLan(Resource, out var host, out var port))
+            {
+                // ---- 网线（裸 TCP SCPI，与示波器同协议）----
+                var tcp = new TcpClient();
+                try
+                {
+                    var task = tcp.ConnectAsync(host, port);
+                    if (!task.Wait(4000))
+                    {
+                        _ = task.ContinueWith(t => _ = t.Exception,
+                            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously);
+                        throw new TimeoutException($"连接信号发生器 {host}:{port} 超时");
+                    }
+                    _tcp = tcp;
+                    _stream = tcp.GetStream();
+                    _stream.ReadTimeout = 4000;
+                    _stream.WriteTimeout = 4000;
+                    _isLan = true;
+                    _open = true;
+                    Resource = $"TCPIP::{host}::{port}::SOCKET"; // 规范化存盘/显示
+                    Idn = Query("*IDN?");
+                    ValidateDgModel();
+                    return;
+                }
+                catch
+                {
+                    Dispose();
+                    throw;
+                }
+            }
+
+            // ---- USB（NI-VISA）----
             var dll = FindVisaDll() ?? throw new InvalidOperationException("未找到 visa32.dll，请安装 NI-VISA 或 RIGOL UltraSigma");
             var visa = new NativeVisa(dll);
             if (visa.OpenDefaultRM(out _rm) != 0)
                 throw new InvalidOperationException("viOpenDefaultRM 失败");
-            Resource = string.IsNullOrWhiteSpace(resource) ? DefaultResource : resource.Trim();
             int openStatus = visa.Open(_rm, Resource, out _session);
             if (openStatus != 0)
                 throw new InvalidOperationException(
                     $"无法打开 VISA 资源: {Resource}（VISA 状态 0x{openStatus & 0xFFFFFFFF:X8}）。\n" +
                     "USB 仪器常见于断电重启后 VISA 会话未恢复：请先尝试【重启信号发生器】，" +
-                    "仍不行再拔插 USB 线。0xBFFF0000=系统错误，0xBFFF0011=资源未找到。");
+                    "仍不行再拔插 USB 线；若信号发生器改用网线接入，可直接在资源串填 IP（如 169.254.102.87）。" +
+                    "0xBFFF0000=系统错误，0xBFFF0011=资源未找到。");
             visa.SetTimeout(_session, 3000);
             _visa = visa;
             _open = true;
             Idn = Query("*IDN?");
+            ValidateDgModel();
+        }
+    }
 
-            // 同一厂商的 USB 设备会被 VISA 一起枚举：示波器（PID 0x0515）也能打开成功，
-            // 若不校验型号，会把示波器当成信号源，后续 :SOUR/:OUTP 命令全部打到错误设备。
-            var parts = Idn.Split(',');
-            var model = parts.Length >= 2 ? parts[1].Trim() : "";
-            if (!model.StartsWith("DG", StringComparison.OrdinalIgnoreCase))
-            {
-                Dispose();
-                throw new InvalidOperationException(
-                    $"该 VISA 资源不是信号发生器（读到 \"{Idn}\"）。信号发生器型号通常为 DG 开头，MSO/DS 示波器会被误匹配。");
-            }
+    /// <summary>校验 *IDN? 是 DG 系列信号发生器（同厂 USB 设备/网段上的示波器会被误匹配）。</summary>
+    private void ValidateDgModel()
+    {
+        var parts = Idn.Split(',');
+        var model = parts.Length >= 2 ? parts[1].Trim() : "";
+        if (!model.StartsWith("DG", StringComparison.OrdinalIgnoreCase))
+        {
+            Dispose();
+            throw new InvalidOperationException(
+                $"该资源不是信号发生器（读到 \"{Idn}\"）。信号发生器型号通常为 DG 开头，MSO/DS 示波器会被误匹配。");
         }
     }
 
@@ -123,14 +201,50 @@ public sealed class DgController : IDisposable
 
     private NativeVisa? _visa;
 
+    /// <summary>
+    /// LAN：排空接收缓冲里的残留应答（2026-12-14 实测坑）。
+    /// DG4102 固件 00.01.12 的 5555 SCPI 引擎对写入命令的应答有迟滞/合并现象：
+    /// 上一条查询的应答可能迟到，污染下一条查询的按行读取——实测两次「读取」分别把
+    /// OUTP1:STAT? 的 ON/OFF 当成了 FUNC? 的应答（波形显示 OFF/ON），甚至读到残留
+    /// 换行返回空串 → 解析为 0 静默回填输入框 → 之后「应用」被"频率必须为正"拒绝。
+    /// USB/VISA 下 viRead 是原子事务无此问题，LAN 裸 socket 必须在读前清残留。
+    /// </summary>
+    private void DrainLanBuffer()
+    {
+        var s = _tcp?.Client;
+        if (s == null) return;
+        try
+        {
+            while (s.Poll(0, System.Net.Sockets.SelectMode.SelectRead) && s.Available > 0)
+            {
+                var junk = new byte[s.Available];
+                s.Receive(junk);
+            }
+        }
+        catch
+        {
+            // 连接已死等场景由后续 Write/ReadByte 的常规异常路径处理
+        }
+    }
+
     public void Write(string command)
     {
         // SW-10: 单条下发也进锁；Monitor 可重入，所以 Query/SetSine 内部再调 Write 不会死锁。
         lock (_sync)
         {
-            if (!_open || _visa == null)
+            if (!_open)
                 throw new InvalidOperationException("信号发生器未连接");
-            _visa.Write(_session, command.Trim() + "\n");
+            var line = command.Trim() + "\n";
+            if (_isLan)
+            {
+                var data = Encoding.ASCII.GetBytes(line);
+                _stream!.Write(data, 0, data.Length);
+                _stream.Flush();
+            }
+            else
+            {
+                _visa!.Write(_session, line);
+            }
         }
     }
 
@@ -139,8 +253,30 @@ public sealed class DgController : IDisposable
         // SW-10: 写+读必须在同一段临界区内完成，否则别的线程的下发会插进来把回包错位。
         lock (_sync)
         {
+            if (!_open)
+                throw new InvalidOperationException("信号发生器未连接");
+            if (_isLan)
+                DrainLanBuffer(); // 写之前清掉上一条命令的迟到应答，防止读到旧应答/残留换行
             Write(command);
-            return _visa!.Read(_session);
+            if (!_isLan)
+                return _visa!.Read(_session);
+            // LAN：按行读到 '\n'（与 ScopeClient 相同口径；ReadByte 受 ReadTimeout 保护不会挂死）
+            var buf = new List<byte>(64);
+            while (true)
+            {
+                int b = _stream!.ReadByte();
+                if (b < 0)
+                    throw new IOException("信号发生器连接已断开");
+                if (b == '\n')
+                    break;
+                buf.Add((byte)b);
+            }
+            var text = Encoding.ASCII.GetString(buf.ToArray());
+            // 空应答 = 读到残留换行或设备未应答：宁可报错也不能把空串当数据
+            // 解析成 0 静默回填界面（2026-12-14 实测会造成"频率变 0 → 应用被拒"的连锁假象）
+            if (buf.Count == 0)
+                throw new IOException($"信号发生器应答为空（{command.Trim()}）——请重试或重连");
+            return text;
         }
     }
 
@@ -208,12 +344,20 @@ public sealed class DgController : IDisposable
         // SW-10: 关闭也要进锁，防止"关会话"与别的线程正在读之间产生 0xBFFF 系列错误。
         lock (_sync)
         {
-            if (_open && _visa != null)
+            if (_open && !_isLan && _visa != null)
             {
                 try { _visa.Close(_session); } catch { }
                 try { _visa.Close(_rm); } catch { }
             }
+            if (_isLan)
+            {
+                try { _stream?.Close(); } catch { }
+                try { _tcp?.Close(); } catch { }
+            }
             _open = false;
+            _isLan = false;
+            _stream = null;
+            _tcp = null;
             _session = 0;
             _rm = 0;
         }

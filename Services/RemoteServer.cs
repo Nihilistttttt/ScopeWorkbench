@@ -153,7 +153,9 @@ public sealed class RemoteServer : IDisposable
                     try
                     {
                         var result = await _handler(cmd);
-                        result["ok"] = true;
+                        // 处理器内部 catch 已回 ok=false + error 时不能覆盖（12-13：save 失败却回 ok=true 误导脚本）
+                        if (result["ok"] == null || result["ok"]!.GetValue<bool>() == true)
+                            result["ok"] = true;
                         await WriteJsonAsync(stream, 200, result, ct);
                     }
                     catch (Exception ex)

@@ -9,7 +9,14 @@ public sealed class AppSettings
 {
     public string ScopeHost { get; set; } = "169.254.10.201";
     public string DgResource { get; set; } = DgController.DefaultResource;
-    public string EspHost { get; set; } = "192.168.137.129";
+    // [12-13] ESP 固件已改 STA 静态 IP（ESP.ino: STA_IP 192.168.137.13），此默认值与之对齐；
+    // 若再漂移，复位捕获流程会自动重扫网段更新（EspCommandWithRediscoveryAsync）。
+    public string EspHost { get; set; } = "192.168.137.13";
+    /// <summary>
+    /// SPD3303X-E 电源的 IP（2026-12-14 电源控制卡新增）。
+    /// 默认取实测 AutoIP 地址；设备断电重连后 AutoIP 可能漂移，连不上时在电源卡改地址重连。
+    /// </summary>
+    public string PowerHost { get; set; } = "169.254.102.100";
     public string SaveDirectory { get; set; } =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "ScopeWorkbench");
 
@@ -34,6 +41,12 @@ public sealed class AppSettings
     }
 
     public int RemotePort { get; set; } = 8765;
+
+    /// <summary>
+    /// 默认方案名（2026-12-14 用户要求）：开软件后（以及自动连接完成后）自动应用这套测量方案。
+    /// 空 = 未设置默认方案。方案在方案组编辑窗勾选「设为默认」时写入。
+    /// </summary>
+    public string DefaultPreset { get; set; } = "";
 
     private static string FilePath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),

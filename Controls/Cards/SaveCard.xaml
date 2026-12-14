@@ -21,7 +21,10 @@
                 <Border Grid.Column="1" Style="{StaticResource HeaderChip}" ToolTip="保存结果">
                     <StackPanel Orientation="Horizontal">
                         <Ellipse Style="{StaticResource ChipDot}"/>
-                        <TextBlock x:Name="SaveStatusText" Text="未保存" Style="{StaticResource ChipText}"/>
+                        <!-- [布局冻结 2026-12-14] MaxWidth=220 + 截断：保存完成会把文件名写进 chip，
+                     无封顶时头部经无限宽测量会撑宽保存卡（左列变宽 → 右列被挤下去）；全路径看 Tooltip。 -->
+                <TextBlock x:Name="SaveStatusText" Text="未保存" Style="{StaticResource ChipText}"
+                           MaxWidth="220" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
                     </StackPanel>
                 </Border>
             </Grid>

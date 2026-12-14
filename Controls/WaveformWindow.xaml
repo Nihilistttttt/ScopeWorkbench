@@ -19,6 +19,7 @@
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
         <Grid Margin="2,0,0,8">
@@ -32,6 +33,21 @@
                               ToolTip="定时重新读取波形并刷新（800 ms）"/>
                 <TextBlock Text="800ms/帧" Foreground="#7C8DB0" FontSize="12"
                            VerticalAlignment="Center" Margin="8,0,0,0"/>
+                <!-- 每周期峰值：topPercent = 每周期取前 (100−N)% 样本求平均，100 = 纯最大值 -->
+                <TextBlock Text="峰值" Foreground="#7C8DB0" FontSize="12"
+                           VerticalAlignment="Center" Margin="12,0,4,0"/>
+                <TextBox x:Name="PeakTopBox" Width="44" Height="28" Text="99" FontSize="12"
+                         TextAlignment="Center" VerticalContentAlignment="Center"
+                         ToolTip="每周期取前 N% 样本求平均（50~100），100=纯最大值。回车或点「周期峰值」生效"/>
+                <TextBlock Text="%" Foreground="#7C8DB0" FontSize="12"
+                           VerticalAlignment="Center" Margin="2,0,0,0"/>
+                <Button x:Name="PeakButton" Content="周期峰值" MinWidth="76" Height="28" Margin="8,0,0,0"
+                        Click="PeakButton_Click"
+                        ToolTip="对每条曲线做每周期峰值分析：按检测到的周期分段，段内取前 N% 样本求平均；峰标记画在图上"/>
+                <!-- 打开 CSV：把窗口数据源换成 CSV 波形文件（含同名 json 的时基/挡位），同时停掉在线实时 -->
+                <Button x:Name="OpenCsvButton" Content="打开CSV" MinWidth="76" Height="28" Margin="8,0,0,0"
+                        Click="OpenCsvButton_Click"
+                        ToolTip="选择 ScopeWorkbench 保存的 CSV 波形文件查看并分析（时基/挡位取自同名 json）；打开后在线实时自动停止"/>
             </StackPanel>
             <StackPanel x:Name="LegendPanel" Grid.Column="1" Orientation="Horizontal"
                         HorizontalAlignment="Right"/>
@@ -53,5 +69,11 @@
             <TextBlock x:Name="AxisInfo" Foreground="#7C8DB0" FontSize="12" VerticalAlignment="Center"/>
             <Button Grid.Column="1" Content="关闭" MinWidth="76" Height="30" Click="Close_Click"/>
         </Grid>
+
+        <!-- 每周期峰值结果：分析成功后才显示；失败也在这里写原因 -->
+        <TextBox x:Name="ResultsBox" Grid.Row="3" Margin="2,8,0,0" IsReadOnly="True"
+                 FontFamily="Consolas" FontSize="11" MaxHeight="150"
+                 Background="#0A1020" Foreground="#B9C7E2" BorderBrush="#25324d"
+                 VerticalScrollBarVisibility="Auto" Visibility="Collapsed"/>
     </Grid>
 </Window>

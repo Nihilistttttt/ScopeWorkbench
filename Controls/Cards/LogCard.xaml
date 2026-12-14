@@ -24,7 +24,14 @@
                            FontSize="12" HorizontalAlignment="Right"/>
             </Grid>
         </GroupBox.Header>
-        <StackPanel MinWidth="822">
+        <!--
+            Width 钉死 = MinWidth（2026-12-12 修复"右列变单列"）：
+            CardFrame 恒按无限宽测内容（内容定宽口径），而 LogBox（TextBox 可横向滚动）在无限宽
+            约束下按**最长一行日志**申请宽度 —— 出现长日志行（如 CSV 文件全路径）时卡片被撑到
+            822 以外，右列变宽超出视口，WrapPanel 把整列挤下去（实测 rowNeed 1480 → 2008）。
+            钉死后卡片恒 864 外框，长行的横向滚动留在 LogBox 内部；右缘仍与测量卡对齐。
+        -->
+        <StackPanel Width="822">
             <!-- SCPI 调试行：长文本输入不参与"按字数定量"，靠 * 列撑满 -->
             <Grid>
                 <Grid.ColumnDefinitions>

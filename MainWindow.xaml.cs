@@ -9,6 +9,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using ScopeWorkbench.Controls;
 using ScopeWorkbench.Services;
@@ -25,9 +26,23 @@ public partial class MainWindow : Window
 
     private ScopeClient? _scope;
     private DgController? _dg;
+    // SPD3303X-E 电源控制器（2026-12-14 电源控制卡；VXI-11 单连接长持有，见 SpdController 注释）
+    private SpdController? _spd;
+    // 电源跟踪模式的"最后已知值"（可经 SYST:STAT? bit2-3 回读同步）；0=分开 1=串联 2=并联
+    private int _powerTrack = 0;
+    // 电源输出状态（发生器同款按键的字段跟踪；CH1/CH2 可回读同步）。
+    // CH3 行已移除（2026-12-14 用户要求）：本机固件不实现 CH3 远程开关，timer 也只作用于 CH1/CH2
+    private readonly bool?[] _powerOut = { false, false };
+    // CH3 固件能力提示只打一次日志的标记（连接后 ApplyPowerConnectedUi 检查）
+    private bool _powerCh3Warned;
     private RemoteServer? _remote;
     private AppSettings _settings = AppSettings.Load();
     private CancellationTokenSource? _singleWatchCts;
+    // [12-13] 单次完成时要恢复的"常规触发"配置快照（StartSingleWatcher 在 UI 线程取好，
+    // watcher 后台线程只读这三个字段，恢复触发时不再写死 CH3）
+    private string _normalTrigSrc = "CH3";
+    private string _normalTrigEdge = "POS";
+    private double _normalTrigLevel;
     private bool _restoringSettings;
 
 
@@ -112,6 +127,10 @@ public partial class MainWindow : Window
     private System.Windows.Controls.ComboBox TrigSourceBox => TrigCard.TrigSourceBox;
     private System.Windows.Controls.ComboBox TrigEdgeBox => TrigCard.TrigEdgeBox;
     private Controls.NumberUnitBox TrigLevelBox => TrigCard.TrigLevelBox;
+    // [12-13 用户要求] 第二行（单次/复位专用）触发配置
+    private System.Windows.Controls.ComboBox TrigSingleSourceBox => TrigCard.TrigSingleSourceBox;
+    private System.Windows.Controls.ComboBox TrigSingleEdgeBox => TrigCard.TrigSingleEdgeBox;
+    private Controls.NumberUnitBox TrigSingleLevelBox => TrigCard.TrigSingleLevelBox;
     private System.Windows.Controls.Button RunStopButton => TrigCard.RunStopButton;
     private System.Windows.Controls.TextBlock RunStopHint => TrigCard.RunStopHint;
     private System.Windows.Shapes.Ellipse EspLevelDot => TrigCard.EspLevelDot;
@@ -165,7 +184,8 @@ public partial class MainWindow : Window
     private System.Windows.Controls.TextBlock MeasureCountText => MeasureCard.MeasureCountText;
     private System.Windows.Controls.WrapPanel MeasureItemsPanel => MeasureCard.MeasureItemsPanel;
     private System.Windows.Controls.Button StatToggleButton => MeasureCard.StatToggleButton;
-    private System.Windows.Controls.TextBlock StatResultText => MeasureCard.StatResultText;
+    private System.Windows.Controls.TextBox StatCountBox => MeasureCard.StatCountBox;
+    // 用户 12-13 条：StatResultText 已随 MeasureCard 中的统计数值 TextBlock 一并删除
     // 用户第 13 条：SCPI 调试行并入运行日志卡，控件挂在 LogCard 上
     private System.Windows.Controls.TextBox ScpiCommandBox => LogCard.ScpiCommandBox;
     private System.Windows.Controls.TextBlock ScpiResultText => LogCard.ScpiResultText;
@@ -189,6 +209,11 @@ public partial class MainWindow : Window
         Loaded += MainWindow_Loaded;
         Loaded += (_, _) => ApplyUiSettings(_uiSettings);
         Closing += MainWindow_Closing;
+
+        // [诊断插桩]（用户报告：关闭波形预览后主窗变单列，探针未复现掉最大化）：
+        // 记录每一次 WindowState 变化（掉没掉最大化、何时恢复），时间戳进 Log 卡，
+        // 用户下次复现时能看到完整链条。与 SyncPageWidth/SyncGenBand 的 [诊断] 日志配套。
+        StateChanged += (_, _) => Log($"[诊断] 主窗窗口状态变化 → {WindowState}");
 
         BuildDefaultRows();
 
@@ -257,6 +282,17 @@ public partial class MainWindow : Window
         SaveCard.SaveShotButton.Click += SaveScreenshot_Click;
         SaveCard.SaveWaveButton.Click += ShowWaveform_Click;
         SaveCard.SaveRefreshPrefixButton.Click += RefreshPrefix_Click;
+        // 电源卡（2026-12-14 用户要求：保存卡下方加电源控制卡，功能全放上）
+        // 连接入口 2026-12-14 挪到设备连接卡（与示波器/信号源并排）
+        DeviceCard.ConnectPowerButton.Click += ConnectPower_Click;
+        DeviceCard.DevPowerStatusButton.Click += RefreshPowerMeas_Click; // 状态钮：回读 SYST:STAT? 同步输出/模式
+        PowerCard.PowerApplyButton.Click += ApplyPower_Click;
+        PowerCard.PowerReadButton.Click += ReadPower_Click;
+        PowerCard.PowerOut1Button.Click += PowerOutButton_Click;
+        PowerCard.PowerOut2Button.Click += PowerOutButton_Click;
+        PowerCard.PowerTrackBox.SelectionChanged += PowerTrack_Changed;
+        PowerCard.PowerRefreshMeasButton.Click += RefreshPowerMeas_Click;
+        ApplyPowerTrackLimits(_powerTrack); // 与 XAML 默认值对齐（分开模式 32V/3A，CH2 可用）
         GeneratorCard.GenApplyButton.Click += ApplyGenerator_Click;
         GeneratorCard.GenOutputButton.Click += GenOutputButton_Click;
         GeneratorCard.GenReadButton.Click += ReadDgWave_Click;
@@ -268,6 +304,7 @@ public partial class MainWindow : Window
         AcqCard.AcqReadButton.Click += ReadAcquisition_Click;
         AcqCard.AcqApplyButton.Click += ApplyAcquisition_Click;
         TrigCard.TrigApplyButton.Click += ApplyTrigger_Click;
+        TrigCard.TrigMenuOffButton.Click += MenuOff_Click;
         TrigCard.TrigSingleButton.Click += Single_Click;
         TrigCard.TrigResetCaptureButton.Click += ResetCapture_Click;
         TrigCard.RunStopButton.Click += RunStop_Click;
@@ -282,6 +319,7 @@ public partial class MainWindow : Window
         DeviceCard.DevScanScopeButton.Click += DiscoverScopes_Click;
         DeviceCard.DevScopeStatusButton.Click += ReadScopeStatus_Click;
         DeviceCard.DevEnumerateDgButton.Click += DiscoverDg_Click;
+        DeviceCard.DevScanDgLanButton.Click += DiscoverDgLan_Click;
         DeviceCard.DevDgStatusButton.Click += ReadDgStatus_Click;
         DeviceCard.DevScanEspButton.Click += DiscoverEsp_Click;
         DeviceCard.DevTestEspButton.Click += TestEsp_Click;
@@ -315,6 +353,7 @@ public partial class MainWindow : Window
         ScopeIpBox.Text = _settings.ScopeHost;
         DgResourceBox.Text = _settings.DgResource;
         EspIpBox.Text = _settings.EspHost;
+        DeviceCard.PowerIpBox.Text = _settings.PowerHost;
         SaveDirBox.Text = _settings.SaveDirectory;
         // SW-14: 控件 SelfCalWaitBox 的单位是分钟（Units="min" BaseUnit="min"），字段口径也是分钟。
         SelfCalWaitBox.Text = _settings.SelfCalTimeoutMinutes.ToString(CultureInfo.InvariantCulture);
@@ -326,6 +365,11 @@ public partial class MainWindow : Window
         UpdateEspIntervalPreview();
         _presets = PresetStore.Load();
         RefreshPresetCombo();
+        // 2026-12-14 用户要求：开软件后自动应用默认方案。仪器可能还没连接——
+        // 失败只进日志提示（自动连接完成后也会再尝试一次）。
+        // 注意：必须在这里直接 await（本方法就是 Loaded 处理器）；若再注册一个 Loaded 监听，
+        // Loaded 对 Window 只触发一次，新监听永远轮不到执行（实测启动日志无任何输出）。
+        await ApplyDefaultPresetAfterStartupAsync();
         _measureSets = MeasurePresetStore.Load();
         RefreshMeasurePresetCombo();
         // 用户第 16 条：初始 10 格全部「无 / —」（不测量）；测量 = 直接点选格子里的通道/参数下拉
@@ -495,6 +539,7 @@ public partial class MainWindow : Window
         }
 
         _dg?.Dispose();
+        _spd?.Dispose(); // 电源 VXI-11 连接也要 destroy_link 收尾（设备单线程，残留 link 会卡死服务）
         _scope?.Dispose();
         _settings.Save();
     }
@@ -687,8 +732,23 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             Log("错误: " + ex.Message);
-            MessageBox.Show(this, ex.Message, "ScopeWorkbench", MessageBoxButton.OK, MessageBoxImage.Warning);
+            // 12-13 用户要求：传输类错误不许以英文原文弹窗（误报观感）。
+            // ScopeClient 已在传输层做过"重连一次+重发"，能走到这里的是真断了 —— 给中文提示。
+            MessageBox.Show(this, FriendlyError(ex), "ScopeWorkbench", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
+    }
+
+    /// <summary>把传输层英文原文（socket 10060/10054 等）翻译成一句可操作的中文，其余异常原样返回。</summary>
+    private static string FriendlyError(Exception ex)
+    {
+        var msg = ex.Message ?? "";
+        if (msg.Contains("transport connection") || msg.Contains("连接方") || msg.Contains("没有正确答复")
+            || ex.InnerException is System.Net.Sockets.SocketException)
+        {
+            return "与设备的连接出现传输中断（长采集期间设备可能暂时不应答）。自动恢复失败，" +
+                   "请点【连示波器】/【连信号源】重连。\n\n技术细节: " + msg;
+        }
+        return msg;
     }
 
     // 即发即忘的异步调用统一走这里：异常就地捕获并记日志，不往上冒。
@@ -738,6 +798,18 @@ public partial class MainWindow : Window
         ScopeRowText.ToolTip = ScopeRowText.Text;
         DgRowText.ToolTip = DgResourceBox.Text;
 
+        // 电源行（2026-12-14 并入设备卡；状态灯与地址文本同步）
+        bool powerOn = _spd is { IsConnected: true };
+        DeviceCard.PowerRowDot.Fill = new SolidColorBrush(powerOn ? OnlineDot : IdleDot);
+        DeviceCard.PowerRowText.Text = powerOn ? _spd!.Host
+            : (string.IsNullOrWhiteSpace(DeviceCard.PowerIpBox.Text) ? "未连接" : DeviceCard.PowerIpBox.Text.Trim());
+        DeviceCard.PowerRowText.ToolTip = DeviceCard.PowerRowText.Text;
+        ApplyPowerConnectedUi(powerOn, powerOn ? _spd!.Idn : "未连接");
+        // 顶部电源指示（用户要求：信号源与 ESP 之间）
+        HeaderPowerDot.Fill = new SolidColorBrush(powerOn ? OnlineDot : IdleDot);
+        HeaderPowerText.Text = powerOn ? "电源在线" : "电源 未连接";
+        HeaderPowerText.ToolTip = powerOn ? "已连接 " + _spd!.Host : "未连接；点自动连接（会带上电源）或在设备连接卡点「连电源」";
+
         // 展开态：两个设备都连上后才收起细节；未连接时保持展开，按钮始终在第一行
         DeviceDetailPanel.Visibility = (scopeOn && dgOn) ? Visibility.Collapsed : Visibility.Visible;
     }
@@ -760,6 +832,8 @@ public partial class MainWindow : Window
         {
             Log("自动连接：开始扫描仪器…");
             await AutoConnectAllAsync();
+            // 2026-12-14 用户要求：仪器就绪后自动应用默认方案（开软件后的测量方案）
+            await ApplyDefaultPresetAfterStartupAsync();
         }
         catch (Exception ex)
         {
@@ -774,11 +848,45 @@ public partial class MainWindow : Window
 
     private async Task AutoConnectAllAsync()
     {
-        // 三件事并行，各自失败不影响其它。
+        // 四件事并行，各自失败不影响其它（电源 2026-12-14 起纳入自动连接）。
         var scopeTask = AutoConnectScopeAsync();
         var dgTask = AutoConnectDgAsync();
         var espTask = AutoScanEspAsync();
-        await Task.WhenAll(scopeTask, dgTask, espTask);
+        var powerTask = AutoConnectPowerAsync();
+        await Task.WhenAll(scopeTask, dgTask, espTask, powerTask);
+    }
+
+    /// <summary>自动连接电源（设备连接卡里的 IP；VXI-11，见 SpdController）。失败只记日志。</summary>
+    private async Task AutoConnectPowerAsync()
+    {
+        try
+        {
+            if (_spd?.IsConnected == true)
+            {
+                Log("电源已连接，跳过");
+                return;
+            }
+            var host = DeviceCard.PowerIpBox.Text.Trim();
+            if (string.IsNullOrWhiteSpace(host))
+            {
+                Log("电源跳过：设备连接卡未配置电源 IP");
+                return;
+            }
+            Log($"自动连接电源（{host}，VXI-11）…");
+            _spd?.Dispose();
+            var spd = new SpdController();
+            await Task.Run(() => spd.Connect(host));
+            _spd = spd;
+            DeviceCard.PowerIpBox.Text = spd.Host;
+            _settings.PowerHost = spd.Host;
+            _settings.Save();
+            Log("电源已连接: " + spd.Idn);
+            await RefreshPowerMeasCoreAsync(); // 回读 SYST:STAT? 同步输出/模式
+        }
+        catch (Exception ex)
+        {
+            Log("电源连接失败（不影响其它设备）: " + ex.Message);
+        }
     }
 
     private async Task AutoConnectScopeAsync()
@@ -890,7 +998,26 @@ public partial class MainWindow : Window
                     Log($"信号源尝试失败 [{ShortVisa(res)}]: {ex.Message}");
                 }
             }
-            Log("信号源未连接：所有候选资源均打开失败，请检查 USB 线与 VISA 驱动绑定");
+
+            // 网线回退（2026-12-14）：USB 全失败后扫 LAN:5555 找 DG（信号发生器改网线接入的常见场景）。
+            Log("USB 未成功，尝试网线扫描信号发生器…");
+            var dgLan = await DeviceDiscovery.FindDgLanAsync(new Progress<string>(Log));
+            if (dgLan.Count > 0)
+            {
+                var lanRes = $"TCPIP::{dgLan[0].Host}::{DgController.LanPort}::SOCKET";
+                var dg2 = new DgController();
+                await Task.Run(() => dg2.Open(lanRes));
+                _dg?.Dispose();
+                _dg = dg2;
+                DgResourceBox.Text = _dg.Resource;
+                DgInfoText.Text = _dg.Idn;
+                _settings.DgResource = _dg.Resource;
+                _settings.Save();
+                Log("信号源已连接(网线): " + _dg.Idn);
+                await ReadDgStatusCoreAsync();
+                return;
+            }
+            Log("信号源未连接：所有候选资源均打开失败，请检查 USB 线/VISA 驱动绑定，或网线接入后点「扫网线」");
         }
         catch (Exception ex)
         {
@@ -961,7 +1088,7 @@ public partial class MainWindow : Window
                 return;
             }
             ScopeIpBox.Text = list[0].Host;
-            ScopeInfoText.Text = string.Join(Environment.NewLine, list.Select(x => $"{x.Host}  {x.Idn}"));
+            ScopeInfoText.Text = OneLine(string.Join("；", list.Select(x => $"{x.Host}  {x.Idn}")), 120);
             Log($"发现 {list.Count} 台示波器，已填入 {list[0].Host}");
             _scope?.Dispose();
             _scope = new ScopeClient();
@@ -1011,6 +1138,299 @@ public partial class MainWindow : Window
         });
     }
 
+    // ---------------- 电源控制卡（2026-12-14，SPD3303X-E / VXI-11） ----------------
+
+    private SpdController RequirePower()
+    {
+        if (_spd is not { IsConnected: true })
+            throw new InvalidOperationException("电源未连接，请先在设备连接卡点「连电源」");
+        return _spd;
+    }
+
+    private async void ConnectPower_Click(object sender, RoutedEventArgs e)
+    {
+        await RunUiAsync(async () =>
+        {
+            _spd?.Dispose();
+            _spd = new SpdController();
+            var host = DeviceCard.PowerIpBox.Text.Trim();
+            if (host.Length == 0)
+                throw new InvalidOperationException("请先在设备连接卡填写电源 IP 地址");
+            // Connect 内部：portmap 探测(失败回落9009) → create_link → *IDN? 验活
+            var spd = _spd;
+            await Task.Run(() => spd.Connect(host));
+            DeviceCard.PowerIpBox.Text = spd.Host;
+            _settings.PowerHost = spd.Host;
+            _settings.Save();
+            Log("电源已连接: " + spd.Idn);
+            UpdateHeader();
+            await RefreshPowerMeasCoreAsync(); // 顺带回读 SYST:STAT? 同步输出/模式状态
+        });
+    }
+
+    /// <summary>电源卡 chip/信息行的连接态显示（连接态变更时调用）。</summary>
+    private void ApplyPowerConnectedUi(bool connected, string info)
+    {
+        PowerCard.PowerDot.Fill = new SolidColorBrush(connected ? OnlineDot : IdleDot);
+        PowerCard.PowerStatusText.Text = connected ? "已连接" : "未连接";
+        PowerCard.PowerStatusText.ToolTip = info;
+        DeviceCard.PowerInfoText.Text = connected ? info : "电源未连接";
+        // CH3 行已移除（2026-12-14）：本机固件不实现 CH3 远程开关（1.01.01.02.03 起才有），
+        // timer 也只作用于 CH1/CH2。旧固件时提示一次，避免用户在面板外找 CH3 控制。
+        if (connected && _spd is { } s && !s.SupportsCh3Output && !_powerCh3Warned)
+        {
+            _powerCh3Warned = true;
+            Log("电源固件不支持 CH3 远程开关（<1.01.01.02.03），CH3 请用面板 On/Off 键");
+        }
+    }
+
+    /// <summary>
+    /// 输出按键的显示同步（发生器 ApplyDgOutputState 同款写法）：
+    /// 开启=红描边「关闭输出」、关闭=绿描边「开启输出」。
+    /// </summary>
+    private void ApplyPowerOutState(int channel, bool on)
+    {
+        Button b = channel switch
+        {
+            1 => PowerCard.PowerOut1Button,
+            _ => PowerCard.PowerOut2Button,
+        };
+        b.Content = on ? "关闭输出" : "开启输出";
+        try
+        {
+            b.Style = (Style)FindResource(on ? "DangerOutlineButton" : "GoodOutlineButton");
+        }
+        catch
+        {
+            // 资源缺失时保留当前样式，避免影响设备操作。
+        }
+    }
+
+    /// <summary>
+    /// 用 SYST:STAT? 回读值同步界面：CH1/CH2 输出（bit4/5）、跟踪模式（bit2-3）。
+    /// 寄存器读不到时保持现状不误判。
+    /// 只能在 UI 线程调用（会改控件），寄存器由调用方在后台线程读取。
+    /// </summary>
+    private void SyncPowerStatusUi(int? stat)
+    {
+        if (stat is int s)
+        {
+            _powerOut[0] = (s & 0x10) != 0;
+            _powerOut[1] = (s & 0x20) != 0;
+            ApplyPowerOutState(1, _powerOut[0] == true);
+            ApplyPowerOutState(2, _powerOut[1] == true);
+            int mode = s & 0x0C;
+            int track = mode == 0x04 ? 0 : mode == 0x0C ? 1 : mode == 0x08 ? 2 : _powerTrack;
+            if (track != _powerTrack)
+            {
+                _powerTrack = track;
+                PowerCard.PowerTrackBox.SelectedIndex = track;
+                ApplyPowerTrackLimits(track);
+            }
+        }
+    }
+
+    /// <summary>
+    /// 按跟踪模式调整数值框上限与 CH2 可用性。
+    /// 串联：CH1:VOLT 为两路之和（0~64V）；并联：CH1:CURR 为两路之和（0~6A）。
+    /// 设备对越界值不报错而是自行钳制，UI 先夹住，避免"设了没生效"的疑惑。
+    /// 串联/并联下两路输出联动（实测寄存器 bit4+bit5 同置位），CH2 输出开关一并禁用
+    /// （2026-12-14 用户要求；并联与串联机制相同，一并禁用避免误操作）。
+    /// </summary>
+    private void ApplyPowerTrackLimits(int track)
+    {
+        PowerCard.PowerV1Box.Maximum = track == 1 ? 64 : 32;
+        PowerCard.PowerI1Box.Maximum = track == 2 ? 6 : 3;
+        bool ch2Independent = track == 0;
+        PowerCard.PowerV2Box.IsEnabled = ch2Independent;
+        PowerCard.PowerI2Box.IsEnabled = ch2Independent;
+        PowerCard.PowerOut2Button.IsEnabled = ch2Independent;
+        PowerCard.PowerTrackHint.Text = track switch
+        {
+            1 => "串联：总电压/电流由 CH1 控制（V 最高 64V），输出开关随 CH1",
+            2 => "并联：总电流由 CH1 控制（最高 6A），输出开关随 CH1",
+            _ => "两路独立控制",
+        };
+    }
+
+    private async void PowerTrack_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        var box = (ComboBox)sender;
+        int want = box.SelectedIndex;
+        if (want == _powerTrack)
+            return; // 初始触发或失败回弹，不是用户切换
+        await RunUiAsync(async () =>
+        {
+            var spd = RequirePower();
+            await Task.Run(() =>
+            {
+                // 切模式前先关两路输出：串联/并联下两路联动，带输出切换不安全
+                spd.SetOutput(1, false);
+                spd.SetOutput(2, false);
+                spd.SetTrack(want);
+            });
+            _powerTrack = want;
+            _powerOut[0] = false;
+            _powerOut[1] = false;
+            ApplyPowerOutState(1, false);
+            ApplyPowerOutState(2, false);
+            ApplyPowerTrackLimits(want);
+            Log($"电源模式: {ComboText(box)}（输出已关闭）");
+        });
+        // RunUiAsync 吞异常：以 _powerTrack 是否更新为准回弹下拉框
+        if (box.SelectedIndex != _powerTrack)
+            box.SelectedIndex = _powerTrack;
+    }
+
+    /// <summary>
+    /// 电源「应用」（发生器同款）：把数值框的值统一下发。
+    /// 分开模式发 CH1+CH2；串联/并联只发 CH1（两路由设备联动）。
+    /// 下发后回读设定值写日志确认（VOLT?/CURR? CH{n} 实测可用）。
+    /// </summary>
+    /// <summary>
+    /// 电源「应用」核心（「应用」按钮与 CH1/CH2 输出键共用；2026-12-14 用户要求：
+    /// 没开输出时调好的参数，点「开启输出」要直接按新参数输出——开输出前先走一遍应用）。
+    /// 校验失败/下发失败返回 false（调用方据此决定是否继续开输出），错误只进日志不弹模态框。
+    /// </summary>
+    private async Task<bool> ApplyPowerCoreAsync()
+    {
+        PowerCard.PowerV1Box.Commit();
+        PowerCard.PowerI1Box.Commit();
+        PowerCard.PowerV2Box.Commit();
+        PowerCard.PowerI2Box.Commit();
+        if (!PowerCard.PowerV1Box.IsValid || !PowerCard.PowerI1Box.IsValid
+            || (_powerTrack == 0 && (!PowerCard.PowerV2Box.IsValid || !PowerCard.PowerI2Box.IsValid)))
+        {
+            Log("电源设定值越界（框已标红），请修正后再应用");
+            return false;
+        }
+        double v1 = PowerCard.PowerV1Box.BaseValue();
+        double i1 = PowerCard.PowerI1Box.BaseValue();
+        double v2 = PowerCard.PowerV2Box.BaseValue();
+        double i2 = PowerCard.PowerI2Box.BaseValue();
+        int track = _powerTrack;
+        try
+        {
+            var spd = RequirePower();
+            await Task.Run(() =>
+            {
+                spd.SetVoltage(1, v1);
+                spd.SetCurrent(1, i1);
+                if (track == 0)
+                {
+                    spd.SetVoltage(2, v2);
+                    spd.SetCurrent(2, i2);
+                }
+            });
+            var vr1 = await Task.Run(() => spd.QueryVoltageSetting(1));
+            var ir1 = await Task.Run(() => spd.QueryCurrentSetting(1));
+            if (track == 0)
+            {
+                var vr2 = await Task.Run(() => spd.QueryVoltageSetting(2));
+                var ir2 = await Task.Run(() => spd.QueryCurrentSetting(2));
+                Log($"电源已应用: CH1 电压 {v1:0.###} V（回读 {vr1}）、电流 {i1:0.###} A（回读 {ir1}）；" +
+                    $"CH2 电压 {v2:0.###} V（回读 {vr2}）、电流 {i2:0.###} A（回读 {ir2}）");
+            }
+            else
+            {
+                Log($"电源已应用: CH1 电压 {v1:0.###} V（回读 {vr1}）、电流 {i1:0.###} A（回读 {ir1}）" +
+                    $"（{(_powerTrack == 1 ? "串联" : "并联")}模式下两路联动）");
+            }
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Log("电源应用失败: " + ex.Message);
+            return false;
+        }
+    }
+
+    private async void ApplyPower_Click(object sender, RoutedEventArgs e)
+        => await ApplyPowerCoreAsync();
+
+    /// <summary>电源「读取」（发生器同款）：回读设备设定值填回数值框。</summary>
+    private async void ReadPower_Click(object sender, RoutedEventArgs e)
+    {
+        await RunUiAsync(async () =>
+        {
+            var spd = RequirePower();
+            var v1 = await Task.Run(() => spd.QueryVoltageSetting(1));
+            var i1 = await Task.Run(() => spd.QueryCurrentSetting(1));
+            var v2 = await Task.Run(() => spd.QueryVoltageSetting(2));
+            var i2 = await Task.Run(() => spd.QueryCurrentSetting(2));
+            SetPowerBox(PowerCard.PowerV1Box, v1);
+            SetPowerBox(PowerCard.PowerI1Box, i1);
+            SetPowerBox(PowerCard.PowerV2Box, v2);
+            SetPowerBox(PowerCard.PowerI2Box, i2);
+            Log($"电源设定读取: CH1 {v1} V / {i1} A，CH2 {v2} V / {i2} A");
+        });
+    }
+
+    /// <summary>把设备回读文本（如 "3.30"）安全填进 NumberUnitBox；解析失败填 0。</summary>
+    private static void SetPowerBox(Controls.NumberUnitBox box, string text)
+    {
+        var s = (text ?? "").Trim();
+        if (double.TryParse(s, System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out var v))
+            box.SetBaseValue(v);
+        else
+            box.SetBaseValue(0);
+    }
+
+    /// <summary>
+    /// 电源输出按键（发生器同款：普通 Button + 内容/样式切换）。
+    /// 与发生器一样以字段记录最近状态决定目标值；CH1/CH2 状态可回读，刷新实测时校正。
+    /// </summary>
+    private async void PowerOutButton_Click(object sender, RoutedEventArgs e)
+    {
+        int ch = ReferenceEquals(sender, PowerCard.PowerOut1Button) ? 1 : 2;
+        bool turnOn = _powerOut[ch - 1] != true;
+        await RunUiAsync(async () =>
+        {
+            var spd = RequirePower();
+            if (turnOn)
+            {
+                // 2026-12-14 用户要求：没开输出时调好的参数，点「开启输出」直接按新参数输出——
+                // 先走一遍与「应用」完全相同的下发流程，失败则不打开输出。
+                bool applied = await ApplyPowerCoreAsync();
+                if (!applied)
+                {
+                    Log("电源参数未生效，已取消本次开启输出");
+                    return;
+                }
+            }
+            await Task.Run(() => spd.SetOutput(ch, turnOn));
+            _powerOut[ch - 1] = turnOn;
+            ApplyPowerOutState(ch, turnOn);
+            Log($"电源 CH{ch} 输出 {(turnOn ? "ON（已先应用当前参数）" : "OFF")}");
+        });
+    }
+
+    private async void RefreshPowerMeas_Click(object sender, RoutedEventArgs e)
+    {
+        await RunUiAsync(RefreshPowerMeasCoreAsync);
+    }
+
+    private async Task RefreshPowerMeasCoreAsync()
+    {
+        var spd = RequirePower();
+        // 6 次串行查询 + 1 次状态寄存器（设备单线程）；实测每次 ~30ms，总量 <0.5s
+        var v1 = await Task.Run(() => spd.Measure('V', 1));
+        var i1 = await Task.Run(() => spd.Measure('I', 1));
+        var p1 = await Task.Run(() => spd.Measure('P', 1));
+        var v2 = await Task.Run(() => spd.Measure('V', 2));
+        var i2 = await Task.Run(() => spd.Measure('I', 2));
+        var p2 = await Task.Run(() => spd.Measure('P', 2));
+        PowerCard.PowerMeasText.Text = $"CH1 {v1}V {i1}A {p1}W   CH2 {v2}V {i2}A {p2}W";
+        PowerCard.PowerMeasText.ToolTip = PowerCard.PowerMeasText.Text;
+        // SYST:STAT? 回读：同步 CH1/CH2 输出与跟踪模式（未文档化寄存器，见 SpdController 位图注释）
+        int? stat = await Task.Run(() => spd.QueryStatus());
+        Log(stat is int s
+            ? $"电源状态同步: SYST:STAT? = 0x{s:X2}（CH1 {((s & 0x10) != 0 ? "ON" : "OFF")} / CH2 {((s & 0x20) != 0 ? "ON" : "OFF")}）"
+            : "电源状态回读: SYST:STAT? 无应答，保持界面现状");
+        SyncPowerStatusUi(stat);
+    }
+
     private async void DiscoverDg_Click(object sender, RoutedEventArgs e)
     {
         await RunUiAsync(async () =>
@@ -1024,6 +1444,24 @@ public partial class MainWindow : Window
             }
             DgResourceBox.Text = list[0];
             Log("发现 VISA 资源: " + string.Join(", ", list));
+        });
+    }
+
+    /// <summary>扫描网线接入的 DG 信号发生器（2026-12-14 用户要求：信号源加网线连接支持）。</summary>
+    private async void DiscoverDgLan_Click(object sender, RoutedEventArgs e)
+    {
+        await RunUiAsync(async () =>
+        {
+            Log("扫描网线信号发生器（169.254.0.0/16 与本机网段 :5555）…");
+            var list = await DeviceDiscovery.FindDgLanAsync(new Progress<string>(Log));
+            if (list.Count == 0)
+            {
+                Log("网线扫描未发现 DG 信号发生器（确认网线已接、信号发生器 LAN 已启用）");
+                return;
+            }
+            var hit = list[0];
+            DgResourceBox.Text = $"TCPIP::{hit.Host}::{DgController.LanPort}::SOCKET";
+            Log($"发现网线信号发生器: {hit.Idn} @ {hit.Host}（点「连信号源」连接）");
         });
     }
 
@@ -1079,7 +1517,7 @@ public partial class MainWindow : Window
                 return;
             }
             EspIpBox.Text = list[0];
-            EspInfoText.Text = "找到: " + string.Join(", ", list);
+            EspInfoText.Text = OneLine("找到: " + string.Join(", ", list), 60);
             _settings.EspHost = list[0];
             _settings.Save();
             MarkEspOnline(list[0]);
@@ -1094,7 +1532,7 @@ public partial class MainWindow : Window
             var host = EspIpBox.Text.Trim();
             var esp = new EspClient(host);
             var reply = await Task.Run(() => esp.Command("MODE ?"));
-            EspInfoText.Text = reply;
+            EspInfoText.Text = OneLine(reply);
             MarkEspOnline(host);
             Log("ESP: " + reply);
         });
@@ -1205,7 +1643,7 @@ public partial class MainWindow : Window
             _espHigh = reply.Contains("HIGH", StringComparison.OrdinalIgnoreCase);
             UpdateEspLevelUi();
             MarkEspOnline(EspIpBox.Text.Trim());
-            EspInfoText.Text = reply;
+            EspInfoText.Text = OneLine(reply);
             Log($"ESP 电平 → {reply}");
         }
         catch (Exception ex)
@@ -1229,17 +1667,45 @@ public partial class MainWindow : Window
             _espHigh = reply.TrimEnd().EndsWith("HIGH", StringComparison.OrdinalIgnoreCase);
             UpdateEspLevelUi();
             MarkEspOnline(EspIpBox.Text.Trim());
-            EspInfoText.Text = reply;
+            EspInfoText.Text = OneLine(reply);
             Log($"ESP 连按 {cmd}（{ms:G6} ms）: {reply}");
         });
     }
 
     // ---------------- 界面参数微调 ----------------
 
+    // 统一的工具窗口模态打开：Owner=主窗 + ShowDialog + 关闭后核对主窗窗口状态。
+    // 背景（用户报告）：打开波形预览、关闭后主窗口变回单列——子窗模态关闭后主窗从最大化
+    // 掉回还原态（RestoreBounds 1240×860，宽 1280 < 底部多列所需的 ~1480），
+    // 底部卡片 WrapPanel 就重排成单列。自动化探针（模态子窗代码 Close / WM_CLOSE 两种方式）
+    // 在本机未复现掉最大化，但真实用户环境发生了；这里按 Win32 模态对话框的保险修法，
+    // 关闭后把主窗放回打开前的 WindowState（不同才恢复，幂等，不影响用户手动还原）。
+    // 所有 Window.ShowDialog 调用点一律走本方法；MessageBox（非 Window）与
+    // Microsoft.Win32 文件对话框不受影响，不在此列。
+    //
+    // 兜底（用户已授权）：即使 WindowState 没变，也**无条件**重算一次页面宽度（viewport/
+    // 列组形态/采样折行）并强制 UpdateLayout——覆盖"窗口状态正常但 viewport/形态卡在窄档"
+    // 的未知路径。SyncPageWidth 的首帧保护（viewport<=0 直接 return）原样保留。
+    private bool? ShowModalOwned(Window w)
+    {
+        var stateBefore = WindowState;
+        w.Owner = this;
+        var result = w.ShowDialog();
+        if (WindowState != stateBefore)
+        {
+            WindowState = stateBefore;
+            Log($"[诊断] 模态窗口「{w.Title}」关闭后主窗窗口状态被改动，已恢复为 {stateBefore}");
+        }
+        SyncPageWidth();
+        MainScroll?.UpdateLayout();
+        Log($"[诊断] 模态窗口「{w.Title}」关闭，已执行布局复位（viewport {MainScroll?.ViewportWidth:F1}，列组形态 {_genBandState}）");
+        return result;
+    }
+
     private void OpenUiSettings_Click(object sender, RoutedEventArgs e)
     {
-        var w = new UiSettingsWindow(_uiSettings, s => ApplyUiSettings(s)) { Owner = this };
-        w.ShowDialog();
+        var w = new UiSettingsWindow(_uiSettings, s => ApplyUiSettings(s));
+        ShowModalOwned(w);
     }
 
     private void ApplyUiSettings(UiSettings s)
@@ -1313,30 +1779,50 @@ public partial class MainWindow : Window
             }
         }
 
+        double scale = NiceScaleForVpp(vpp);
+        if (followOn)
+        {
+            // 用户 12-13 条：勾了批量跟随源时，批量栏的挡位参数本身也要跟着源 Vpp 变——
+            // 这样随后点「覆盖并应用」写入的就是跟随挡位，而不是批量框里残留的旧值。
+            if (Math.Abs(BatchScale.Value - scale) > Math.Max(1e-6, scale * 0.005))
+                BatchScale.SetBaseValue(scale);
+        }
+
         if (chRows.Count > 0 || mathRows.Count > 0)
         {
-            _followApplying = true;
-            try
+            // 用户 12-13 条：1Vpp → 1.001Vpp 这类不改变选挡结果的输入，不要再整套下发一遍
+            //（MATH 挡位下发还带 1.2s 异步重设收敛，纯属白抖）。挡位不变 → 只记日志跳过。
+            bool scaleChanged = chRows.Concat(mathRows)
+                .Any(r => r.Scale == null ||
+                          Math.Abs(r.Scale.Value - scale) > Math.Max(1e-6, scale * 0.005));
+            if (!scaleChanged)
             {
-                double scale = NiceScaleForVpp(vpp);
-                foreach (var r in chRows)
-                {
-                    r.Scale.SetBaseValue(scale);
-                    await ApplyChannelCoreAsync(r.Index, r.En.IsChecked == true, ComboText(r.Bw), scale, D(r.Offset, 0),
-                        ComboText(r.Coup), ComboText(r.Probe), r.Inv.IsChecked == true);
-                }
-                // 数字通道垂直挡位同样随源幅度变化；MATH 必须走带延时的方法
-                // （OPER/SOUR 后示波器异步自动重设，等 1.2s 再写 SCAL/OFFS，否则会被覆盖）。
-                foreach (var r in mathRows)
-                {
-                    r.Scale.SetBaseValue(scale);
-                    await ApplyMathRowAsync(r);
-                }
-                Log($"跟随源：源 {vpp:G6} Vpp → 挡位 {scale:G4} V/div（CH {chRows.Count} / MATH {mathRows.Count}）");
+                Log($"跟随源：源 {vpp:G6} Vpp → 挡位 {scale:G4} V/div 不变，跳过下发");
             }
-            finally
+            else
             {
-                _followApplying = false;
+                _followApplying = true;
+                try
+                {
+                    foreach (var r in chRows)
+                    {
+                        r.Scale.SetBaseValue(scale);
+                        await ApplyChannelCoreAsync(r.Index, r.En.IsChecked == true, ComboText(r.Bw), scale, D(r.Offset, 0),
+                            ComboText(r.Coup), ComboText(r.Probe), r.Inv.IsChecked == true);
+                    }
+                    // 数字通道垂直挡位同样随源幅度变化；MATH 必须走带延时的方法
+                    // （OPER/SOUR 后示波器异步自动重设，等 1.2s 再写 SCAL/OFFS，否则会被覆盖）。
+                    foreach (var r in mathRows)
+                    {
+                        r.Scale.SetBaseValue(scale);
+                        await ApplyMathRowAsync(r);
+                    }
+                    Log($"跟随源：源 {vpp:G6} Vpp → 挡位 {scale:G4} V/div（CH {chRows.Count} / MATH {mathRows.Count}）");
+                }
+                finally
+                {
+                    _followApplying = false;
+                }
             }
         }
 
@@ -1346,8 +1832,18 @@ public partial class MainWindow : Window
             if (periods > 0)
             {
                 double seconds = periods / freq / 10.0;
-                await SetTimebaseCoreAsync(seconds);
-                Log($"时基跟随：{freq:G6} Hz, {periods} 周期 → {seconds:G6} s/div");
+                // 同一原则：时基算出来没变（或差异 <0.5%）也不重复下发
+                double curTb = double.TryParse(TimebaseBox.Text.Trim(), System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out var t) ? t : double.NaN;
+                if (!double.IsNaN(curTb) && Math.Abs(curTb - seconds) <= Math.Max(1e-9, seconds * 0.005))
+                {
+                    Log($"时基跟随：{freq:G6} Hz → {seconds:G6} s/div 不变，跳过下发");
+                }
+                else
+                {
+                    await SetTimebaseCoreAsync(seconds);
+                    Log($"时基跟随：{freq:G6} Hz, {periods} 周期 → {seconds:G6} s/div");
+                }
             }
         }
     }
@@ -1547,6 +2043,12 @@ public partial class MainWindow : Window
                 scope.Write($":MATH{n}:OFFSet " + Inv(offset));
                 streak = 1;
             }
+
+            // 2026-12-14 用户要求：MATH 参数下发时示波器会自动弹出屏幕右侧的菜单侧栏，
+            // 全部命令结束后补一枪前面板 Menu off 键（:SYST:KEY:PRES MOFF，手册键名表实测
+            // MSO5354 0A.01.03.00.01 接受、SYST:ERR? 无错）把菜单收掉。菜单开合是仪器本地
+            // UI 行为，命令写入即生效，无需额外等待；失败只影响屏幕观感，不影响参数功能。
+            try { scope.Write(":SYST:KEY:PRES MOFF"); } catch { /* 收尾动作，吞异常 */ }
             return streak >= 2;
         });
     }
@@ -1819,6 +2321,14 @@ public partial class MainWindow : Window
         double viewport = MainScroll.ViewportWidth;
         if (viewport <= 0 || double.IsNaN(viewport)) return;   // 还没完成首次布局
 
+        // [诊断插桩]（用户报告：关闭波形预览后主窗变单列）：viewport 变化超过 1 DIP 才记，
+        // 防卡片 SizeChanged 风暴刷屏。用户复现时按时间戳对链条：掉最大化 → viewport 变窄 → 形态降档。
+        if (Math.Abs(viewport - _lastLoggedViewport) > 1)
+        {
+            _lastLoggedViewport = viewport;
+            Log($"[诊断] viewport = {viewport:F1}（PageGrid {PageGrid.Width:F1}）");
+        }
+
         // B3.1：取消左右两栏后，页面下限就是"最宽的那张卡"。
         // 通道卡两轮收缩：936 → 712（表头化）→ 624（列宽 = 控件宽 + 8 + 控件居中，外框 640）。
         // 1280 视口（1232）永远装得下，绝不会出现横向滚动条。
@@ -1836,6 +2346,21 @@ public partial class MainWindow : Window
 
         // B4-4：通道卡右侧列组按视口在三种形态间切换（详见 SyncGenBand）。
         SyncGenBand(viewport, widestCard);
+
+        // [诊断]（用户报告"关闭波形预览后变单列"）：行需求 = 左列+右列实际宽，
+        // 与 PageGrid.Width 比较，谁把行撑爆一目了然。变化 >0.5 DIP 才记，防刷屏。
+        double rowNeed = (LeftCol?.ActualWidth ?? 0) + (RightCol?.ActualWidth ?? 0);
+        if (Math.Abs(rowNeed - _lastRowNeed) > 0.5)
+        {
+            _lastRowNeed = rowNeed;
+            DiagLog($"viewport={viewport:F1} page={PageGrid.Width:F1}/{PageGrid.ActualWidth:F1} " +
+                    $"left={LeftCol?.ActualWidth:F1} right={RightCol?.ActualWidth:F1} rowNeed={rowNeed:F1} " +
+                    $"wrap={RightCol is { ActualWidth: > 0 } && rowNeed > PageGrid.Width + 0.5} | " +
+                    $"ch={Footprint(ChannelCard):F1} tb={Footprint(TimebaseCard):F1} acq={Footprint(AcqCard):F1} " +
+                    $"gen={Footprint(GeneratorCard):F1} meas={Footprint(MeasureCard):F1} log={Footprint(LogCard):F1} " +
+                    $"selfcal={Footprint(SelfCalCard):F1} remote={Footprint(RemoteCard):F1} preset={Footprint(PresetCard):F1} " +
+                    $"cursor={Footprint(CursorCard):F1}");
+        }
 
         // B4-2：采样卡"窄空间自动折行"（阈值随列宽变化重核）。
         // 装箱实测（单位 DIP，均含 2U 间距）：通道卡 640 + 时基卡 264 = 904
@@ -1871,6 +2396,17 @@ public partial class MainWindow : Window
     /// 列组保持 XAML 的 ∞ → 时基/采样/发生器排成一长条换到通道卡下方（实测 1471 冷启动复现）。
     /// </remarks>
     private int _genBandState = -1;
+
+    /// <summary>[诊断插桩] 上次写进日志的 viewport，变化超过 1 DIP 才再记一条（防刷屏）。</summary>
+    private double _lastLoggedViewport;
+
+    // [诊断] 布局指标写文件（Log 卡会被换行挤走，文件更可靠）；临时排障用，随根因修复一起撤
+    private double _lastRowNeed;
+    private static void DiagLog(string msg)
+    {
+        try { File.AppendAllText(Path.Combine(Path.GetTempPath(), "swb_diag.log"),
+            $"{DateTime.Now:HH:mm:ss.fff}  {msg}\n"); } catch { /* 诊断失败不影响主流程 */ }
+    }
 
     /// <summary>
     /// 通道卡右侧列组按视口在三种形态间切换。
@@ -1953,6 +2489,10 @@ public partial class MainWindow : Window
         // 即使形态没变、卡片宽也可能变（首帧 392 → 定宽后 424，或用户切单位导致卡片变宽），
         // 短路会让列组一直停在旧宽度上（冷启动实测：列组 688 而不是 720，发生器换错行）。
         // 下面按"值变了才写"收敛，重复调用是无副作用的。
+        // [诊断插桩]（用户报告：关闭波形预览后主窗变单列）：形态降档到 0 就是"变单列"的直接信号，
+        // 记录旧形态 → 新形态 + 当时的 viewport 与两个阈值（首帧 _genBandState=-1 不记）。
+        if (target != _genBandState && _genBandState >= 0)
+            Log($"[诊断] 列组形态 {_genBandState} → {target}（viewport {viewport:F1}，阈值1 {threshold1:F1} / 阈值2 {threshold2:F1}）");
         _genBandState = target;
 
         // 内层：形态 2 竖排（采样折到下方），形态 1 并排。
@@ -2376,6 +2916,18 @@ public partial class MainWindow : Window
             ComboText(TrigSourceBox), ComboText(TrigEdgeBox), D(TrigLevelBox, 0)));
     }
 
+    // 「隐藏菜单」：模拟前面板 Menu off 键。MSO5000 无独立的 :MENU ON/OFF 命令，
+    // 只有 :SYSTem:KEY:PRESs MOFF，且是 toggle（按一次隐藏右侧菜单，再按恢复）。
+    private async void MenuOff_Click(object sender, RoutedEventArgs e)
+    {
+        await RunUiAsync(async () =>
+        {
+            var scope = RequireScope();
+            await Task.Run(() => scope.Write(":SYSTem:KEY:PRESs MOFF"));
+            Log("已发送 Menu off（切换屏幕右侧菜单显示；MOFF 为切换动作，连发两次会还原）");
+        });
+    }
+
     private async Task ApplyTriggerCoreAsync(string source, string edge, double level)
     {
         var scope = RequireScope();
@@ -2398,8 +2950,10 @@ public partial class MainWindow : Window
     {
         await RunUiAsync(async () =>
         {
-            // 用界面所选的触发源，不再写死 CH4。
-            var status = await ArmSingleCoreAsync(ComboText(TrigSourceBox), ComboText(TrigEdgeBox), D(TrigLevelBox, 0));
+            // [12-13 用户要求] SINGLE 用第二行（单次/复位专用）的通道/边沿/电平，
+            // 不再取第一行常规触发，也不再有"默认回退"。
+            var status = await ArmSingleCoreAsync(
+                ComboText(TrigSingleSourceBox), ComboText(TrigSingleEdgeBox), D(TrigSingleLevelBox, 0));
             TriggerStatusText.Text = status == "WAIT"
                 ? "已布防 WAIT，等待触发"
                 : $"单次已完成（{status}）；若信号持续存在会立刻触发并 STOP";
@@ -2434,18 +2988,35 @@ public partial class MainWindow : Window
         if (RunStopHint != null) RunStopHint.Text = "当前：" + (string.IsNullOrWhiteSpace(status) ? "—" : status);
     }
 
+    /// <summary>
+    /// 估算当前时基下一帧的扫屏时间（≈14 格 × s/div）。
+    /// 12-13 用户指正：RUN→WAIT 不是一瞬间的事——慢时基/慢触发（如 0.1Hz + 2s/div，一帧 ≈28s）下
+    /// 示波器要等当前帧扫完才重新布防，所有跟单次布防相关的等待都必须按时基伸缩，不能用固定秒数。
+    /// </summary>
+    private double TimebaseFrameSeconds()
+    {
+        double tb = 0;
+        double.TryParse(TimebaseBox.Text.Trim(), System.Globalization.NumberStyles.Float,
+            System.Globalization.CultureInfo.InvariantCulture, out tb);
+        if (tb <= 0) tb = 0.001;   // 读不到时按 1ms/div 兜底，退化为原来的短等待
+        return tb * 14;
+    }
+
     private async Task<string> ArmSingleCoreAsync(string source, string edge, double level)
     {
         var scope = RequireScope();
         await ApplyTriggerCoreAsync(source, edge, level);
         await Task.Run(() => scope.Write(":SINGle"));
         var status = "";
-        var end = DateTime.UtcNow.AddSeconds(10);
+        // 布防超时 = 10s 基础 + 2 倍帧时间：0.1Hz/2s/div 下 ≈66s，覆盖"等当前帧扫完才进 WAIT"的情形；
+        // 快时基下仍退化为 ~10s，行为与原来一致。
+        var frame = TimebaseFrameSeconds();
+        var end = DateTime.UtcNow.AddSeconds(Math.Max(10, 10 + 2 * frame));
         while (DateTime.UtcNow < end)
         {
             status = await Task.Run(() => scope.Query(":TRIG:STAT?"));
             // WAIT=已布防等待触发；TD/STOP=布防后信号立刻满足条件，单次已完成。
-            // 提前返回，避免信号持续存在时白等 10 秒后被误判为失败。
+            // 提前返回，避免信号持续存在时白等后被误判为失败。
             if (status is "WAIT" or "TD" or "STOP")
                 return status;
             await Task.Delay(150);
@@ -2460,6 +3031,11 @@ public partial class MainWindow : Window
             Log("自校正运行中，暂不启动 SINGLE 监视");
             return;
         }
+        // [12-13] 在 UI 线程先取好"常规触发"配置快照（watcher 后台线程不能碰控件），
+        // 单次完成后恢复第一行常规触发用
+        _normalTrigSrc = ComboText(TrigSourceBox);
+        _normalTrigEdge = ComboText(TrigEdgeBox);
+        _normalTrigLevel = D(TrigLevelBox, 0);
         _singleWatchCts?.Cancel();
         _singleWatchCts = new CancellationTokenSource();
         var token = _singleWatchCts.Token;
@@ -2473,13 +3049,16 @@ public partial class MainWindow : Window
                     var status = _scope?.Query(":TRIG:STAT?") ?? "";
                     if (status == "STOP")
                     {
-                        _scope?.Write(":TRIG:EDGE:SOUR CHAN3");
+                        // [12-13 用户要求] 单次完成后恢复第一行"常规触发"配置，不再写死 CH3。
+                        // normalXxx 在启动 watcher 前已于 UI 线程取好（后台线程不能碰控件）。
+                        _scope?.Write(":TRIG:EDGE:SOUR " + ChanName(_normalTrigSrc));
+                        _scope?.Write(":TRIG:EDGE:SLOPE " + (_normalTrigEdge == "NEG" ? "NEGative" : "POSitive"));
+                        _scope?.Write(":TRIG:EDGE:LEV " + Inv(_normalTrigLevel));
                         await Dispatcher.InvokeAsync(() =>
                         {
-                            SetComboText(TrigSourceBox, "CH3");
-                            TriggerStatusText.Text = "已 STOP，触发源已恢复 CH3";
+                            TriggerStatusText.Text = $"已 STOP，触发源恢复常规（{_normalTrigSrc}）";
                         });
-                        Log("单次采集 STOP，触发源恢复 CH3");
+                        Log("单次采集 STOP，触发源恢复常规: " + _normalTrigSrc);
                         return;
                     }
                 }
@@ -2499,30 +3078,45 @@ public partial class MainWindow : Window
         {
             // ESP 端一次 P 命令就完成「翻转-保持-翻回」一个脉冲，不需要外部循环。
             var pulseCmd = BuildEspPulseCommand(out var pulseMs);
-            var status = await ArmSingleCoreAsync("CH4", ComboText(TrigEdgeBox), D(TrigLevelBox, 0));
+            // [12-13 用户要求] 触发参数取第二行（单次/复位专用），不再自动放置、不再取第一行
+            var singleSrc = ComboText(TrigSingleSourceBox);
+            var singleEdge = ComboText(TrigSingleEdgeBox);
+            var singleLevel = D(TrigSingleLevelBox, 0);
+            await EnsureRechargedAsync(singleSrc);
+            var status = await ArmSingleCoreAsync(singleSrc, singleEdge, singleLevel);
             if (status != "WAIT")
+            {
+                // 12-13 用户指正：超时后的提示要分状态说——
+                //   还在 RUN = 布防等待没结束（慢时基要等当前帧扫完，超时已按时基伸缩），不是 CH4 的锅；
+                //   TD/STOP = 布防后信号立刻过阈、单次瞬间完成，复位脉冲没被等住 —— 这才是过阈。
+                if (status is "TD" or "STOP")
+                    throw new InvalidOperationException(
+                        $"单次布防后立即完成（{status}）。触发源 {singleSrc} 上已有信号越过触发电平（{singleEdge} {singleLevel:G3} V），" +
+                        "请把第二行电平调到保持线基线之外后重试。");
                 throw new InvalidOperationException(
-                    $"单次未进入 WAIT（当前 {status}）。触发源 CH4 上已有信号越过触发电平，" +
-                    "请先把触发电平调到信号基线之外，或断开 CH4 后再连按复位捕获。");
+                    $"单次未进入 WAIT（当前 {status}，已按时基等待约 {TimebaseFrameSeconds() * 2 + 10:G3} 秒）。" +
+                    "慢时基下示波器要等当前帧扫完才重新布防；若远超一帧时间仍未 WAIT，" +
+                    "请检查触发源设置或示波器状态。");
+            }
             TriggerStatusText.Text = "WAIT，开始发送复位脉冲";
-            var esp = new EspClient(EspIpBox.Text.Trim());
-            var reply = await Task.Run(() => esp.Command(pulseCmd, waitForPulse: true));
+            var reply = await EspCommandWithRediscoveryAsync(e => e.Command(pulseCmd, waitForPulse: true));
             _espHigh = reply.TrimEnd().EndsWith("HIGH", StringComparison.OrdinalIgnoreCase);
             UpdateEspLevelUi();
-            EspInfoText.Text = reply;
+            EspInfoText.Text = OneLine(reply);
             Log($"复位脉冲 {pulseCmd}（{pulseMs:G6} ms）: {reply}");
-            var end = DateTime.UtcNow.AddSeconds(15);
+            // 触发点到帧尾还有半个屏要扫（触发点默认居中 → ≈0.5~1 帧），0.1Hz/2s/div 下 15 秒不够
+            var stopEnd = DateTime.UtcNow.AddSeconds(Math.Max(15, TimebaseFrameSeconds() + 8));
             string final = "";
-            while (DateTime.UtcNow < end)
+            while (DateTime.UtcNow < stopEnd)
             {
                 final = await Task.Run(() => RequireScope().Query(":TRIG:STAT?"));
                 if (final == "STOP") break;
                 await Task.Delay(200);
             }
-            await Task.Run(() => RequireScope().Write(":TRIG:EDGE:SOUR CHAN3"));
-            SetComboText(TrigSourceBox, "CH3");
-            TriggerStatusText.Text = $"捕获结束: {final}，源已恢复 CH3";
-            Log($"复位捕获完成: {final}，源恢复 CH3");
+            // [12-13 用户要求] 捕获结束恢复第一行"常规触发"配置，不再写死 CH3
+            await ApplyTriggerCoreAsync(ComboText(TrigSourceBox), ComboText(TrigEdgeBox), D(TrigLevelBox, 0));
+            TriggerStatusText.Text = $"捕获结束: {final}，已恢复常规触发";
+            Log($"复位捕获完成: {final}，恢复常规触发");
             if (AutoSaveResetCheck.IsChecked == true)
             {
                 var prefix = BuildPrefix();
@@ -2537,6 +3131,80 @@ public partial class MainWindow : Window
     // 联动只改数值、保留目标框当前单位，避免两边单位来回跳导致读数和下发对不上。
     private static void LinkSet(NumberUnitBox box, double baseValue)
         => box.SetBaseValue(baseValue, silent: true, preferredUnit: box.Unit);
+
+    /// <summary>
+    /// ESP 回复压成单行并截断（用户 12-13 条：点「自动捕获复位」后布局塌单列）。
+    /// EspInfoText 虽有 MaxWidth 兜底，但多行/超长回复在测量层面仍会抬高行高/试探全宽；
+    /// 写入前先压平空白、截到 max 字符，从源头保证不撑卡。
+    /// </summary>
+    // ---------------- 复位捕获（连按修复 2026-12-13） ----------------
+
+    /// <summary>
+    /// 复位捕获布防前的准备：确保 RUN 态 + 等 CH4 保持线回充。
+    /// [12-13 用户要求] 触发参数不再自动放置——直接用第二行（单次/复位专用）的显式通道/边沿/电平。
+    /// 回充等待保留：复位后保持线跌到 0 V，没回充就没有可抓的下降沿，连按太快会在回充完成后再布防。
+    /// </summary>
+    private async Task EnsureRechargedAsync(string source)
+    {
+        var scope = RequireScope();
+        var chan = ChanName(source);
+        // 基线必须在 RUN 态量（STOP 时屏幕是旧帧，VAVG 是过期值）
+        var st = await Task.Run(() => scope.Query(":TRIG:STAT?"));
+        if (st == "STOP")
+            await Task.Run(() => scope.Write(":RUN"));
+        var end = DateTime.UtcNow.AddSeconds(12);
+        double baseline = 0;
+        while (DateTime.UtcNow < end)
+        {
+            var v = await Task.Run(() => scope.Query($":MEASure:ITEM? VAVG,{chan}"));
+            if (double.TryParse(v, System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out baseline) && baseline > 0.1)
+                return;
+            await Task.Delay(500);
+        }
+        throw new InvalidOperationException(
+            $"{source} 保持线未回充（当前 {baseline:G3} V）：连按太快或信号源没在输出，等回充后再按复位捕获。");
+    }
+
+    /// <summary>
+    /// 带 IP 漂移自愈的 ESP 命令执行：连接失败时自动重扫热点网段，更新 IP 后重试一次。
+    /// </summary>
+    /// <remarks>
+    /// 12-13 用户报告"ESP 明明连着却总出错"：ESP 的 IP 由 Windows ICS 的 DHCP 分配，
+    /// ESP 重启/掉线重连后会拿到新地址（实测 .129 → .13），而 App 没有在线心跳，
+    /// 界面看不出来，连按只会在 5 秒连接超时后报错。这里把"重扫 → 更新 → 重试"做进默认路径。
+    /// </remarks>
+    private async Task<string> EspCommandWithRediscoveryAsync(Func<EspClient, string> send)
+    {
+        var host = EspIpBox.Text.Trim();
+        try
+        {
+            return await Task.Run(() => send(new EspClient(host)));
+        }
+        catch (Exception ex) when (ex is TimeoutException || ex is System.Net.Sockets.SocketException || ex is IOException)
+        {
+            Log($"ESP {host} 不可达（{OneLine(ex.Message, 60)}），自动重扫热点网段…");
+            var list = await Task.Run(() => DeviceDiscovery.FindEspAsync(null));
+            if (list.Count == 0)
+                throw new InvalidOperationException(
+                    $"ESP 重扫失败：热点网段 192.168.137.x 里没有 8080 端口的设备，原地址 {host} 也连不上。请检查 ESP 供电和热点。");
+            EspIpBox.Text = list[0];
+            _settings.EspHost = list[0];
+            _settings.Save();
+            MarkEspOnline(list[0]);
+            Log($"ESP IP 已漂移 → 自动更新为 {list[0]}，重试…");
+            return await Task.Run(() => send(new EspClient(list[0])));
+        }
+    }
+
+    private static string OneLine(string? s, int max = 80)
+    {
+        if (string.IsNullOrEmpty(s)) return "";
+        var t = s.Replace("\r", " ").Replace("\n", " ").Replace('\t', ' ');
+        while (t.Contains("  ")) t = t.Replace("  ", " ");
+        t = t.Trim();
+        return t.Length <= max ? t : t.Substring(0, max) + "…";
+    }
 
     /// <summary>
     /// B2：偏置的允许范围 = ±(5 − Vpp/2)。Vpp 变大 → 偏置上限自动收窄（越界会被 NumberUnitBox 夹住并标红）。
@@ -2751,7 +3419,12 @@ public partial class MainWindow : Window
     /// 命令序列由纯函数 <see cref="DgCommandBuilder.BuildApplyCommands"/> 决定（可离线断言），
     /// 这里只负责取界面值 + 逐条写仪器 + 回读刷新。灰掉的字段传 null，不会出现在命令列表里。
     /// </remarks>
-    private async void ApplyGenerator_Click(object sender, RoutedEventArgs e)
+    /// <summary>
+    /// 信号源「应用」核心（「应用」按钮与「开启输出」共用；2026-12-14 用户要求：
+    /// 没开输出时调好的参数，点「开启输出」要直接按新参数输出——开输出前先走一遍应用）。
+    /// 组装失败/下发失败返回 false，错误只进日志 + 状态 chip，不弹模态框（既有口径）。
+    /// </summary>
+    private async Task<bool> ApplyGeneratorCoreAsync()
     {
         var shape = GenShapeKey();
         IReadOnlyList<string> cmds;
@@ -2768,10 +3441,10 @@ public partial class MainWindow : Window
             // 组装阶段就失败（波形未知 / 频率≤0 / 幅度缺失）：不碰仪器，直接报出来。
             Log($"信号源应用失败: {ex.Message}");
             GenStatusText.Text = "失败: " + ex.Message;
-            return;
+            return false;
         }
 
-        await RunGenUiAsync(async () =>
+        try
         {
             // ESP 跟随源增强：勾选后每次应用，若频率相对上次成功应用发生了变化
             //（首次无基线也算），先触发 1 ms 复位脉冲（P 1000 1：翻转-保持-翻回，结束后自动恢复常态），
@@ -2816,8 +3489,18 @@ public partial class MainWindow : Window
             await ReadDgWaveCoreAsync();
             Log($"信号源已应用（{shape}）：{string.Join(" | ", cmds)}");
             await ApplyFollowAsync();
-        }, "应用");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Log("信号源应用失败: " + ex.Message);
+            if (GenStatusText != null) GenStatusText.Text = "失败: " + ex.Message;
+            return false;
+        }
     }
+
+    private async void ApplyGenerator_Click(object sender, RoutedEventArgs e)
+        => await ApplyGeneratorCoreAsync();
 
     /// <summary>「读取」：回读波形 + 该波形下有效的参数，并回填界面（离线只报错不崩）。</summary>
     private async void ReadDgWave_Click(object sender, RoutedEventArgs e)
@@ -2885,9 +3568,20 @@ public partial class MainWindow : Window
         // 与「应用」「读取」同一套离线口径：失败只进日志 + chip，不弹模态框（连点不会叠一堆对话框）。
         await RunGenUiAsync(async () =>
         {
+            if (turnOn)
+            {
+                // 2026-12-14 用户要求：没开输出时调好的参数，点「开启输出」直接按新参数输出——
+                // 先走一遍与「应用」完全相同的下发流程（含 ESP 跟随源），失败则不打开输出。
+                bool applied = await ApplyGeneratorCoreAsync();
+                if (!applied)
+                {
+                    Log("信号源参数未生效，已取消本次开启输出");
+                    return;
+                }
+            }
             await Task.Run(() => RequireDg().SetOutput(turnOn));
             await ReadDgStatusCoreAsync();
-            Log("信号源输出 " + (turnOn ? "ON" : "OFF"));
+            Log("信号源输出 " + (turnOn ? "ON（已先应用当前参数）" : "OFF"));
         }, "输出切换");
     }
 
@@ -2895,10 +3589,20 @@ public partial class MainWindow : Window
 
     private void RefreshPresetCombo(string? select = null)
     {
-        var keep = select ?? ComboText(PresetSelectBox);
+        // 匹配键用 Tag（方案真名）而不是显示文本——默认方案在显示文本后追加 ★ 徽标，
+        // 直接比 Content 会因为徽标变化丢选中状态。
+        var keep = select ?? (PresetSelectBox.SelectedItem is ComboBoxItem prev ? prev.Tag?.ToString() : "");
         PresetSelectBox.Items.Clear();
         foreach (var p in _presets)
-            PresetSelectBox.Items.Add(new ComboBoxItem { Content = p.Name });
+        {
+            bool isDefault = string.Equals(_settings.DefaultPreset, p.Name, StringComparison.Ordinal);
+            PresetSelectBox.Items.Add(new ComboBoxItem
+            {
+                Content = isDefault ? p.Name + "  ★默认" : p.Name,
+                Tag = p.Name,
+                ToolTip = isDefault ? "默认方案：开软件后自动应用" : null
+            });
+        }
         // 徽标只显示数字（单位「套」放在 ToolTip）：这张卡的宽度驱动者是卡头，
         // 详见 Controls/Cards/PresetCard.xaml 卡头注释。
         PresetCountText.Text = _presets.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -2907,7 +3611,7 @@ public partial class MainWindow : Window
         {
             foreach (ComboBoxItem it in PresetSelectBox.Items)
             {
-                if (string.Equals(it.Content?.ToString(), keep, StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(it.Tag?.ToString(), keep, StringComparison.OrdinalIgnoreCase))
                 {
                     PresetSelectBox.SelectedItem = it;
                     break;
@@ -2977,6 +3681,18 @@ public partial class MainWindow : Window
         p.DgVpp = D(GenVppBox, 1);
         p.DgOffset = D(GenOffsetBox, 0);
 
+        // 电源（2026-12-14 用户要求纳入方案组；输出开关不入方案）
+        PowerCard.PowerV1Box.Commit();
+        PowerCard.PowerI1Box.Commit();
+        PowerCard.PowerV2Box.Commit();
+        PowerCard.PowerI2Box.Commit();
+        p.HasPower = true;
+        p.PowerTrack = Math.Clamp(_powerTrack, 0, 2);
+        p.PowerV1 = PowerCard.PowerV1Box.BaseValue();
+        p.PowerI1 = PowerCard.PowerI1Box.BaseValue();
+        p.PowerV2 = PowerCard.PowerV2Box.BaseValue();
+        p.PowerI2 = PowerCard.PowerI2Box.BaseValue();
+
         // 界面只有单项测量，测量项沿用已选方案（如无则为空）。
         var sel = SelectedPreset();
         if (sel != null) p.Measures = CloneMeasures(sel.Measures);
@@ -3006,11 +3722,12 @@ public partial class MainWindow : Window
     private void NewPreset_Click(object sender, RoutedEventArgs e)
     {
         var p = CaptureCurrentAsPreset(UniquePresetName("方案"));
-        var dlg = new PresetEditorWindow(p) { Owner = this };
-        if (dlg.ShowDialog() == true && dlg.Result != null)
+        var dlg = new PresetEditorWindow(p);
+        if (ShowModalOwned(dlg) == true && dlg.Result != null)
         {
             _presets.Add(dlg.Result);
             PresetStore.Save(_presets);
+            ApplyDefaultPresetFlag(dlg.Result.Name, dlg.IsDefaultSelected);
             RefreshPresetCombo(dlg.Result.Name);
             Log($"新建方案组「{dlg.Result.Name}」（测量项 {dlg.Result.Measures.Count} 个）");
         }
@@ -3038,13 +3755,33 @@ public partial class MainWindow : Window
     {
         var sel = SelectedPreset();
         if (sel == null) { MessageBox.Show(this, "请先选择一套方案。"); return; }
-        var dlg = new PresetEditorWindow(sel.Clone()) { Owner = this };
-        if (dlg.ShowDialog() == true && dlg.Result != null)
+        var dlg = new PresetEditorWindow(sel.Clone());
+        if (ShowModalOwned(dlg) == true && dlg.Result != null)
         {
             _presets[_presets.IndexOf(sel)] = dlg.Result;
             PresetStore.Save(_presets);
+            ApplyDefaultPresetFlag(dlg.Result.Name, dlg.IsDefaultSelected);
             RefreshPresetCombo(dlg.Result.Name);
             Log($"已编辑方案「{dlg.Result.Name}」");
+        }
+    }
+
+    /// <summary>
+    /// 默认方案标记落盘（2026-12-14 用户要求）：勾选 → 写入 AppSettings.DefaultPreset；
+    /// 取消勾选且该方案正是当前默认 → 清空。名字变化时按新名对齐。
+    /// </summary>
+    private void ApplyDefaultPresetFlag(string presetName, bool isDefault)
+    {
+        if (isDefault)
+        {
+            _settings.DefaultPreset = presetName;
+            _settings.Save();
+            Log($"已设「{presetName}」为默认方案：开软件后自动应用");
+        }
+        else if (string.Equals(_settings.DefaultPreset, presetName, StringComparison.Ordinal))
+        {
+            _settings.DefaultPreset = "";
+            _settings.Save();
         }
     }
 
@@ -3066,6 +3803,35 @@ public partial class MainWindow : Window
         var sel = SelectedPreset();
         if (sel == null) { MessageBox.Show(this, "请先选择一套方案。"); return; }
         await RunUiAsync(async () => await ApplyPresetCoreAsync(sel), $"方案「{sel.Name}」已应用");
+    }
+
+    /// <summary>
+    /// 自动应用默认方案（2026-12-14 用户要求："增加一个默认选项，可以设置某一个方案为
+    /// 默认开软件后的测量方案"）。两个触发时机：① 启动时（仪器可能未连接，失败只提示）；
+    /// ② 手动「自动连接」完成后（仪器刚就绪）。未设置默认方案时静默返回。
+    /// </summary>
+    private async Task ApplyDefaultPresetAfterStartupAsync()
+    {
+        var name = _settings.DefaultPreset;
+        if (string.IsNullOrWhiteSpace(name)) return;
+        PresetProfile? p = null;
+        foreach (var x in _presets)
+            if (string.Equals(x.Name, name, StringComparison.Ordinal)) { p = x; break; }
+        if (p == null)
+        {
+            Log($"默认方案「{name}」已不存在，自动应用跳过");
+            return;
+        }
+        try
+        {
+            Log($"自动应用默认方案「{name}」…");
+            await ApplyPresetCoreAsync(p);
+            Log($"默认方案「{name}」应用完成");
+        }
+        catch (Exception ex)
+        {
+            Log($"默认方案「{name}」自动应用失败: {ex.Message}（仪器未就绪；可先点「自动连接」再手动应用）");
+        }
     }
 
     private async Task ApplyPresetCoreAsync(PresetProfile p)
@@ -3128,6 +3894,41 @@ public partial class MainWindow : Window
             await ReadDgStatusCoreAsync();
             await ApplyFollowAsync();
         }
+        // 电源（2026-12-14 纳入方案组）：仅设模式与电压/电流。模式不变时不碰输出开关；
+        // 模式变化时设备联动（串联/并联），带输出切换不安全——先关两路输出并提示用户手动开。
+        if (p.HasPower && _spd?.IsConnected == true)
+        {
+            int track = Math.Clamp(p.PowerTrack, 0, 2);
+            bool trackChanged = track != _powerTrack;
+            _powerTrack = track;   // 先同步字段，SelectionChanged 事件看到 want==_powerTrack 会直接返回（不走关输出路径）
+            PowerCard.PowerTrackBox.SelectedIndex = track;
+            ApplyPowerTrackLimits(track);
+            PowerCard.PowerV1Box.SetBaseValue(p.PowerV1);
+            PowerCard.PowerI1Box.SetBaseValue(p.PowerI1);
+            PowerCard.PowerV2Box.SetBaseValue(p.PowerV2);
+            PowerCard.PowerI2Box.SetBaseValue(p.PowerI2);
+            var spd = _spd;
+            await Task.Run(() =>
+            {
+                if (trackChanged)
+                {
+                    // 切模式前先关两路输出（与面板切换路径同一防线），结束后提示用户手动开
+                    spd!.SetOutput(1, false);
+                    spd!.SetOutput(2, false);
+                    spd!.SetTrack(track);
+                }
+                spd!.SetVoltage(1, p.PowerV1);
+                spd!.SetCurrent(1, p.PowerI1);
+                if (track == 0)
+                {
+                    spd!.SetVoltage(2, p.PowerV2);
+                    spd!.SetCurrent(2, p.PowerI2);
+                }
+            });
+            var trackName = track == 0 ? "分开" : track == 1 ? "串联" : "并联";
+            Log($"电源已按方案设置: {trackName}、CH1 {p.PowerV1:0.###}V/{p.PowerI1:0.###}A、CH2 {p.PowerV2:0.###}V/{p.PowerI2:0.###}A" +
+                (trackChanged ? "（模式已切换，两路输出已关闭，请手动开启）" : "（输出开关保持不变）"));
+        }
         // 测量项（≤10）
         await ApplyPresetMeasuresAsync(p);
         UpdatePrefix();
@@ -3137,7 +3938,10 @@ public partial class MainWindow : Window
     {
         var scope = RequireScope();
         await Task.Run(() => scope.Write(":MEAS:CLEar ALL"));
-        // 与界面顺序一致：仪器槽位从右往左，倒着写才能让屏幕左→右等于界面 上→下。
+        // 12-13 实证（远程截图 ordercheck_fwd.bmp + measure-presets.json 对位）：正序写时
+        // 屏幕从左到右 = 界面顺序的**严格倒序** —— 本机测量槽位从右往左填，先写的 ITEM1 落屏幕最右。
+        // 所以必须**倒序写**：界面最后一格最先写 → 屏幕左→右 = 界面上→下。（与手册"ITEM 按
+        // 打开顺序分配"+ 12-11 实测记录一致；12-13 上午曾误改正序，已回滚。）
         int n = 0;
         for (int i = p.Measures.Count - 1; i >= 0 && n < 10; i--)
         {
@@ -3165,16 +3969,41 @@ public partial class MainWindow : Window
 
     private void BrowseSaveDir_Click(object sender, RoutedEventArgs e)
     {
+        // 12-13：脚本/远程通道写入的目录是正斜杠（C:/Users/...），Path/File API 全都接受，
+        // 但 OpenFolderDialog 走 shell 的 GetShellItemForPath 不认 → 弹
+        // "Value does not fall within the expected range"。这里先规范化，再兜底：
+        // 规范化失败就不设 InitialDirectory（对话框开在默认位置），绝不让浏览按钮崩。
+        var initial = NormalizeDirPath(SaveDirBox.Text);
         var dialog = new Microsoft.Win32.OpenFolderDialog
         {
-            InitialDirectory = SaveDirBox.Text,
             Title = "选择波形保存目录"
         };
+        if (!string.IsNullOrEmpty(initial))
+        {
+            try { dialog.InitialDirectory = initial; }
+            catch (Exception ex) { Log("初始目录无效（" + initial + "）: " + ex.Message); }
+        }
         if (dialog.ShowDialog(this) == true)
         {
             SaveDirBox.Text = dialog.FolderName;
             _settings.SaveDirectory = dialog.FolderName;
             _settings.Save();
+        }
+    }
+
+    /// <summary>目录路径规范化：正斜杠 → 反斜杠 + GetFullPath；无效/异常返回空串。</summary>
+    private static string NormalizeDirPath(string? p)
+    {
+        if (string.IsNullOrWhiteSpace(p)) return "";
+        try
+        {
+            var t = p.Trim().Replace('/', '\\');
+            if (t.EndsWith('\\')) t = t[..^1];
+            return System.IO.Path.GetFullPath(t);
+        }
+        catch
+        {
+            return "";
         }
     }
 
@@ -3204,6 +4033,23 @@ public partial class MainWindow : Window
         foreach (var c in Path.GetInvalidFileNameChars())
             name = name.Replace(c, '_');
         return name.Length > 180 ? name[..180] : name;
+    }
+
+    /// <summary>
+    /// [12-13 用户要求] 保存前自动刷新时间戳：前缀以自动生成的 "yyyyMMdd_HHmmss_" 开头时，
+    /// 把开头的 15 位时间戳替换为当前时刻——连按保存不会互相撞名，也不用先点「刷新名」。
+    /// 用户手工改过的自定义前缀（非自动时间戳开头）保持原样，绝不覆盖（脚本用的固定名如 "cal" 不受影响）。
+    /// </summary>
+    private static string RefreshPrefixTimestamp(string prefix)
+    {
+        if (prefix.Length >= 16 && prefix[8] == '_' && prefix[15] == '_'
+            && DateTime.TryParseExact(prefix[..15], "yyyyMMdd_HHmmss",
+                System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.None, out _))
+        {
+            return DateTime.Now.ToString("yyyyMMdd_HHmmss", System.Globalization.CultureInfo.InvariantCulture) + prefix[15..];
+        }
+        return prefix;
     }
 
     private void UpdatePrefix()
@@ -3236,7 +4082,9 @@ public partial class MainWindow : Window
     {
         var directory = string.IsNullOrWhiteSpace(SaveDirBox.Text) ? _settings.SaveDirectory : SaveDirBox.Text.Trim();
         Directory.CreateDirectory(directory);
-        var suggested = string.IsNullOrWhiteSpace(SavePrefixBox.Text) ? BuildPrefix() : SavePrefixBox.Text.Trim();
+        var suggested = string.IsNullOrWhiteSpace(SavePrefixBox.Text)
+            ? BuildPrefix()
+            : RefreshPrefixTimestamp(SavePrefixBox.Text.Trim());   // [12-13] 对话框里就显示刷新后的时间戳
         var dialog = new Microsoft.Win32.SaveFileDialog
         {
             InitialDirectory = directory,
@@ -3255,16 +4103,34 @@ public partial class MainWindow : Window
     private async Task SaveToPrefixCoreAsync(string prefix, bool withWaveform)
     {
         var scope = RequireScope();
-        var directory = string.IsNullOrWhiteSpace(SaveDirBox.Text) ? _settings.SaveDirectory : SaveDirBox.Text.Trim();
+        // [12-13 用户要求] 保存前自动刷新时间戳：自动时间戳开头的前缀换成当前时刻并回写输入框；
+        // 自定义前缀原样保存。统一放在入口处，UI 按钮 / 远端脚本 / 复位捕获自动保存全部覆盖。
+        prefix = RefreshPrefixTimestamp(prefix);
+        SavePrefixBox.Text = Path.GetFileName(prefix);
+        // 目录统一规范化（12-13：脚本/远程传正斜杠路径，shell 对话框与部分 API 不认）
+        var directory = NormalizeDirPath(string.IsNullOrWhiteSpace(SaveDirBox.Text) ? _settings.SaveDirectory : SaveDirBox.Text);
+        if (string.IsNullOrEmpty(directory))
+            directory = NormalizeDirPath(_settings.SaveDirectory);
+        if (string.IsNullOrEmpty(directory))
+            throw new InvalidOperationException("保存目录无效，请先在「保存目录」里选择有效路径");
         Directory.CreateDirectory(directory);
         var basePath = Path.Combine(directory, SanitizeFileName(Path.GetFileName(prefix)));
         var before = await Task.Run(() => scope.Query(":TRIG:STAT?"));
+        App.WriteDiagnostic($"save begin before={before}", "SaveCsv");
         if (before != "STOP")
             await Task.Run(() => scope.Write(":STOP"));
-        await Task.Delay(1000);
+        // 25Mpts+HRes 下 STOP 后波形引擎还要处理几秒，立刻回读 WAV 会撞传输错误
+        //（12-13 实测：STOP 1s 后 :WAV:DATA? 直接断连）→ 轮询等真正停稳，上限 6s。
+        var stopDeadline = DateTime.UtcNow.AddSeconds(6);
+        while (DateTime.UtcNow < stopDeadline)
+        {
+            await Task.Delay(300);
+            if (await Task.Run(() => scope.Query(":TRIG:STAT?")) == "STOP") break;
+        }
         await Task.Run(() => scope.Write(":CURS:MODE OFF"));
 
         var shot = await Task.Run(() => scope.QueryBinary(":DISP:DATA?"));
+        App.WriteDiagnostic($"save bmp ok len={shot.Length}", "SaveCsv");
         var ext = shot.Length > 1 && shot[0] == (byte)'B' && shot[1] == (byte)'M' ? ".bmp" : ".png";
         var shotPath = basePath + ext;
         await File.WriteAllBytesAsync(shotPath, shot);
@@ -3272,8 +4138,17 @@ public partial class MainWindow : Window
         string? csvPath = null;
         if (withWaveform)
         {
+            // 25Mpts 深度下偶发传输复位（12-13），失败重试一次再放弃
             csvPath = basePath + ".csv";
-            await SaveWaveformCsvAsync(scope, csvPath);
+            try
+            {
+                await SaveWaveformCsvAsync(scope, csvPath);
+            }
+            catch
+            {
+                await Task.Delay(1500);
+                await SaveWaveformCsvAsync(scope, csvPath);
+            }
         }
 
         var meta = new JsonObject
@@ -3300,26 +4175,45 @@ public partial class MainWindow : Window
 
         if (before != "STOP")
             await Task.Run(() => scope.Write(":RUN"));
-        SaveStatusText.Text = "已保存: " + shotPath;
-        Log("已保存: " + shotPath + (csvPath != null ? " + " + csvPath : ""));
+        // [布局冻结 2026-12-14] 只写文件名：完整路径写进头部 chip 会在无限宽测量下把保存卡撑宽，
+        // 左列跟着变宽、右列被 WrapPanel 挤到下面（"保存后布局乱"的现行；全路径看 Tooltip）。
+        SaveStatusText.Text = "已保存: " + Path.GetFileName(shotPath);
+        SaveStatusText.ToolTip = shotPath;
+        // 只写文件名：长路径行会经无限宽测量撑宽日志卡（同 LogCard.xaml 顶部说明）
+        Log("已保存: " + Path.GetFileName(shotPath) + (csvPath != null ? " + " + Path.GetFileName(csvPath) : ""));
     }
 
     private async Task SaveWaveformCsvAsync(ScopeClient scope, string path)
     {
         var waves = new List<WaveformData>();
         for (int ch = 1; ch <= 4; ch++)
+        {
+            // 12-13 实测：关闭显示的通道 :WAV:DATA? 永不响应 → 整个 CSV 传输挂死并拖垮 socket。
+            // 读之前先查 DISPlay，关闭的通道填空数据（CSV 列结构不变）。
+            bool disp;
+            try { disp = scope.Query($":CHANnel{ch}:DISPlay?").Trim() == "1"; }
+            catch { disp = true; }
+            if (!disp)
+            {
+                App.WriteDiagnostic($"csv ch{ch} skipped (display off)", "SaveCsv");
+                waves.Add(new WaveformData(Array.Empty<double>(), Array.Empty<double>()));
+                continue;
+            }
+            App.WriteDiagnostic($"csv ch{ch} begin", "SaveCsv");
             waves.Add(await CaptureWaveformAsync(scope, ch));
-        int n = waves.Min(w => w.Times.Length);
+            App.WriteDiagnostic($"csv ch{ch} ok pts={waves[^1].Times.Length}", "SaveCsv");
+        }
+        int n = waves.Where(w => w.Times.Length > 0).Select(w => w.Times.Length).DefaultIfEmpty(0).Max();
+        var timeRef = waves.First(w => w.Times.Length > 0);
         await using var writer = new StreamWriter(path, false, new UTF8Encoding(false));
         await writer.WriteLineAsync("time_s,ch1_v,ch2_v,ch3_v,ch4_v");
         for (int i = 0; i < n; i++)
         {
+            static string Cell(WaveformData w, int idx) =>
+                idx < w.Times.Length ? w.Volts[idx].ToString("G9", CultureInfo.InvariantCulture) : "";
             await writer.WriteLineAsync(string.Join(",",
-                waves[0].Times[i].ToString("G9", CultureInfo.InvariantCulture),
-                waves[0].Volts[i].ToString("G9", CultureInfo.InvariantCulture),
-                waves[1].Volts[i].ToString("G9", CultureInfo.InvariantCulture),
-                waves[2].Volts[i].ToString("G9", CultureInfo.InvariantCulture),
-                waves[3].Volts[i].ToString("G9", CultureInfo.InvariantCulture)));
+                timeRef.Times[i].ToString("G9", CultureInfo.InvariantCulture),
+                Cell(waves[0], i), Cell(waves[1], i), Cell(waves[2], i), Cell(waves[3], i)));
         }
     }
 
@@ -3333,7 +4227,7 @@ public partial class MainWindow : Window
                 "信号发生器", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
-        var win = new SignalGeneratorWindow(_dg) { Owner = this };
+        var win = new SignalGeneratorWindow(_dg);
         // 手动定位：用 Win32 实际窗口矩形，而不是 WPF 的 Left/Top
         // （窗口被外部 SetWindowPos 移动后，WPF 属性可能不同步，会让子窗口跑到屏幕正中）。
         var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
@@ -3342,7 +4236,7 @@ public partial class MainWindow : Window
             win.Left = rect.Left + 40;
             win.Top = rect.Top + 60;
         }
-        win.ShowDialog();
+        ShowModalOwned(win);
         // 页面里可能改了设备状态，回来后刷新顶部 chip 与状态文本。
         UpdateHeader();
         Fire(ReadDgStatusCoreAsync, "刷新信号源状态");
@@ -3380,20 +4274,38 @@ public partial class MainWindow : Window
         });
     }
 
-    // 波形预览：读取已启用通道的采样点并绘图。只读操作，不改示波器设置。
+    // 波形预览：在线时读取已启用通道的采样点并绘图（只读操作，不改示波器设置）；
+    // 离线时不再抛错，改为弹出 CSV 选择对话框，让用户查看已保存的波形文件。
+    // UI 入口只负责取路径；解析 → 建窗 → 布局复位全链在 OpenWaveCsvAsync(path)。
+    // 自动化纪律（用户要求）：探针一律用传路径重载，禁止弹交互对话框（真人不在时
+    // OpenFileDialog 会阻塞探针，且会打扰桌面上的真实用户）。
     private async void ShowWaveform_Click(object sender, RoutedEventArgs e)
     {
+        // 离线（或自动重连间隙）：不报错，改走 CSV 查看路径
+        if (_scope?.IsConnected != true)
+        {
+            var dlg = new Microsoft.Win32.OpenFileDialog
+            {
+                Filter = "CSV 波形|*.csv",
+                InitialDirectory = @"C:\Users\hp\Documents\ScopeWorkbench"
+            };
+            if (dlg.ShowDialog(this) != true) return;
+            await OpenWaveCsvAsync(dlg.FileName);
+            return;
+        }
+
         await RunUiAsync(async () =>
         {
             var scope = RequireScope();
-            // 与示波器默认通道配色一致，便于对照。
-            var colors = new[]
+
+            // 读取当前时基，预览窗按「每格 = 时基」的真实标尺画时间轴（失败回退自适应）。
+            double? secPerDiv = null;
+            try
             {
-                Color.FromRgb(0xE8, 0xC5, 0x4A), // CH1 黄
-                Color.FromRgb(0x45, 0xC8, 0xD8), // CH2 青
-                Color.FromRgb(0xB5, 0x8A, 0xE8), // CH3 紫
-                Color.FromRgb(0x4A, 0xD8, 0x8A)  // CH4 绿
-            };
+                secPerDiv = await Task.Run(() =>
+                    TryNum(scope.Query(":TIMebase:MAIN?"), out var tb) ? tb : (double?)null);
+            }
+            catch { /* 离线或回读失败：时间轴退回数据自适应 */ }
 
             var traces = new List<WaveformWindow.Trace>();
             for (int ch = 1; ch <= 4; ch++)
@@ -3402,14 +4314,18 @@ public partial class MainWindow : Window
                 if (c.en.IsChecked != true) continue;
                 var wave = await CaptureWaveformAsync(scope, ch);
                 if (wave.Volts.Length > 1)
-                    traces.Add(new WaveformWindow.Trace($"CH{ch}", wave.Times, wave.Volts, colors[ch - 1]));
+                {
+                    var (scale, offset) = await QueryChScaleAsync(scope, ch);
+                    traces.Add(new WaveformWindow.Trace($"CH{ch}", wave.Times, wave.Volts,
+                        WaveformWindow.ChannelPalette[ch - 1], scale, offset));
+                }
             }
 
             if (traces.Count == 0)
                 throw new InvalidOperationException("没有启用的通道；请先勾选要显示的通道（读取 1000 点/通道）。");
 
-            // 实时刷新回调：每次重新读已启用通道的波形（预览窗里打开"实时"即生效）。
-            async Task<IReadOnlyList<WaveformWindow.Trace>> RefreshAsync()
+            // 实时刷新回调：每次重新读已启用通道的波形 + 时基（预览窗里打开"实时"即生效）。
+            async Task<(IReadOnlyList<WaveformWindow.Trace> Traces, double? SecPerDiv)> RefreshAsync()
             {
                 var list = new List<WaveformWindow.Trace>();
                 for (int ch = 1; ch <= 4; ch++)
@@ -3418,14 +4334,64 @@ public partial class MainWindow : Window
                     if (c.en.IsChecked != true) continue;
                     var wave = await CaptureWaveformAsync(scope, ch);
                     if (wave.Volts.Length > 1)
-                        list.Add(new WaveformWindow.Trace($"CH{ch}", wave.Times, wave.Volts, colors[ch - 1]));
+                    {
+                        var (scale, offset) = await QueryChScaleAsync(scope, ch);
+                        list.Add(new WaveformWindow.Trace($"CH{ch}", wave.Times, wave.Volts,
+                            WaveformWindow.ChannelPalette[ch - 1], scale, offset));
+                    }
                 }
-                return list;
+                return (list, secPerDiv);
             }
 
-            new WaveformWindow(traces, RefreshAsync) { Owner = this }.ShowDialog();
+            ShowModalOwned(new WaveformWindow(traces, secPerDiv, RefreshAsync));
             Log("波形预览: " + string.Join(" / ", traces.Select(t => t.Name + " " + t.Volts.Length + "点")));
         });
+    }
+
+    // 打开 CSV 波形预览：解析 → 构建曲线 → 进预览窗（无实时回调，实时开关在窗里禁用）。
+    // **可传路径重载**（自动化探针直接调用，全程不弹交互对话框）：
+    // 解析失败返回 null 时静默跳过（UI 入口的取消/坏文件不提示，与取消同口径）。
+    private async Task OpenWaveCsvAsync(string path)
+    {
+        var data = await Task.Run(() => Analysis.WaveCsv.Parse(path));
+        if (data == null) return;
+
+        var traces = WaveformWindow.FromWaveCsv(data);
+        if (traces.Count == 0)
+        {
+            MessageBox.Show(this, "该文件没有可显示的通道数据。", "波形预览（CSV）",
+                MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        var win = new WaveformWindow(traces, data.SecPerDiv);
+        win.Title = $"波形预览（CSV: {System.IO.Path.GetFileName(path)}）";
+        ShowModalOwned(win);
+
+        // 日志只写文件名（全路径进预览窗标题即可）：LogBox 行宽会被 CardFrame 的无限宽
+        // 测量放大成卡片宽度需求，长路径会把右列撑爆（见 LogCard.xaml 顶部说明）。
+        Log($"波形预览（CSV）: {Path.GetFileName(path)}（{traces.Count} 通道 × {data.Times.Length} 点"
+            + (data.SecPerDiv is > 0 ? $"，时基 {FmtSeconds(data.SecPerDiv.Value)}/div" : "")
+            + (data.ScaleVPerDiv is > 0
+                ? $"，挡位 {data.ScaleVPerDiv.Value.ToString("0.###", CultureInfo.InvariantCulture)}V/div"
+                : "")
+            + "）");
+    }
+
+    // 查询通道垂直挡位与垂直偏移，供预览窗按示波器真实标尺绘制（每格 = 挡位，屏幕中心 = 偏移）。
+    // 任一查询失败返回 null，预览窗对该帧回退到数据自适应缩放。
+    private async Task<(double? Scale, double? Offset)> QueryChScaleAsync(ScopeClient scope, int channel)
+    {
+        try
+        {
+            return await Task.Run(() =>
+            {
+                double? s = TryNum(scope.Query($":CH{channel}:SCALe?"), out var sv) ? sv : null;
+                double? o = TryNum(scope.Query($":CH{channel}:OFFSet?"), out var ov) ? ov : null;
+                return (s, o);
+            });
+        }
+        catch { return (null, null); }
     }
 
     private async Task<WaveformData> CaptureWaveformAsync(ScopeClient scope, int channel)
@@ -3618,7 +4584,8 @@ public partial class MainWindow : Window
 
     // 用户第 13 条：独立的「读取统计」按钮删除（ApplyStatistics/ResetStatistics 完成后都会走一次回读）。
 
-    // 统计覆盖「测量项」里所有已打开的项目，所以这里按行逐项读，不再需要单选某项/某个源。
+    // 统计覆盖「测量项」里所有已打开的项目。用户 12-13 条：统计数值不在软件里显示（看示波器屏幕），
+    // 这里只回读统计开关状态同步到按钮文案。
     private async Task ReadStatisticsCoreAsync()
     {
         var scope = RequireScope();
@@ -3626,43 +4593,6 @@ public partial class MainWindow : Window
         var disp = await Task.Run(() => scope.Query(":MEASure:STATistic:DISPlay?", 4000));
         var state = StatToBool(disp);
         if (state is bool isOn) SyncStatUi(isOn);
-        if (state == false)
-        {
-            // 查 ITEM? 会把统计显示自动打开，关着的时候不读数值。
-            StatResultText.Text = "统计已关闭（读数值会自动打开统计，故跳过）";
-            return;
-        }
-
-        var items = CaptureMeasureRows();
-        if (items.Count == 0)
-        {
-            StatResultText.Text = "没有测量项：统计只覆盖「测量项」里已打开的项目，请先添加。";
-            return;
-        }
-
-        var lines = new List<string>();
-        int valid = 0;
-        await Task.Run(() =>
-        {
-            foreach (var m in items)
-            {
-                var src = MeasSource(m.Source);
-                string Q(string type)
-                {
-                    try { return FmtNum(scope.Query($":MEASure:STATistic:ITEM? {type},{m.Item},{src}", 5000)); }
-                    catch { return "—"; }
-                }
-                var cur = Q("CURRent");
-                if (cur != "无效值" && cur != "—") valid++;
-                var shortSrc = src.Replace("CHAN", "CH");
-                lines.Add($"{m.Item}·{shortSrc}  当前 {cur} | 最大 {Q("MAXimum")} 最小 {Q("MINimum")} " +
-                          $"平均 {Q("AVERages")} σ {Q("DEViation")} n={Q("CNT")}");
-            }
-        });
-        var text = string.Join(Environment.NewLine, lines);
-        if (valid == 0)
-            text += Environment.NewLine + "（这些测量项在仪器上没打开，统计读不到值；先按上面的「应用」把测量项下发到示波器）";
-        StatResultText.Text = text;
     }
 
     // ---------------- 测量项列表（可增删，≤10） ----------------
@@ -3808,7 +4738,8 @@ public partial class MainWindow : Window
             UpdateMeasureCount();
         };
 
-        // 拖动排序：格子折成两排后，界面**从左到右、先上排后下排** = 示波器 ITEM1..ITEM10 从屏幕左到右。
+        // 拖动排序：格子折成两排后，界面**从左到右、先上排后下排** = 示波器屏幕测量框从左到右
+        // （下发时倒序写，见 ApplyPresetMeasuresAsync 的实证注释）。
         // 拖动是二维的（同行左右、跨排上下），所以两个轴都留判据，但主判据是 X（横向为主）。
         // 松手后如果示波器在线，顺手按新顺序把测量项重新写进槽位，保证两边顺序一致。
         root.AllowDrop = true;
@@ -3882,7 +4813,8 @@ public partial class MainWindow : Window
         UpdateMeasureCount();
     }
 
-    // 顺序变化后按新顺序重写示波器测量槽位：界面第 1 格（最左）= 屏幕最左的 ITEM1。
+    // 顺序变化后按新顺序重写示波器测量槽位（倒序写——本机槽位从右往左填，见 ApplyPresetMeasuresAsync）：
+    // 界面第 1 格（最左）最后写 → 落屏幕最左，屏幕左→右 = 界面左→右。
     private async Task SyncMeasureOrderAsync()
     {
         var items = CaptureMeasureRows();
@@ -3897,8 +4829,8 @@ public partial class MainWindow : Window
             await Task.Run(() =>
             {
                 scope.Write(":MEASure:CLEar ALL");
-                // 仪器侧 ITEM1..ITEM10 在屏幕上是**从右往左**排的（12-11 实测：直接按列表顺序写会左右相反）。
-                // 所以倒着写：界面第 1 格落到最后打开的槽位，屏幕从左到右才与界面从左到右一致。
+                // 12-13 实证：槽位从右往左填（先写的落屏幕最右），倒序写才能让
+                // 屏幕从左到右 = 界面从左到右。详见 ApplyPresetMeasuresAsync 处注释。
                 int n = 0;
                 for (int i = items.Count - 1; i >= 0 && n < 10; i--)
                 {
@@ -4400,8 +5332,16 @@ public partial class MainWindow : Window
         try { Clipboard.SetText(RemoteUrlText.Text); } catch { }
     }
 
+    // 远程命令串行化（2026-12-13）：save 是"STOP→截图→CSV→RUN"多秒级操作，来自手机/脚本的
+    // 命令若重叠执行会在示波器会话与 UI 状态上竞态（当天连发 5 个 save 后进程无声消失）。
+    // 信号量保证同一时刻只处理一条远程命令；诊断行记录每条到达的命令，供无声退出后定位。
+    private readonly SemaphoreSlim _remoteGate = new(1, 1);
+
     private async Task<JsonObject> HandleRemoteAsync(JsonObject cmd)
     {
+        var actionName = cmd["action"]?.GetValue<string>() ?? "status";
+        App.WriteDiagnostic("remote <- " + actionName, "RemoteRx");
+        await _remoteGate.WaitAsync();
         try
         {
             return await Dispatcher.InvokeAsync(async () =>
@@ -4423,6 +5363,40 @@ public partial class MainWindow : Window
             App.WriteDiagnostic(ex.Message, "HandleRemoteAsync");
             return new JsonObject { ["ok"] = false, ["error"] = ex.Message };
         }
+        finally
+        {
+            _remoteGate.Release();
+        }
+    }
+
+    /// <summary>统计截屏 BMP 右侧 80%~86% 竖条里的"蓝色主导"像素数（菜单面板特征，校准阈值 4000）。</summary>
+    private static long CountMenuBluePixels(byte[] bmp)
+    {
+        try
+        {
+            if (bmp.Length < 2 || bmp[0] != (byte)'B' || bmp[1] != (byte)'M') return -1;
+            var bi = new BitmapImage();
+            using var ms = new MemoryStream(bmp);
+            bi.BeginInit();
+            bi.CacheOption = BitmapCacheOption.OnLoad;
+            bi.EndInit();
+            var conv = new FormatConvertedBitmap(bi, PixelFormats.Bgra32, null, 0);
+            int w = conv.PixelWidth, h = conv.PixelHeight;
+            var stride = w * 4;
+            var pix = new byte[stride * h];
+            conv.CopyPixels(pix, stride, 0);
+            long cnt = 0;
+            int x0 = (int)(w * 0.80), x1 = (int)(w * 0.86), y0 = (int)(h * 0.10), y1 = (int)(h * 0.90);
+            for (int y = y0; y < y1; y++)
+                for (int x = x0; x < x1; x++)
+                {
+                    int o = y * stride + x * 4; // Bgra32: B,G,R,A
+                    byte b = pix[o], g = pix[o + 1], r = pix[o + 2];
+                    if (b > r + 30 && b > g + 30 && b > 80) cnt++;
+                }
+            return cnt;
+        }
+        catch { return -1; }
     }
 
     private async Task<JsonObject> HandleRemoteCoreAsync(JsonObject cmd)
@@ -4477,38 +5451,62 @@ public partial class MainWindow : Window
             }
             case "single":
             {
-                var st = await ArmSingleCoreAsync("CH4", cmd["edge"]?.GetValue<string>() ?? "POS", cmd["level"]?.GetValue<double>() ?? 0);
+                // [12-13 用户要求] 默认取第二行（单次/复位专用）配置；脚本显式传参时仍按传参执行
+                var st = await ArmSingleCoreAsync(
+                    cmd["source"]?.GetValue<string>() ?? ComboText(TrigSingleSourceBox),
+                    cmd["edge"]?.GetValue<string>() ?? ComboText(TrigSingleEdgeBox),
+                    cmd["level"]?.GetValue<double>() ?? D(TrigSingleLevelBox, 0));
                 StartSingleWatcher();
                 return BuildStatus(new JsonObject { ["trigger_status"] = st });
             }
             case "reset_capture":
             {
-                var esp = new EspClient(EspIpBox.Text.Trim());
-                var status = await ArmSingleCoreAsync("CH4", cmd["edge"]?.GetValue<string>() ?? "POS", cmd["level"]?.GetValue<double>() ?? 0);
-                if (status != "WAIT") throw new InvalidOperationException("单次未进入 WAIT: " + status);
+                // 12-13：source 可参数化；[用户要求] 不传时默认取第二行（单次/复位专用），
+                // 扫频流程改用 CH3 正弦过零触发（single=false 只发脉冲不布防）。
+                var src = cmd["source"]?.GetValue<string>() ?? ComboText(TrigSingleSourceBox);
+                // 12-13：single=false = 只发 ESP 复位脉冲，不做单次布防（扫频流程只要复位；
+                // 单次布防在稳态正弦上会立即触发变成 STOP，反而抛错跳过脉冲）。
+                bool arm = cmd["single"]?.GetValue<bool>() ?? true;
+                // [用户要求] arm=true 时触发参数默认取第二行（单次/复位专用），显式传参仍生效
+                var edge = cmd["edge"]?.GetValue<string>() ?? ComboText(TrigSingleEdgeBox);
+                var level = cmd["level"]?.GetValue<double>() ?? D(TrigSingleLevelBox, 0);
+                string status;
+                if (arm)
+                {
+                    await EnsureRechargedAsync(src);
+                    status = await ArmSingleCoreAsync(src, edge, level);
+                }
+                else
+                {
+                    status = "SKIP";
+                }
+                if (arm && status != "WAIT") throw new InvalidOperationException("单次未进入 WAIT: " + status);
                 var count = Math.Max(1, cmd["count"]?.GetValue<int>() ?? 1);
                 var interval = Math.Max(20, cmd["interval_ms"]?.GetValue<int>() ?? 200);
                 var pulse = cmd["pulse"]?.GetValue<string>() ?? "P 10 1";
-                await Task.Run(() =>
+                // [ESP IP 漂移自愈] 连接失败自动重扫网段更新 IP 再重试
+                await EspCommandWithRediscoveryAsync(e =>
                 {
-                    esp.Command("2");
+                    e.Command("2");
                     for (int i = 0; i < count; i++)
                     {
-                        esp.Command(pulse, waitForPulse: true);
+                        e.Command(pulse, waitForPulse: true);
                         if (i < count - 1) Thread.Sleep(interval);
                     }
+                    return "ok";
                 });
-                var end = DateTime.UtcNow.AddSeconds(15);
+                // 12-13：等待 STOP 也按时基伸缩（0.1Hz/2s/div 触发点居中，还要扫半帧，15s 不够）
+                var stopEnd = DateTime.UtcNow.AddSeconds(Math.Max(15, TimebaseFrameSeconds() + 8));
                 var final = "";
-                while (DateTime.UtcNow < end)
+                while (DateTime.UtcNow < stopEnd)
                 {
                     final = await Task.Run(() => RequireScope().Query(":TRIG:STAT?"));
                     if (final == "STOP") break;
                     await Task.Delay(200);
                 }
-                await Task.Run(() => RequireScope().Write(":TRIG:EDGE:SOUR CHAN3"));
-                SetComboText(TrigSourceBox, "CH3");
-                return BuildStatus(new JsonObject { ["trigger_status"] = final + " / source CH3" });
+                // [12-13 用户要求] 结束后恢复第一行"常规触发"，不再写死 CH3
+                await ApplyTriggerCoreAsync(ComboText(TrigSourceBox), ComboText(TrigEdgeBox), D(TrigLevelBox, 0));
+                return BuildStatus(new JsonObject { ["trigger_status"] = final + " / 恢复常规触发" });
             }
             case "generator":
             {
@@ -4522,6 +5520,105 @@ public partial class MainWindow : Window
                 await ReadDgStatusCoreAsync();
                 break;
             }
+            case "measure_set":
+            {
+                // 用户 12-13 条：测量项下发直接走软件的测量方案路径（LoadMeasureRows +
+                // SyncMeasureOrderAsync，含今天实证的"倒序写"槽位顺序），不再从脚本裸发 SCPI。
+                var name = cmd["name"]?.GetValue<string>() ?? "";
+                var set = _measureSets.FirstOrDefault(s => s.Name == name)
+                          ?? throw new InvalidOperationException("测量方案不存在: " + name);
+                LoadMeasureRows(set.Items);
+                Log($"远程加载测量方案「{set.Name}」（{set.Items.Count} 项）");
+                await SyncMeasureOrderAsync();
+                return BuildStatus(new JsonObject { ["items"] = set.Items.Count });
+            }
+            case "scpi":
+            {
+                // 通用 SCPI 直通（串行化保护下使用）：query=true 走 Query 返回字符串，否则 Write。
+                var scope = RequireScope();
+                var c = cmd["cmd"]?.GetValue<string>() ?? throw new InvalidOperationException("缺少 cmd");
+                var isQuery = cmd["query"]?.GetValue<bool>() ?? false;
+                if (isQuery)
+                {
+                    var val = await Task.Run(() => scope.Query(c, 4000));
+                    return BuildStatus(new JsonObject { ["value"] = val });
+                }
+                await Task.Run(() => scope.Write(c));
+                return BuildStatus(new JsonObject());
+            }
+            case "math12":
+            {
+                // 把 MATH1 固定为 CH1−CH2 并显示 —— 差分分析的"软件差分"与屏幕一致
+                var scope = RequireScope();
+                await Task.Run(() =>
+                {
+                    scope.Write(":MATH1:DISPlay ON");
+                    // 12-13 实测（-104 Data type err）：本固件 OPERator 只认手册全拼 SUBTract，
+                    // 裸写 "SUB" 会被静默拒绝，MATH 停留在 ADD → 差分变 0。
+                    scope.Write(":MATH1:OPERator SUBTract");
+                    scope.Write(":MATH1:SOURce1 CHANnel1");
+                    scope.Write(":MATH1:SOURce2 CHANnel2");
+                });
+                return BuildStatus(new JsonObject());
+            }
+            case "capture_prep":
+            {
+                // 抓取前置（用户 12-13 条）：统计开→复位→等计数≥目标→确认菜单关闭。
+                var scope = RequireScope();
+                int target = cmd["target_n"]?.GetValue<int>()
+                             ?? (int.TryParse(StatCountBox.Text.Trim(), out var tb) ? Math.Max(1, tb) : 10);
+                bool menuFixed = false;
+                // 12-13 实测：深色测量菜单（白字黑底）蓝色像素检测抓不到 → 先无条件 MOFF
+                // 一遍（无菜单时是空操作），再用像素检测兜底。
+                await Task.Run(() => scope.Write(":SYSTem:KEY:PRESs MOFF"));
+                await Task.Delay(400);
+                long n = -1;
+                double prepTimeout = cmd["timeout_s"]?.GetValue<double>() ?? 120; // 0.1Hz 时计数 ~10s/次，需要更长
+                await Task.Run(async () =>
+                {
+                    scope.Write(":MEASure:STATistic:DISPlay ON");
+                    scope.Write(":MEASure:STATistic:RESet");
+                    var deadline = DateTime.UtcNow.AddSeconds(prepTimeout);
+                    while (DateTime.UtcNow < deadline)
+                    {
+                        Thread.Sleep(400);
+                        try
+                        {
+                            var v = scope.Query(":MEASure:STATistic:ITEM? CNT,VPP,CHANnel2", 4000);
+                            if (double.TryParse(v.Trim(), System.Globalization.NumberStyles.Float,
+                                    System.Globalization.CultureInfo.InvariantCulture, out var d))
+                            {
+                                n = (long)Math.Round(d);
+                                if (n >= target) break;
+                            }
+                        }
+                        catch { /* 单次查询失败继续轮询 */ }
+                    }
+                });
+                // 菜单像素检测：右侧 80%-86% 竖条内蓝色像素 > 4000 = 菜单面板在屏上（校准：
+                // 菜单开≈14000，菜单关≤940）→ 发 MOFF 关掉再复查。
+                for (int attempt = 0; attempt < 2; attempt++)
+                {
+                    var bmp = await Task.Run(() => scope.QueryBinary(":DISP:DATA?"));
+                    var blue = CountMenuBluePixels(bmp);
+                    if (blue < 4000) break;
+                    await Task.Run(() => scope.Write(":SYSTem:KEY:PRESs MOFF"));
+                    menuFixed = true;
+                    await Task.Delay(500);
+                }
+                return BuildStatus(new JsonObject
+                {
+                    ["stat_count"] = n,
+                    ["target_n"] = target,
+                    ["menu_fixed"] = menuFixed,
+                    ["stat_ok"] = n >= target
+                });
+            }
+            case "connect":
+                // 远程触发自动连接（示波器+信号源+ESP 并行扫描）——重启后不必手动点【自动连接】
+                await AutoConnectAllAsync();
+                return BuildStatus(new JsonObject { ["connected"] = _scope?.IsConnected == true && _dg?.IsOpen == true });
+
             case "save":
             {
                 var prefix = cmd["prefix"]?.GetValue<string>() ?? "";
