@@ -42,7 +42,6 @@
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
                 <TextBlock Text="信号发生器 DG4102" Style="{StaticResource CardHeaderTitle}"/>
                 <Border Grid.Column="1" Style="{StaticResource HeaderChip}" ToolTip="信号源回读">
@@ -51,37 +50,37 @@
                         <TextBlock x:Name="GenStatusText" Text="未连接" Style="{StaticResource ChipText}"/>
                     </StackPanel>
                 </Border>
-                <!--
-                    通道切换（2026-12-15 用户要求）：DG4102 双通道，卡上一次只编辑一个通道；
-                    按钮显示当前编辑通道，点击在 CH1/CH2 间切换。两个通道的波形/全部参数/输出状态
-                    在 MainWindow 的 _genCh 快照里**分别记忆**，切换只换视图不发任何 SCPI——
-                    点「读取」才同步仪器真实状态。CH2 命令集（:SOUR2:* / :OUTP2:STAT）已真机验证
-                    与 CH1 同构（见 Services/DgController.cs remarks）。
-                -->
-                <Button x:Name="GenChannelButton" Grid.Column="2" Content="编辑 CH1"
-                        Margin="10,0,0,0" Padding="8,2,8,2" FontWeight="SemiBold"
-                        ToolTip="切换编辑通道 CH1/CH2：两个通道的参数与输出状态分别记忆；切换不发仪器命令，点「读取」同步真实状态"/>
             </Grid>
         </GroupBox.Header>
         <StackPanel>
             <!--
-                11 列：(标签 Auto, 右对齐 / 字段 Auto / 空隙 12) × 3 + (标签 Auto, 字段 Auto)。
+                14 列：前置「通道」组（标签 + 选择框 + 空隙）之后，其余沿用
+                (标签 Auto, 右对齐 / 字段 Auto / 空隙 12) × 3 + (标签 Auto, 字段 Auto)。
                 标签列 Auto + 右对齐 → 每个字段的左缘在列内恒定，标签与字段之间永远是 Label 样式的
                 6 DIP；空隙列 12 DIP 是"字段右缘 → 下一组标签"的间距。
+
+                通道选择框（2026-12-15 用户要求，卡头按钮改放在第一行最左）：DG4102 双通道，
+                卡上一次只编辑一个通道；CH1/CH2 两通道的波形/全部参数/输出状态在 MainWindow 的
+                _genCh 快照里分别记忆，切换只换视图不发任何 SCPI——点「读取」才同步仪器真实状态。
+                不另加行、控件高度同其他下拉（高度不变）。CH2 命令集（:SOUR2:* / :OUTP2:STAT）
+                已真机验证与 CH1 同构（见 Services/DgController.cs remarks）。
             -->
             <Grid>
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto"/>   <!-- 0 标签 A/B/C 组 1 -->
-                    <ColumnDefinition Width="Auto"/>   <!-- 1 字段 -->
+                    <ColumnDefinition Width="Auto"/>   <!-- 0 标签 通道 -->
+                    <ColumnDefinition Width="Auto"/>   <!-- 1 字段 通道选择框 -->
                     <ColumnDefinition Width="12"/>     <!-- 2 空隙 -->
-                    <ColumnDefinition Width="Auto"/>   <!-- 3 标签 组 2 -->
+                    <ColumnDefinition Width="Auto"/>   <!-- 3 标签 A/B/C 组 1 -->
                     <ColumnDefinition Width="Auto"/>   <!-- 4 字段 -->
                     <ColumnDefinition Width="12"/>     <!-- 5 空隙 -->
-                    <ColumnDefinition Width="Auto"/>   <!-- 6 标签 组 3 -->
+                    <ColumnDefinition Width="Auto"/>   <!-- 6 标签 组 2 -->
                     <ColumnDefinition Width="Auto"/>   <!-- 7 字段 -->
                     <ColumnDefinition Width="12"/>     <!-- 8 空隙 -->
-                    <ColumnDefinition Width="Auto"/>   <!-- 9 标签 组 4 -->
+                    <ColumnDefinition Width="Auto"/>   <!-- 9 标签 组 3 -->
                     <ColumnDefinition Width="Auto"/>   <!-- 10 字段 -->
+                    <ColumnDefinition Width="12"/>     <!-- 11 空隙 -->
+                    <ColumnDefinition Width="Auto"/>   <!-- 12 标签 组 4 -->
+                    <ColumnDefinition Width="Auto"/>   <!-- 13 字段 -->
                 </Grid.ColumnDefinitions>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>     <!-- 0 行 A：波形 / 频率 / 相位 -->
@@ -91,8 +90,14 @@
                     <RowDefinition Height="Auto"/>     <!-- 4 行 C：占空比 / 脉宽 / 对称度 / 上升沿 -->
                 </Grid.RowDefinitions>
 
-                <!-- ===== 行 A：波形 · 频率 · 相位 ===== -->
-                <TextBlock Text="波形" Style="{StaticResource Label}" HorizontalAlignment="Right"/>
+                <!-- ===== 行 A：通道 · 波形 · 频率 · 相位 ===== -->
+                <TextBlock Text="通道" Style="{StaticResource Label}" HorizontalAlignment="Right"/>
+                <ComboBox x:Name="GenChannelCombo" Grid.Column="1" SelectedIndex="0"
+                          ToolTip="编辑通道 CH1/CH2：两个通道的波形/参数/输出状态分别记忆；切换不发仪器命令，点「读取」同步真实状态">
+                    <ComboBoxItem Content="CH1" Tag="1"/>
+                    <ComboBoxItem Content="CH2" Tag="2"/>
+                </ComboBox>
+                <TextBlock Grid.Column="3" Text="波形" Style="{StaticResource Label}" HorizontalAlignment="Right"/>
                 <!--
                     Content 是给人看的（中英对照，和 SignalGeneratorWindow 的波形下拉一致），
                     Tag 才是下发用的 SCPI 关键字（SIN/SQU/RAMP/PULS/NOIS/DC）——
@@ -100,7 +105,7 @@
                     宽度不写死：走项目统一口径 UiHelpers.AutoSizeCombo（按最长选项实测，
                     见 TextMetrics.ComboWidth），所以改文案/改界面字号都不会截断。
                 -->
-                <ComboBox x:Name="GenWaveCombo" Grid.Column="1" SelectedIndex="0"
+                <ComboBox x:Name="GenWaveCombo" Grid.Column="4" SelectedIndex="0"
                           ToolTip="波形类型：切换后无效字段会自动变灰">
                     <ComboBoxItem Content="正弦 SIN" Tag="SIN"/>
                     <ComboBoxItem Content="方波 SQU" Tag="SQU"/>
@@ -110,52 +115,52 @@
                     <ComboBoxItem Content="直流 DC" Tag="DC"/>
                 </ComboBox>
 
-                <TextBlock Grid.Column="3" Text="频率" Style="{StaticResource Label}" HorizontalAlignment="Right"/>
-                <ctrl:NumberUnitBox x:Name="GenFreqBox" Grid.Column="4"
+                <TextBlock Grid.Column="6" Text="频率" Style="{StaticResource Label}" HorizontalAlignment="Right"/>
+                <ctrl:NumberUnitBox x:Name="GenFreqBox" Grid.Column="7"
                                     Units="Hz,kHz,MHz" BaseUnit="Hz" Unit="Hz" Text="10"/>
 
-                <TextBlock Grid.Column="6" Text="相位" Style="{StaticResource Label}" HorizontalAlignment="Right"/>
-                <ctrl:NumberUnitBox x:Name="GenPhaseBox" Grid.Column="7"
+                <TextBlock Grid.Column="9" Text="相位" Style="{StaticResource Label}" HorizontalAlignment="Right"/>
+                <ctrl:NumberUnitBox x:Name="GenPhaseBox" Grid.Column="10"
                                     Units="deg,rad" BaseUnit="deg" Unit="deg" Text="0"/>
-                <!-- 行 A 第 4 组（列 9/10）留空：波形/频率/相位 是"基本"三项，凑第 4 项只会变味 -->
+                <!-- 行 A 第 4 组（列 12/13）留空：通道/波形/频率/相位 已占 4 组 -->
 
                 <!-- ===== 行 B：电平 = Vpp · 偏置 · 高 · 低 ===== -->
-                <TextBlock Grid.Row="2" Text="Vpp" Style="{StaticResource Label}" HorizontalAlignment="Right"/>
-                <ctrl:NumberUnitBox x:Name="GenVppBox" Grid.Row="2" Grid.Column="1"
+                <TextBlock Grid.Row="2" Grid.Column="3" Text="Vpp" Style="{StaticResource Label}" HorizontalAlignment="Right"/>
+                <ctrl:NumberUnitBox x:Name="GenVppBox" Grid.Row="2" Grid.Column="4"
                                     Units="V,mV" BaseUnit="V" Unit="V" Text="1.0"/>
 
-                <TextBlock Grid.Row="2" Grid.Column="3" Text="偏置" Style="{StaticResource Label}" HorizontalAlignment="Right"/>
-                <ctrl:NumberUnitBox x:Name="GenOffsetBox" Grid.Row="2" Grid.Column="4"
+                <TextBlock Grid.Row="2" Grid.Column="6" Text="偏置" Style="{StaticResource Label}" HorizontalAlignment="Right"/>
+                <ctrl:NumberUnitBox x:Name="GenOffsetBox" Grid.Row="2" Grid.Column="7"
                                     AutoConvert="False"
                                     Units="V,mV,uV" BaseUnit="V" Unit="V" Text="0"/>
 
-                <TextBlock Grid.Row="2" Grid.Column="6" Text="高" Style="{StaticResource Label}" HorizontalAlignment="Right"/>
-                <ctrl:NumberUnitBox x:Name="GenHighBox" Grid.Row="2" Grid.Column="7"
+                <TextBlock Grid.Row="2" Grid.Column="9" Text="高" Style="{StaticResource Label}" HorizontalAlignment="Right"/>
+                <ctrl:NumberUnitBox x:Name="GenHighBox" Grid.Row="2" Grid.Column="10"
                                     AutoConvert="False"
                                     Units="V,mV,uV" BaseUnit="V" Unit="V" Text="0.5"/>
 
-                <TextBlock Grid.Row="2" Grid.Column="9" Text="低" Style="{StaticResource Label}" HorizontalAlignment="Right"/>
-                <ctrl:NumberUnitBox x:Name="GenLowBox" Grid.Row="2" Grid.Column="10"
+                <TextBlock Grid.Row="2" Grid.Column="12" Text="低" Style="{StaticResource Label}" HorizontalAlignment="Right"/>
+                <ctrl:NumberUnitBox x:Name="GenLowBox" Grid.Row="2" Grid.Column="13"
                                     AutoConvert="False"
                                     Units="V,mV,uV" BaseUnit="V" Unit="V" Text="-0.5"/>
 
                 <!-- ===== 行 C：波形参数 = 占空比 · 脉宽 · 对称度 · 上升沿 ===== -->
-                <TextBlock Grid.Row="4" Text="占空比" Style="{StaticResource Label}" HorizontalAlignment="Right"/>
+                <TextBlock Grid.Row="4" Grid.Column="3" Text="占空比" Style="{StaticResource Label}" HorizontalAlignment="Right"/>
                 <!-- 只有单一单位 '%'，AutoConvert 走不到（单位表不是 1000 的幂链） -->
-                <ctrl:NumberUnitBox x:Name="GenDutyBox" Grid.Row="4" Grid.Column="1"
+                <ctrl:NumberUnitBox x:Name="GenDutyBox" Grid.Row="4" Grid.Column="4"
                                     Units="%" BaseUnit="%" Unit="%" Text="50"/>
 
-                <TextBlock Grid.Row="4" Grid.Column="3" Text="脉宽" Style="{StaticResource Label}" HorizontalAlignment="Right"/>
+                <TextBlock Grid.Row="4" Grid.Column="6" Text="脉宽" Style="{StaticResource Label}" HorizontalAlignment="Right"/>
                 <!-- Text 存基准单位（s）的真值：0.0005 s = 500 us -->
-                <ctrl:NumberUnitBox x:Name="GenPulseWidthBox" Grid.Row="4" Grid.Column="4"
+                <ctrl:NumberUnitBox x:Name="GenPulseWidthBox" Grid.Row="4" Grid.Column="7"
                                     Units="s,ms,us" BaseUnit="s" Unit="us" Text="0.0005"/>
 
-                <TextBlock Grid.Row="4" Grid.Column="6" Text="对称度" Style="{StaticResource Label}" HorizontalAlignment="Right"/>
-                <ctrl:NumberUnitBox x:Name="GenSymmetryBox" Grid.Row="4" Grid.Column="7"
+                <TextBlock Grid.Row="4" Grid.Column="9" Text="对称度" Style="{StaticResource Label}" HorizontalAlignment="Right"/>
+                <ctrl:NumberUnitBox x:Name="GenSymmetryBox" Grid.Row="4" Grid.Column="10"
                                     Units="%" BaseUnit="%" Unit="%" Text="50"/>
 
-                <TextBlock Grid.Row="4" Grid.Column="9" Text="上升沿" Style="{StaticResource Label}" HorizontalAlignment="Right"/>
-                <ctrl:NumberUnitBox x:Name="GenLeadBox" Grid.Row="4" Grid.Column="10"
+                <TextBlock Grid.Row="4" Grid.Column="12" Text="上升沿" Style="{StaticResource Label}" HorizontalAlignment="Right"/>
+                <ctrl:NumberUnitBox x:Name="GenLeadBox" Grid.Row="4" Grid.Column="13"
                                     Units="s,ns" BaseUnit="s" Unit="ns" Text="0.000000001"/>
             </Grid>
 

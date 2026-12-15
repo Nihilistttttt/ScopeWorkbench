@@ -116,6 +116,7 @@ public partial class MainWindow : Window
 
     private System.Windows.Controls.TextBlock GenStatusText => GeneratorCard.GenStatusText;
     private System.Windows.Controls.ComboBox GenWaveCombo => GeneratorCard.GenWaveCombo;
+    private System.Windows.Controls.ComboBox GenChannelCombo => GeneratorCard.GenChannelCombo;
     private Controls.NumberUnitBox GenFreqBox => GeneratorCard.GenFreqBox;
     private Controls.NumberUnitBox GenPhaseBox => GeneratorCard.GenPhaseBox;
     private Controls.NumberUnitBox GenVppBox => GeneratorCard.GenVppBox;
@@ -316,7 +317,7 @@ public partial class MainWindow : Window
         GeneratorCard.GenOutputButton.Click += GenOutputButton_Click;
         GeneratorCard.GenReadButton.Click += ReadDgWave_Click;
         GeneratorCard.GenOpenFullButton.Click += OpenSignalGenerator_Click;
-        GeneratorCard.GenChannelButton.Click += GenChannelButton_Click;
+        GeneratorCard.GenChannelCombo.SelectionChanged += GenChannelCombo_SelectionChanged;
         TimebaseCard.TbAutoButton.Click += AutoTimebase_Click;
         TimebaseCard.TbMinusButton.Click += NudgeTimebaseMinus_Click;
         TimebaseCard.TbPlusButton.Click += NudgeTimebasePlus_Click;
@@ -3660,19 +3661,27 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// 「编辑 CH{n}」按钮：把当前界面状态存回当前通道快照 → 切到另一通道并恢复其快照。
+    /// 通道选择框（行 A 第一列「通道 [CH1/CH2]」，2026-12-15 用户要求）：
+    /// 把当前界面状态存回当前通道快照 → 切到所选通道并恢复其快照。
     /// 切换是纯界面动作，不发任何仪器命令；两个通道的参数/输出状态/应用基线（ESP 跟随）
     /// 分别记忆。「应用」「开启输出」「读取」都作用于切换后的通道。
     /// </summary>
-    private void GenChannelButton_Click(object sender, RoutedEventArgs e)
+    private bool _genChSwitching;
+    private void GenChannelCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
+        if (_genChSwitching) return;
+        int idx = GenChannelCombo.SelectedIndex;   // 0 = CH1, 1 = CH2
+        if (idx < 0 || idx == _genChActive) return;
         int from = _genChActive + 1;
         SaveGenSnapshotFromUi();
-        _genChActive = 1 - _genChActive;
-        int to = _genChActive + 1;
-        LoadGenSnapshotToUi(_genCh[_genChActive]);
-        GeneratorCard.GenChannelButton.Content = "编辑 CH" + to;
-        Log($"信号源编辑通道 CH{from} → CH{to}（各通道参数与输出状态独立记忆，未发仪器命令）");
+        _genChActive = idx;
+        _genChSwitching = true;
+        try
+        {
+            LoadGenSnapshotToUi(_genCh[_genChActive]);
+        }
+        finally { _genChSwitching = false; }
+        Log($"信号源编辑通道 CH{from} → CH{_genChActive + 1}（各通道参数与输出状态独立记忆，未发仪器命令）");
     }
 
     // ---------------- 方案组 Presets ----------------
