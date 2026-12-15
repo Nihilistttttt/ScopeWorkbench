@@ -44,6 +44,14 @@ public static class CyclePeakAnalyzer
         if (times is null || volts is null) return Fail("输入为空");
         if (times.Length != volts.Length) return Fail("时间/电压数组长度不一致");
         if (volts.Length < 10) return Fail("采样点不足（<10），无法做周期分析");
+        // P1-2：时间轴必须严格单调且样本有限，否则周期/峰值没有物理意义。
+        for (int i = 1; i < times.Length; i++)
+        {
+            if (!double.IsFinite(times[i]) || !double.IsFinite(times[i - 1]) || times[i] <= times[i - 1])
+                return Fail("时间列非严格单调，无法分析周期");
+        }
+        for (int i = 0; i < volts.Length; i++)
+            if (!double.IsFinite(volts[i])) return Fail("电压含非有限值（NaN/Inf），无法分析周期");
         topPercent = Math.Clamp(topPercent, 50, 100);
         int n = volts.Length;
 
@@ -106,13 +114,14 @@ public static class CyclePeakAnalyzer
         if (period <= 0) return Fail("周期非正");
         double freq = 1.0 / period;
 
-        // 4) 按过零点分段（最后一段取到数据末尾），每段降序取前 (100−topPercent)% 样本求均值
+        // 4) 按过零点分段：只统计**完整周期** [start_k, start_{k+1})；最后一段从最后一个过零点
+        //    到数据末尾，没有下一个过零点可确认周期结束，属于不完整周期，不再计入峰值统计（P1-2）。
         var peaks = new List<CyclePeak>();
         double sum = 0, min = double.MaxValue, max = double.MinValue;
-        for (int k = 0; k < starts.Count; k++)
+        for (int k = 0; k + 1 < starts.Count; k++)
         {
             int from = starts[k];
-            int to = k + 1 < starts.Count ? starts[k + 1] : n;
+            int to = starts[k + 1];
             int len = to - from;
             if (len <= 0) continue;
 

@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -43,26 +43,43 @@ public sealed class AppSettings
     public int RemotePort { get; set; } = 8765;
 
     /// <summary>
+    /// 手机控制的监听接口：hotspot = Windows 热点网卡（192.168.137.x），loopback = 仅本机 127.0.0.1。
+    /// 远程服务默认关闭，不会在启动时自动监听；该字段只保存用户显式启动时选择的接口。
+    /// </summary>
+    public string RemoteBindMode { get; set; } = "hotspot";
+
+    /// <summary>
     /// 默认方案名（2026-12-14 用户要求）：开软件后（以及自动连接完成后）自动应用这套测量方案。
     /// 空 = 未设置默认方案。方案在方案组编辑窗勾选「设为默认」时写入。
     /// </summary>
     public string DefaultPreset { get; set; } = "";
 
-    private static string FilePath => Path.Combine(
+    /// <summary>配置文件加载失败时本次会话进入只读，不再把默认值写回。</summary>
+    [JsonIgnore]
+    public bool IsReadOnly { get; private set; }
+
+    [JsonIgnore]
+    public string? LoadError { get; private set; }
+
+    public static string FilePath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
         "ScopeWorkbench", "settings.json");
 
     public static AppSettings Load()
     {
-        // SW-06: 原子读 + 损坏备份（JsonFileStore 会把坏文件改名成 settings.json.bad-* 再回退 null）。
-        var loaded = JsonFileStore.Load<AppSettings>(FilePath);
-        if (loaded == null)
+        // SW-06 / P0-4: 缺失、损坏、IO 错误必须区分。读取失败或损坏时只回退默认对象，
+        // 同时把路径标记为只读保护，关闭时不会再覆盖原文件。
+        var result = JsonFileStore.Load<AppSettings>(FilePath);
+        if (result.Status != JsonLoadStatus.Loaded)
         {
-            // 首次启动或文件损坏：用默认值（默认 30 分钟）。
             var fresh = new AppSettings();
             fresh.SelfCalTimeoutMinutes = Math.Max(1, fresh.SelfCalTimeoutMinutes);
+            fresh.IsReadOnly = result.IsFailure;
+            fresh.LoadError = result.Message;
             return fresh;
         }
+
+        var loaded = result.Value ?? new AppSettings();
 
         // P2-F4: 迁移判定要看"原始键名"（旧键带 JsonIgnore，反序列化进不了对象），
         // 所以这里读一次原文并把字符串交给迁移方法，迁移内部不再二次读盘。

@@ -4,8 +4,9 @@
                 xmlns:ctrl="clr-namespace:ScopeWorkbench.Controls">
     <!--
         B4-3 卡片拆分：手机控制卡。
-        纯视图：启动/停止/复制三个按钮的 Click 特性已删除，由 MainWindow 构造函数挂接
-        （字段名 RemoteStartButton / RemoteStopButton / RemoteCopyButton）。
+        纯视图：启动/停止/复制地址/复制令牌四个按钮的 Click 特性已删除，由 MainWindow 构造函数挂接
+        （字段名 RemoteStartButton / RemoteStopButton / RemoteCopyButton / RemoteCopyTokenButton）。
+        P0-1：启动前选择明确监听接口；令牌由服务端每次启动生成，关闭后失效。
     -->
     <GroupBox>
         <GroupBox.Header>
@@ -32,10 +33,23 @@
             <TextBlock x:Name="RemoteUrlText" Text="http://192.168.137.1:8765/mobile"
                        Style="{StaticResource Mono}" FontSize="12" Foreground="{StaticResource AccentHover}"/>
             <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                <TextBlock Text="监听接口" VerticalAlignment="Center" Foreground="{StaticResource TextMuted}"/>
+                <ComboBox x:Name="RemoteBindBox" SelectedIndex="0" MinWidth="170" Margin="8,0,0,0"
+                          ToolTip="热点接口供同一热点的手机访问；仅本机只监听 127.0.0.1">
+                    <ComboBoxItem Content="热点接口"/>
+                    <ComboBoxItem Content="仅本机"/>
+                </ComboBox>
+            </StackPanel>
+            <TextBlock x:Name="RemoteTokenText" Text="令牌: —" Margin="0,6,0,0"
+                       Style="{StaticResource Mono}" FontSize="11"
+                       Foreground="{StaticResource TextMuted}" TextWrapping="Wrap" MaxWidth="398"
+                       ToolTip="手机端顶部「访问令牌」填写；每次启动重新生成，停止或重启后旧令牌失效"/>
+            <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
                 <Button x:Name="RemoteStartButton" Content="启动" MinWidth="64"/>
                 <Button x:Name="RemoteStopButton" Content="停止" Style="{StaticResource DangerOutlineButton}"
                         MinWidth="64" Margin="12,0,8,0"/>
-                <Button x:Name="RemoteCopyButton" Content="复制" MinWidth="64" Margin="0"/>
+                <Button x:Name="RemoteCopyButton" Content="复制地址" MinWidth="64" Margin="0"/>
+                <Button x:Name="RemoteCopyTokenButton" Content="复制令牌" MinWidth="64" Margin="8,0,0,0"/>
             </StackPanel>
         </StackPanel>
     </GroupBox>

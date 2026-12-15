@@ -134,10 +134,16 @@ public sealed class DgController : IDisposable
                 try
                 {
                     var task = tcp.ConnectAsync(host, port);
-                    if (!task.Wait(4000))
+                    try
+                    {
+                        // 超时抛 TimeoutException；连接被拒绝直接抛原始 SocketException（不再包成 AggregateException）。
+                        task.WaitAsync(TimeSpan.FromMilliseconds(4000)).GetAwaiter().GetResult();
+                    }
+                    catch (TimeoutException)
                     {
                         _ = task.ContinueWith(t => _ = t.Exception,
                             TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously);
+                        try { tcp.Close(); } catch { } // 超时分支尚未把局部 tcp 交给字段，必须自己关掉
                         throw new TimeoutException($"连接信号发生器 {host}:{port} 超时");
                     }
                     _tcp = tcp;
@@ -153,6 +159,12 @@ public sealed class DgController : IDisposable
                 }
                 catch
                 {
+                    // 超时分支尚未把局部 tcp 交给字段，必须自己关掉（否则每次失败的候选连接都泄漏一个半开 socket，
+                    // 内核还会替它继续重试 SYN 约 20 秒）。
+                    if (!ReferenceEquals(_tcp, tcp))
+                    {
+                        try { tcp.Close(); } catch { }
+                    }
                     Dispose();
                     throw;
                 }
@@ -232,19 +244,38 @@ public sealed class DgController : IDisposable
         // SW-10: 单条下发也进锁；Monitor 可重入，所以 Query/SetSine 内部再调 Write 不会死锁。
         lock (_sync)
         {
-            if (!_open)
-                throw new InvalidOperationException("信号发生器未连接");
-            var line = command.Trim() + "\n";
-            if (_isLan)
-            {
-                var data = Encoding.ASCII.GetBytes(line);
-                _stream!.Write(data, 0, data.Length);
-                _stream.Flush();
-            }
-            else
-            {
-                _visa!.Write(_session, line);
-            }
+            WriteCore(command);
+        }
+    }
+
+    /// <summary>
+    /// P1-4：会话级序列事务——整组命令在同一把会话锁内依次写出，不会被其它调用者（信号源窗口 /
+    /// 主窗口读取 / 状态采样 / 远程命令）插进中间。中途失败即抛出，后面的命令不再下发。
+    /// </summary>
+    public void WriteSequence(IReadOnlyList<string> commands)
+    {
+        if (commands == null) throw new ArgumentNullException(nameof(commands));
+        lock (_sync)
+        {
+            foreach (var command in commands)
+                WriteCore(command);
+        }
+    }
+
+    private void WriteCore(string command)
+    {
+        if (!_open)
+            throw new InvalidOperationException("信号发生器未连接");
+        var line = command.Trim() + "\n";
+        if (_isLan)
+        {
+            var data = Encoding.ASCII.GetBytes(line);
+            _stream!.Write(data, 0, data.Length);
+            _stream.Flush();
+        }
+        else
+        {
+            _visa!.Write(_session, line);
         }
     }
 
@@ -282,24 +313,28 @@ public sealed class DgController : IDisposable
 
     public void SetSine(double frequencyHz, double vpp, double offsetV, double phaseDeg = 0)
     {
+        if (!double.IsFinite(frequencyHz) || !double.IsFinite(vpp) || !double.IsFinite(offsetV) || !double.IsFinite(phaseDeg))
+            throw new ArgumentException("信号源参数必须是有限数（拒绝 NaN/Infinity）");
         if (vpp < 0.001 || vpp > MaxVpp)
             throw new ArgumentOutOfRangeException(nameof(vpp), $"幅度必须在 0.001~{MaxVpp} Vpp 内");
         // SW-10: 一条"设正弦"是一组 6 条命令，整组进锁，别让别的线程插进中间。
         lock (_sync)
         {
-            Write(":SOUR1:APPL:SIN");
+            WriteCore(":SOUR1:APPL:SIN");
             // SW-28: 用 InvariantCulture。默认 ToString 在逗号小数区域（如 de-DE）会发出 "1,5"，
             // 设备按 "1" 解析并报错，表现为"设了 1.5 V 实际是 1 V 或直接失败"。
-            Write(":SOUR1:FREQ " + frequencyHz.ToString("G12", CultureInfo.InvariantCulture));
-            Write(":SOUR1:VOLT:UNIT VPP");
-            Write(":SOUR1:VOLT " + vpp.ToString("G12", CultureInfo.InvariantCulture));
-            Write(":SOUR1:VOLT:OFFS " + offsetV.ToString("G12", CultureInfo.InvariantCulture));
-            Write(":SOUR1:PHAS " + phaseDeg.ToString("G12", CultureInfo.InvariantCulture));
+            WriteCore(":SOUR1:FREQ " + DgCommandBuilder.Inv(frequencyHz));
+            WriteCore(":SOUR1:VOLT:UNIT VPP");
+            WriteCore(":SOUR1:VOLT " + DgCommandBuilder.Inv(vpp));
+            WriteCore(":SOUR1:VOLT:OFFS " + DgCommandBuilder.Inv(offsetV));
+            WriteCore(":SOUR1:PHAS " + DgCommandBuilder.Inv(phaseDeg));
         }
     }
 
     public void SetHighLow(double highV, double lowV, double phaseDeg = 0)
     {
+        if (!double.IsFinite(highV) || !double.IsFinite(lowV) || !double.IsFinite(phaseDeg))
+            throw new ArgumentException("信号源电平/相位必须是有限数（拒绝 NaN/Infinity）");
         if (highV <= lowV)
             throw new ArgumentException("高电平必须大于低电平");
         if (highV - lowV > MaxVpp)
@@ -307,38 +342,53 @@ public sealed class DgController : IDisposable
         // SW-10: 整组进锁（HIGH/LOW 是成对语义，中间被插入别的命令会短暂给出错误电平）。
         lock (_sync)
         {
-            Write(":SOUR1:APPL:SIN");
-            Write(":SOUR1:PHAS " + phaseDeg.ToString("G12", CultureInfo.InvariantCulture));
+            WriteCore(":SOUR1:APPL:SIN");
+            WriteCore(":SOUR1:PHAS " + DgCommandBuilder.Inv(phaseDeg));
             // SW-28: 同上，数值必须按 InvariantCulture 格式化。
-            Write(":SOUR1:VOLT:HIGH " + highV.ToString("G12", CultureInfo.InvariantCulture));
-            Write(":SOUR1:VOLT:LOW " + lowV.ToString("G12", CultureInfo.InvariantCulture));
+            WriteCore(":SOUR1:VOLT:HIGH " + DgCommandBuilder.Inv(highV));
+            WriteCore(":SOUR1:VOLT:LOW " + DgCommandBuilder.Inv(lowV));
         }
     }
 
     /// <summary>切换指定通道的输出（2026-12-15 通道化；:OUTP2:STAT 已真机验证与 CH1 同构）。</summary>
-    public void SetOutput(bool on, int ch = 1) => Write($":OUTP{ch}:STAT " + (on ? "ON" : "OFF"));
+    public void SetOutput(bool on, int ch = 1)
+    {
+        ValidateChannel(ch);
+        Write($":OUTP{ch.ToString(CultureInfo.InvariantCulture)}:STAT " + (on ? "ON" : "OFF"));
+    }
+
+    private static void ValidateChannel(int ch)
+    {
+        if (ch != 1 && ch != 2)
+            throw new ArgumentOutOfRangeException(nameof(ch), "信号发生器只有 CH1/CH2 两个通道");
+    }
 
     public (double freq, double vpp, double offset, double phase, bool output, double high, double low) ReadAll(int ch = 1)
     {
+        ValidateChannel(ch);
         // SW-10: 6 条回读当成一次事务，避免与下发交错读出错位数据。
         lock (_sync)
         {
-            string src = ":SOUR" + ch.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            double freq = Parse(Query(src + ":FREQ?"));
-            double vpp = Parse(Query(src + ":VOLT?"));
-            double offset = Parse(Query(src + ":VOLT:OFFS?"));
-            double phase = Parse(Query(src + ":PHAS?"));
-            bool output = Query($":OUTP{ch}:STAT?").Trim().Equals("ON", StringComparison.OrdinalIgnoreCase);
+            string src = ":SOUR" + ch.ToString(CultureInfo.InvariantCulture);
+            double freq = Parse(Query(src + ":FREQ?"), "FREQ");
+            double vpp = Parse(Query(src + ":VOLT?"), "VOLT");
+            double offset = Parse(Query(src + ":VOLT:OFFS?"), "VOLT:OFFS");
+            double phase = Parse(Query(src + ":PHAS?"), "PHAS");
+            var outState = Query($":OUTP{ch.ToString(CultureInfo.InvariantCulture)}:STAT?").Trim();
+            bool output = outState.Equals("ON", StringComparison.OrdinalIgnoreCase) || outState == "1";
             double high = offset + vpp / 2.0;
             double low = offset - vpp / 2.0;
             return (freq, vpp, offset, phase, output, high, low);
         }
     }
 
-    private static double Parse(string text)
+    /// <summary>P1-4：回读解析失败必须报错，不再静默返回 0 去覆盖界面/配置。</summary>
+    internal static double Parse(string text, string field = "")
     {
-        return double.TryParse(text.Trim().Trim('"'), System.Globalization.NumberStyles.Float,
-            System.Globalization.CultureInfo.InvariantCulture, out var value) ? value : 0;
+        var s = (text ?? "").Trim().Trim('"');
+        if (!double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) || !double.IsFinite(value))
+            throw new InvalidDataException($"信号发生器回读无法解析（{(field.Length == 0 ? "数值" : field)}）: \"{text}\"");
+        return value;
     }
 
     public void Dispose()

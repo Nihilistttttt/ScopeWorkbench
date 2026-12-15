@@ -1,5 +1,6 @@
-﻿using System;
+using System;
 using System.IO;
+using System.Text.Json.Serialization;
 
 namespace ScopeWorkbench.Services;
 
@@ -21,6 +22,12 @@ public sealed class UiSettings
     public string InputTextAlign { get; set; } = "Center";
     public double InputFontSize { get; set; } = 13;
 
+    [JsonIgnore]
+    public bool IsReadOnly { get; private set; }
+
+    [JsonIgnore]
+    public string? LoadError { get; private set; }
+
     public UiSettings Clone() => (UiSettings)MemberwiseClone();
 
     public static string FilePath => Path.Combine(
@@ -29,8 +36,15 @@ public sealed class UiSettings
 
     public static UiSettings Load()
     {
-        // SW-06: 原子读；损坏文件由 JsonFileStore 归档成 ui-settings.json.bad-* 后回退默认值。
-        return JsonFileStore.Load<UiSettings>(FilePath) ?? new UiSettings();
+        // SW-06 / P0-4: 读取失败/损坏时回退默认对象并进入只读保护。
+        var result = JsonFileStore.Load<UiSettings>(FilePath);
+        if (result.Status == JsonLoadStatus.Loaded && result.Value != null)
+            return result.Value;
+        return new UiSettings
+        {
+            IsReadOnly = result.IsFailure,
+            LoadError = result.Message,
+        };
     }
 
     public void Save()

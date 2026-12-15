@@ -5,7 +5,8 @@ using System.Text.RegularExpressions;
 namespace ScopeWorkbench.Analysis;
 
 /// <summary>
-/// CSV 波形文件的解析结果。<see cref="Times"/> 与每个通道的 <c>Volts</c> 等长（同一行要么全成功要么整行跳过）；
+/// CSV 波形文件的解析结果。<see cref="Times"/> 与每个通道的 <c>Volts</c> 等长；
+/// 任一行缺列/坏值/时间非递增都会使整个文件按损坏返回 null（不再静默跳行）。
 /// <see cref="SecPerDiv"/> / <see cref="ScaleVPerDiv"/> 来自同名 .json（读取失败不影响 CSV 本身，置 null）。
 /// </summary>
 public sealed record WaveCsvData(
@@ -17,7 +18,9 @@ public sealed record WaveCsvData(
 /// <summary>
 /// ScopeWorkbench 保存的 CSV 波形文件解析器（离线查看 / 波形预览窗「打开CSV」共用）。
 /// 文件格式：首行列头（<c>time_s,ch1_v,ch2_v,ch3_v,ch4_v</c>，通道列数动态识别，可少于 4），
-/// 之后每行逗号分隔浮点（秒、伏）；数字解析失败的行整行跳过。
+/// 之后每行逗号分隔浮点（秒、伏）。P1-2：任一行缺列/数字非法/非有限值、时间列非严格递增
+/// （与 <see cref="CyclePeakAnalyzer"/> 口径一致）、或行数超上限都视为损坏文件返回 null，
+/// 不再静默跳行（避免把截断当完整数据）。
 /// </summary>
 public static class WaveCsv
 {
@@ -71,32 +74,39 @@ public static class WaveCsv
             }
             if (timeCol < 0 || channelCols.Count == 0) return null;
 
-            // ---- 数据行：逐行解析，失败的行整行跳过 ----
+            // ---- 数据行：逐行解析，任何缺行/坏值/时间回退都按损坏拒绝 ----
             var times = new List<double>();
             var volts = channelCols.Select(_ => new List<double>()).ToList();
             long rowCount = 0;
             using (var sr = OpenText(path))
             {
                 string? line;
-                bool first = true;
+                bool headerSkipped = false;
                 while ((line = sr.ReadLine()) != null)
                 {
-                    if (first) { first = false; continue; }   // 列头行
+                    // 跳过列头之前的空行与列头行（与第一遍定位 headerLine 的口径一致）。
+                    if (!headerSkipped)
+                    {
+                        if (line.Trim().Length == 0) continue;
+                        headerSkipped = true;
+                        continue;
+                    }
                     if (line.Trim().Length == 0) continue;
                     if (++rowCount > MaxRows) return null;    // 防呆：超上限视为坏文件
 
                     var cells = line.Split(',');
-                    if (cells.Length <= Math.Max(timeCol, channelCols[^1].Col)) continue;
-                    if (TryNum(cells[timeCol]) is not { } t) continue;
+                    if (cells.Length <= Math.Max(timeCol, channelCols[^1].Col)) return null;
+                    if (TryNum(cells[timeCol]) is not { } t || !double.IsFinite(t)) return null;
+                    // 时间列必须严格递增（无回退、无重复）；与 CyclePeakAnalyzer 的分析前提一致。
+                    if (times.Count > 0 && t <= times[^1]) return null;
 
                     var rowVolts = new double[channelCols.Count];
-                    bool ok = true;
                     for (int i = 0; i < channelCols.Count; i++)
                     {
-                        if (TryNum(cells[channelCols[i].Col]) is not { } v) { ok = false; break; }
+                        if (TryNum(cells[channelCols[i].Col]) is not { } v || !double.IsFinite(v))
+                            return null;
                         rowVolts[i] = v;
                     }
-                    if (!ok) continue;   // 任一通道列坏 → 整行跳过，保证各通道等长
 
                     times.Add(t);
                     for (int i = 0; i < channelCols.Count; i++) volts[i].Add(rowVolts[i]);

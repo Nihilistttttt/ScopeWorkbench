@@ -38,11 +38,16 @@ public static class DeviceDiscovery
         var result = new List<ScopeCandidate>();
         foreach (var ip in found.Distinct())
         {
+            if (ct.IsCancellationRequested) break;
             try
             {
                 using var scope = new ScopeClient();
                 scope.Connect(ip, 5555, 1200);
-                result.Add(new ScopeCandidate(ip, scope.Query("*IDN?")));
+                var idn = scope.Query("*IDN?");
+                // P2-3 (D8)：5555 网段上信号发生器（DG 开头）与示波器会同时应答，必须按型号过滤，
+                // 否则同一网段上的 DG 会被当成示波器候选（然后被示波器流程当示波器用）。
+                if (IsScopeIdn(idn))
+                    result.Add(new ScopeCandidate(ip, idn));
             }
             catch
             {
@@ -50,6 +55,17 @@ public static class DeviceDiscovery
         }
         progress?.Report($"扫描完成，找到 {result.Count} 台示波器");
         return result;
+    }
+
+    /// <summary>RIGOL 示波器 *IDN? 型号前缀（MSO/DS/DHO/HDO）；DG 信号源等其它 5555 设备返回 false。</summary>
+    private static bool IsScopeIdn(string idn)
+    {
+        var parts = idn.Split(',');
+        var model = parts.Length >= 2 ? parts[1].Trim() : "";
+        return model.StartsWith("MSO", StringComparison.OrdinalIgnoreCase)
+               || model.StartsWith("DS", StringComparison.OrdinalIgnoreCase)
+               || model.StartsWith("DHO", StringComparison.OrdinalIgnoreCase)
+               || model.StartsWith("HDO", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -78,6 +94,7 @@ public static class DeviceDiscovery
         var result = new List<ScopeCandidate>();
         foreach (var ip in found.Distinct())
         {
+            if (ct.IsCancellationRequested) break;
             try
             {
                 using var probe = new ScopeClient();

@@ -1,8 +1,12 @@
 using System.IO;
+using System.Globalization;
 using System.Net.Sockets;
 using System.Text;
 
 namespace ScopeWorkbench.Services;
+
+/// <summary>一次已验证的电压/电流设定及其回读值。</summary>
+public sealed record SpdSettingReadback(int Channel, double Voltage, double Current);
 
 /// <summary>
 /// Siglent SPD3303X-E 的 VXI-11 SCPI 客户端（纯 TCP 实现，无外部依赖）。
@@ -30,7 +34,10 @@ namespace ScopeWorkbench.Services;
 ///       CH3 输出状态在寄存器中无对应位（只能由界面记录最后一次写入值）。
 ///       见 <see cref="QueryStatus"/> / <see cref="QueryTrack"/> / <see cref="GetOutputState"/>。</item>
 /// <item>可用回读：*IDN?、SYST:ERR?、SYST:STAT?（见上）、SYST:VERS?、MEAS:VOLT/CURR/POWEr? CH1|CH2、
-///       CH1|CH2:VOLT?/CURR?、VOLT?/CURR? CH{n}、INST?（当前操作通道）。</item>
+///       CH1:VOLT?/CH2:VOLT?/CH1:CURR?/CH2:CURR?、INST?（当前操作通道）。
+///       2026-12-15 真机验证修正：后缀式 <c>VOLT? CH2</c> 会忽略通道、总返回当前通道（INST=CH1）的值，
+///       必须用前缀式 <c>CH2:VOLT?</c>；<c>CH3:VOLT?/CH3:CURR?</c> 实测恒为空（CH3 无设定回读）。
+///       SYST:ERR? 真机格式是 <c>"0  No Error"</c>（两个空格），不是手册的 <c>"0,No error"</c>。</item>
 /// <item>CH3 远程开关（OUTP CH3,x）是固件 1.01.01.02.03（2016-12-02 修订历史）才加入的功能；
 ///       更早固件（如本机 1.01.01.02.01R3）发送后设备静默拒绝（错误队列记
 ///       "3 Command keywords were not recognized"），传输层无异常。见 <see cref="SupportsCh3Output"/>。</item>
@@ -50,6 +57,14 @@ public sealed class SpdController : IDisposable
     private const int PortmapGetPort = 3;
     private const int IPPROTO_TCP = 6;
     private const int DefaultCorePort = 9009;
+    // 服务层兜底的硬件包络：分开 0-32V/3A，串联 0-64V，并联 0-6A；CH3 只有 5V/3A 级。
+    // 更精确的模式相关上限仍由 UI 按跟踪模式收紧；这里负责挡住非法通道、NaN/Infinity 和明显越界。
+    private const double MaxChannel12Voltage = 64.0;
+    private const double MaxChannel12Current = 6.0;
+    private const double MaxChannel3Voltage = 5.0;
+    private const double MaxChannel3Current = 3.0;
+    private const double MinSettingTolerance = 0.01;
+    private const double RelativeSettingTolerance = 0.002;
 
     private TcpClient? _tcp;
     private NetworkStream? _stream;
@@ -69,52 +84,83 @@ public sealed class SpdController : IDisposable
     /// <summary>
     /// 连接电源并建立 VXI-11 link。<paramref name="port"/> 传 0（默认）时先走 portmap 探测，
     /// 失败回落 9009（实测该固件 CORE 固定注册在 9009）。
+    /// P1-6：整个连接/握手/替换状态都在会话锁内完成（状态机不在锁外交接），
+    /// 失败分支关闭本次新建的局部 socket，并校验 *IDN? 确为 SIGLENT SPD 电源。
     /// </summary>
     public void Connect(string host, int timeoutMs = 4000, int port = 0)
     {
-        Dispose();
-        Host = host.Trim();
-        _ioTimeoutMs = timeoutMs;
-
-        int corePort = port > 0 ? port : ResolveCorePort(Host);
-        var tcp = new TcpClient();
-        try
+        lock (_sync)
         {
-            var task = tcp.ConnectAsync(Host, corePort);
-            if (!task.Wait(timeoutMs))
+            DisposeCore();
+            Host = host.Trim();
+            _ioTimeoutMs = timeoutMs;
+
+            int corePort = port > 0 ? port : ResolveCorePort(Host);
+            var tcp = new TcpClient();
+            try
             {
-                // 观察者防 UnobservedTaskException（同 ScopeClient.Connect 的做法）
-                _ = task.ContinueWith(t => _ = t.Exception,
-                    TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously);
-                throw new TimeoutException($"连接电源 {Host}:{corePort} 超时");
+                var task = tcp.ConnectAsync(Host, corePort);
+                try
+                {
+                    // 超时抛 TimeoutException；连接被拒绝直接抛原始 SocketException（不再包成 AggregateException）。
+                    task.WaitAsync(TimeSpan.FromMilliseconds(Math.Max(0, timeoutMs))).GetAwaiter().GetResult();
+                }
+                catch (TimeoutException)
+                {
+                    // 观察者防 UnobservedTaskException（同 ScopeClient.Connect 的做法）
+                    _ = task.ContinueWith(t => _ = t.Exception,
+                        TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously);
+                    throw new TimeoutException($"连接电源 {Host}:{corePort} 超时");
+                }
+                _tcp = tcp;
+                _stream = tcp.GetStream();
+                _stream.ReadTimeout = timeoutMs;
+                _stream.WriteTimeout = timeoutMs;
+
+                // create_link(clientId=0, lockDevice=false, lockTimeout=0, "inst0")
+                var args = new Xdr();
+                args.Int(0);
+                args.Bool(false);
+                args.Uint(0);
+                args.String("inst0");
+                var resp = Call(ProcCreateLink, args);
+                int error = resp.Int();
+                int lid = resp.Int();
+                if (error != 0 || lid < 0)
+                    throw new IOException($"电源 create_link 失败: error={error}");
+                _linkId = lid;
+
+                Idn = Query("*IDN?").Trim();
+                if (string.IsNullOrWhiteSpace(Idn))
+                    throw new IOException("电源未返回 *IDN?");
+                ValidatePowerModel();
             }
-            _tcp = tcp;
-            _stream = tcp.GetStream();
-            _stream.ReadTimeout = timeoutMs;
-            _stream.WriteTimeout = timeoutMs;
-
-            // create_link(clientId=0, lockDevice=false, lockTimeout=0, "inst0")
-            var args = new Xdr();
-            args.Int(0);
-            args.Bool(false);
-            args.Uint(0);
-            args.String("inst0");
-            var resp = Call(ProcCreateLink, args);
-            int error = resp.Int();
-            int lid = resp.Int();
-            if (error != 0 || lid < 0)
-                throw new IOException($"电源 create_link 失败: error={error}");
-            _linkId = lid;
-
-            Idn = Query("*IDN?").Trim();
-            if (string.IsNullOrWhiteSpace(Idn))
-                throw new IOException("电源未返回 *IDN?");
+            catch
+            {
+                // 超时分支尚未把局部 tcp 交给字段，必须自己关掉；其余由 DisposeCore/Dispose 收尾。
+                if (!ReferenceEquals(_tcp, tcp))
+                {
+                    try { tcp.Close(); } catch { }
+                }
+                Dispose();
+                throw;
+            }
         }
-        catch
+    }
+
+    /// <summary>P1-6：校验 *IDN? 厂商/型号，拒绝同网段其他 VXI-11 设备（如示波器/信号源）。</summary>
+    private void ValidatePowerModel()
+    {
+        var fields = Idn.Split(',');
+        var vendor = fields.Length >= 1 ? fields[0].Trim() : "";
+        var model = fields.Length >= 2 ? fields[1].Trim() : "";
+        bool ok = vendor.Contains("SIGLENT", StringComparison.OrdinalIgnoreCase)
+                  && model.StartsWith("SPD", StringComparison.OrdinalIgnoreCase);
+        if (!ok)
         {
-            // 连接失败必须回滚（同 ScopeClient：不留"半条连接"让 IsConnected 瞬间假在线）
             Dispose();
-            throw;
+            throw new InvalidOperationException(
+                $"该资源不是 SIGLENT SPD 系列电源（*IDN? = \"{Idn}\"），已拒绝连接");
         }
     }
 
@@ -173,34 +219,155 @@ public sealed class SpdController : IDisposable
     /// CH3 在不支持该命令的固件（&lt;1.01.01.02.03）上会被设备静默拒绝，这里直接抛出防呆。</summary>
     public void SetOutput(int channel, bool on)
     {
+        ValidateChannel(channel);
         if (channel == 3 && !SupportsCh3Output)
             throw new NotSupportedException(
                 "本机固件不支持 CH3 远程开关（固件 1.01.01.02.03 起才支持），CH3 请用面板 On/Off 键");
-        Write($"OUTP CH{channel},{(on ? "ON" : "OFF")}");
+        WriteChecked($"OUTP CH{channel},{(on ? "ON" : "OFF")}", "设置输出");
     }
 
     /// <summary>跟踪模式：0=独立(分开) 1=串联 2=并联（设备无回读，调用方自行维护界面状态）。</summary>
     public void SetTrack(int mode)
     {
         if (mode is < 0 or > 2) throw new ArgumentOutOfRangeException(nameof(mode));
-        Write($"OUTP:TRACK {mode}");
+        WriteChecked($"OUTP:TRACK {mode}", "设置跟踪模式");
     }
 
-    /// <summary>设定输出电压（0~32V，串联模式在 UI 层放宽）。</summary>
-    public void SetVoltage(int channel, double volts) => Write($"CH{channel}:VOLT {volts:0.###}");
+    /// <summary>设定输出电压（服务层只校验硬件包络；串联/并联模式上限由 UI 及调用方约束）。</summary>
+    public void SetVoltage(int channel, double volts) => WriteChecked(FormatVoltageCommand(channel, volts), "设置电压");
 
-    /// <summary>设定恒流值。</summary>
-    public void SetCurrent(int channel, double amps) => Write($"CH{channel}:CURR {amps:0.###}");
+    /// <summary>设定恒流值（使用 InvariantCulture，逗号小数区域也必须是 <c>CH1:CURR 0.2</c>）。</summary>
+    public void SetCurrent(int channel, double amps) => WriteChecked(FormatCurrentCommand(channel, amps), "设置电流");
 
-    /// <summary>回读设定电压（VOLT? CH{n}，实测可用）。</summary>
-    public string QueryVoltageSetting(int channel) => Query($"VOLT? CH{channel}");
+    /// <summary>
+    /// 原子地写一个通道的电压+电流，并按设备协议校验：先清空错误队列，再写两条命令，
+    /// 读 <c>SYST:ERR?</c>（非零失败），最后回读 <c>CH{n}:VOLT?/CH{n}:CURR?</c> 按容差比对。
+    /// CH3 没有设定回读（真机恒返回空），只校验错误队列，返回请求值。
+    /// 任何一步失败都抛出异常，不能“写出去就算成功”。
+    /// </summary>
+    public SpdSettingReadback ApplyVoltageCurrentVerified(int channel, double volts, double amps)
+    {
+        var voltageCommand = FormatVoltageCommand(channel, volts);
+        var currentCommand = FormatCurrentCommand(channel, amps);
 
-    /// <summary>回读设定电流（CURR? CH{n}）。</summary>
-    public string QueryCurrentSetting(int channel) => Query($"CURR? CH{channel}");
+        lock (_sync)
+        {
+            Ensure();
+            ClearErrorQueueCore();
+            WriteCore(voltageCommand);
+            WriteCore(currentCommand);
+            ThrowIfErrorCore("应用电压/电流");
+
+            if (channel == 3)
+                return new SpdSettingReadback(3, volts, amps); // CH3 无设定回读（CH3:VOLT?/CURR? 恒空）
+
+            // P0-6 真机验证修正：后缀式 "VOLT? CH2" 忽略通道、返回当前通道（INST=CH1）的设定值，
+            // 必须用前缀式 "CH2:VOLT?" 才拿到对应通道的回读。
+            var voltageText = QueryCore(FormatVoltageQuery(channel));
+            var currentText = QueryCore(FormatCurrentQuery(channel));
+            if (!TryParseSetting(voltageText, out var actualVoltage))
+                throw new IOException($"电源电压回读无法解析: \"{voltageText}\"");
+            if (!TryParseSetting(currentText, out var actualCurrent))
+                throw new IOException($"电源电流回读无法解析: \"{currentText}\"");
+
+            double voltageTolerance = Math.Max(MinSettingTolerance, Math.Abs(volts) * RelativeSettingTolerance);
+            double currentTolerance = Math.Max(MinSettingTolerance, Math.Abs(amps) * RelativeSettingTolerance);
+            if (Math.Abs(actualVoltage - volts) > voltageTolerance)
+                throw new InvalidOperationException(
+                    $"电源电压回读不一致: 设定 {FormatSetting(volts)} V，设备回读 {voltageText} V（容差 ±{FormatSetting(voltageTolerance)} V）");
+            if (Math.Abs(actualCurrent - amps) > currentTolerance)
+                throw new InvalidOperationException(
+                    $"电源电流回读不一致: 设定 {FormatSetting(amps)} A，设备回读 {currentText} A（容差 ±{FormatSetting(currentTolerance)} A）");
+
+            return new SpdSettingReadback(channel, actualVoltage, actualCurrent);
+        }
+    }
+
+    /// <summary>拼装电压命令；同时作为服务层通道/范围校验收口，供离线测试。</summary>
+    public static string FormatVoltageCommand(int channel, double volts)
+    {
+        ValidateChannel(channel);
+        double max = channel == 3 ? MaxChannel3Voltage : MaxChannel12Voltage;
+        if (!double.IsFinite(volts) || volts < 0 || volts > max)
+            throw new ArgumentOutOfRangeException(nameof(volts),
+                $"通道 {channel} 电压必须在 0~{FormatSetting(max)} V 内");
+        return string.Create(CultureInfo.InvariantCulture, $"CH{channel}:VOLT {volts:0.###}");
+    }
+
+    /// <summary>拼装电流命令；同时作为服务层通道/范围校验收口，供离线测试。</summary>
+    public static string FormatCurrentCommand(int channel, double amps)
+    {
+        ValidateChannel(channel);
+        double max = channel == 3 ? MaxChannel3Current : MaxChannel12Current;
+        if (!double.IsFinite(amps) || amps < 0 || amps > max)
+            throw new ArgumentOutOfRangeException(nameof(amps),
+                $"通道 {channel} 电流必须在 0~{FormatSetting(max)} A 内");
+        return string.Create(CultureInfo.InvariantCulture, $"CH{channel}:CURR {amps:0.###}");
+    }
+
+    /// <summary>解析设备回读设定值，固定 InvariantCulture；非有限数（NaN/Inf）按解析失败处理。</summary>
+    public static bool TryParseSetting(string? text, out double value)
+    {
+        value = 0;
+        return double.TryParse((text ?? "").Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out value)
+               && double.IsFinite(value);
+    }
+
+    /// <summary>
+    /// 解析 <c>SYST:ERR?</c> 应答开头的错误码（P0-6 真机验证修正）。
+    /// 实测本机固件返回 <c>"0  No Error"</c> / <c>"3  Command keywords were not recognized"</c>
+    /// （码与文本之间是两个空格），而手册示例是 <c>"0,No error"</c>（逗号）；这里统一取开头的带符号整数，
+    /// 数字后必须是分隔符（逗号/空白）或行尾，避免把 <c>0x10</c> 之类的文本误当错误码。
+    /// </summary>
+    public static bool TryParseErrorCode(string? raw, out int code)
+    {
+        code = 0;
+        var s = (raw ?? "").Trim();
+        if (s.Length == 0)
+            return false;
+        int i = 0;
+        if (s[i] == '+' || s[i] == '-') i++;
+        int digitStart = i;
+        while (i < s.Length && s[i] >= '0' && s[i] <= '9') i++;
+        if (i == digitStart)
+            return false;
+        if (i < s.Length && s[i] != ',' && !char.IsWhiteSpace(s[i]))
+            return false;
+        return int.TryParse(s.AsSpan(0, i), NumberStyles.Integer, CultureInfo.InvariantCulture, out code);
+    }
+
+    /// <summary>拼装设定回读命令：前缀通道形式（<c>CH2:VOLT?</c>）。后缀式 <c>VOLT? CH2</c> 会忽略通道返回当前通道值（真机实测）。</summary>
+    public static string FormatVoltageQuery(int channel)
+    {
+        ValidateChannel(channel);
+        return string.Create(CultureInfo.InvariantCulture, $"CH{channel}:VOLT?");
+    }
+
+    /// <summary>拼装设定电流回读命令：前缀通道形式（<c>CH2:CURR?</c>），与 <see cref="FormatVoltageQuery"/> 同理。</summary>
+    public static string FormatCurrentQuery(int channel)
+    {
+        ValidateChannel(channel);
+        return string.Create(CultureInfo.InvariantCulture, $"CH{channel}:CURR?");
+    }
+
+    /// <summary>回读设定电压（<c>CH{n}:VOLT?</c>，真机实测可用；CH3 无回读返回空）。</summary>
+    public string QueryVoltageSetting(int channel)
+    {
+        ValidateChannel(channel);
+        return Query(FormatVoltageQuery(channel));
+    }
+
+    /// <summary>回读设定电流（<c>CH{n}:CURR?</c>，真机实测可用；CH3 无回读返回空）。</summary>
+    public string QueryCurrentSetting(int channel)
+    {
+        ValidateChannel(channel);
+        return Query(FormatCurrentQuery(channel));
+    }
 
     /// <summary>实测回读：kind 取 'V'/'I'/'P' → MEAS:VOLT|CURR|POWEr? CH{n}。</summary>
     public string Measure(char kind, int channel)
     {
+        ValidateChannel(channel);
         var token = kind switch
         {
             'V' => "VOLT",
@@ -309,6 +476,60 @@ public sealed class SpdController : IDisposable
     }
 
     // ---------------- 核心 IO ----------------
+
+    private static void ValidateChannel(int channel)
+    {
+        if (channel is < 1 or > 3)
+            throw new ArgumentOutOfRangeException(nameof(channel), "电源通道必须是 1、2 或 3");
+    }
+
+    private static string FormatSetting(double value) => value.ToString("0.###", CultureInfo.InvariantCulture);
+
+    private void WriteChecked(string command, string context)
+    {
+        lock (_sync)
+        {
+            Ensure();
+            ClearErrorQueueCore();
+            WriteCore(command);
+            ThrowIfErrorCore(context);
+        }
+    }
+
+    private string QueryCore(string command)
+    {
+        WriteCore(command);
+        return ReadCore();
+    }
+
+    private void ClearErrorQueueCore()
+    {
+        for (int i = 0; i < 32; i++)
+        {
+            int code = ReadErrorCodeCore("清空电源错误队列", out _);
+            if (code == 0)
+                return;
+        }
+        throw new IOException("电源错误队列无法清空（超过 32 条历史错误）");
+    }
+
+    private void ThrowIfErrorCore(string context)
+    {
+        int code = ReadErrorCodeCore(context, out var raw);
+        if (code != 0)
+            throw new IOException($"{context}失败: SYST:ERR? = {raw}");
+    }
+
+    private int ReadErrorCodeCore(string context, out string raw)
+    {
+        raw = QueryCore("SYST:ERR?").Trim();
+        if (raw.Length == 0)
+            throw new IOException($"{context}: 电源未返回 SYST:ERR? 应答，无法确认命令结果");
+        // 真机固件格式是 "0  No Error"（空格分隔），与手册 "0,No error" 不同，统一走 TryParseErrorCode。
+        if (!TryParseErrorCode(raw, out int code))
+            throw new IOException($"{context}: 无法解析电源错误队列应答 \"{raw}\"");
+        return code;
+    }
 
     private void Ensure()
     {
@@ -449,29 +670,35 @@ public sealed class SpdController : IDisposable
 
     public void Dispose()
     {
+        // SW-10: 关闭也要进锁，防止"关会话"与别的线程正在读之间产生 0xBFFF 系列错误。
         lock (_sync)
         {
-            // destroy_link 尽力而为：设备单线程，卡死时不能让关闭流程挂起
-            if (_stream != null && _linkId >= 0)
-            {
-                try
-                {
-                    var s = _stream;
-                    s.ReadTimeout = 1000;
-                    s.WriteTimeout = 1000;
-                    var args = new Xdr();
-                    args.Int(_linkId);
-                    _ = RawRpcCall(s, DeviceCoreProg, DeviceCoreVers, ProcDestroyLink, args);
-                }
-                catch { /* 尽力而为 */ }
-            }
-            _linkId = -1;
-            try { _stream?.Close(); } catch { }
-            try { _tcp?.Close(); } catch { }
-            _stream = null;
-            _tcp = null;
-            Idn = "";
+            DisposeCore();
         }
+    }
+
+    private void DisposeCore()
+    {
+        // destroy_link 尽力而为：设备单线程，卡死时不能让关闭流程挂起
+        if (_stream != null && _linkId >= 0)
+        {
+            try
+            {
+                var s = _stream;
+                s.ReadTimeout = 1000;
+                s.WriteTimeout = 1000;
+                var args = new Xdr();
+                args.Int(_linkId);
+                _ = RawRpcCall(s, DeviceCoreProg, DeviceCoreVers, ProcDestroyLink, args);
+            }
+            catch { /* 尽力而为 */ }
+        }
+        _linkId = -1;
+        try { _stream?.Close(); } catch { }
+        try { _tcp?.Close(); } catch { }
+        _stream = null;
+        _tcp = null;
+        Idn = "";
     }
 
     // ---------------- XDR 编解码（RFC 1014，仅本客户端用到的子集） ----------------

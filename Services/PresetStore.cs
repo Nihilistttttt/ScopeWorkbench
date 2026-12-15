@@ -1,4 +1,4 @@
-﻿using System.IO;
+using System.IO;
 using System.Text.Json;
 
 namespace ScopeWorkbench.Services;
@@ -71,14 +71,35 @@ public sealed class PresetProfile
     public PresetProfile Clone()
     {
         var json = JsonSerializer.Serialize(this);
-        return JsonSerializer.Deserialize<PresetProfile>(json) ?? new PresetProfile();
+        return (JsonSerializer.Deserialize<PresetProfile>(json) ?? new PresetProfile()).Normalize();
+    }
+
+    /// <summary>
+    /// P2-3 (B2)：JSON 里显式写成 <c>"Channels": null</c> / <c>"Measures": null</c> / <c>"MathRows": null</c>
+    /// 时反序列化会覆盖属性初始值，让下面这些列表变成 null，后续 <c>.Count</c> 直接空引用。
+    /// 加载与克隆时统一归一为空列表（通道数仍由 <see cref="NormalizedChannels"/> 补足 4 个）。
+    /// </summary>
+    public PresetProfile Normalize()
+    {
+        Channels ??= new();
+        MathRows ??= new();
+        Measures ??= new();
+        return this;
     }
 
     /// <summary>保证恰好 4 个通道项（不足补默认）。</summary>
     public List<ChannelPreset> NormalizedChannels()
     {
+        Channels ??= new();
         while (Channels.Count < 4) Channels.Add(new ChannelPreset());
         return Channels;
+    }
+
+    /// <summary>测量项列表为 null 时归一为空列表。</summary>
+    public List<MeasurePreset> NormalizedMeasures()
+    {
+        Measures ??= new();
+        return Measures;
     }
 }
 
@@ -91,9 +112,13 @@ public static class PresetStore
 
     public static List<PresetProfile> Load()
     {
-        // SW-06: 原子读——文件不存在→空列表；JSON 损坏→先改名成 presets.json.bad-yyyyMMddHHmmss
-        // 留证再回退空列表，绝不"静默当成没有方案"（那是整套方案永久丢失的入口）。
-        return JsonFileStore.Load<List<PresetProfile>>(FilePath) ?? new List<PresetProfile>();
+        // SW-06 / P0-4: 文件不存在→空列表；读取失败/损坏→空列表但路径进入只读保护
+        // （JsonFileStore 保留原文件或归档为 .bad-*，绝不让空列表再写回去）。
+        var result = JsonFileStore.Load<List<PresetProfile>>(FilePath);
+        if (result.Status != JsonLoadStatus.Loaded || result.Value == null)
+            return new List<PresetProfile>();
+        // P2-3 (B2)：旧文件/手改文件里的 null 列表统一归一为空列表，null 元素直接丢弃。
+        return result.Value.Where(p => p != null).Select(p => p.Normalize()).ToList();
     }
 
     public static void Save(List<PresetProfile> presets)

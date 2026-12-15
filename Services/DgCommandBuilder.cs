@@ -260,8 +260,8 @@ public static class DgCommandBuilder
 
         if (needAmp)
         {
-            bool ampUsable = !double.IsNaN(vpp) && vpp > 0;
-            bool pairUsable = !double.IsNaN(highV) && !double.IsNaN(lowV) && highV - lowV > 0;
+            bool ampUsable = double.IsFinite(vpp) && vpp > 0;
+            bool pairUsable = double.IsFinite(highV) && double.IsFinite(lowV) && highV - lowV > 0;
 
             if (ampUsable)
             {
@@ -283,6 +283,8 @@ public static class DgCommandBuilder
         if (needOffs)
         {
             if (double.IsNaN(offs)) offs = double.IsNaN(offsetV) ? 0 : offsetV;
+            if (!double.IsFinite(offs) && !double.IsNaN(offs))
+                throw new ArgumentException("偏置必须是有限数", nameof(offsetV));
             // 偏置上限随幅度收窄（B2 口径，与 MainWindow.ApplyDgOffsetRange 一致）；
             // 幅度无效时（直流）退化为 ±MaxOffset。
             double offsetLimit = needAmp ? Math.Max(MinVpp, MaxOffset - amp / 2.0) : MaxOffset;
@@ -290,6 +292,8 @@ public static class DgCommandBuilder
         }
 
         if (double.IsNaN(phaseDeg)) phaseDeg = 0;
+        if (!double.IsFinite(phaseDeg))
+            throw new ArgumentException("相位必须是有限数", nameof(phaseDeg));
 
         // ---- 命令序列：顺序与 DgController.SetSine 一致 ----
         cmds.Add($"{p}:FUNC {k}");
@@ -377,14 +381,23 @@ public static class DgCommandBuilder
     /// 不用 <c>G12</c> 是为了避免 1e-9 这类小值被格式化成 <c>1E-09</c>（指数写法某些仪器固件不接受），
     /// 用 InvariantCulture 是为了在逗号小数区域（de-DE）不会发出 <c>1,5</c> 这种致命格式。
     /// </remarks>
+    /// <summary>数值格式化：定点、InvariantCulture；P1-3：非有限数（NaN/±Inf）直接拒绝，绝不格式化成命令。</summary>
     /// <param name="value">数值。</param>
     /// <returns>不带指数、用小数点分隔的字符串。</returns>
-    public static string Inv(double value) => value.ToString("0.############", CultureInfo.InvariantCulture);
+    /// <exception cref="ArgumentException">数值为 NaN 或 ±Infinity。</exception>
+    public static string Inv(double value)
+    {
+        if (!double.IsFinite(value))
+            throw new ArgumentException($"数值非法（{value}）：拒绝下发非有限数", nameof(value));
+        return value.ToString("0.############", CultureInfo.InvariantCulture);
+    }
 
-    /// <summary>钳位（NaN 原样返回，交给上层决定语义）。</summary>
+    /// <summary>钳位；NaN 原样返回（表示"该参数未提供"由上层决定缺省），±Infinity 视为非法参数。</summary>
     private static double Clamp(double value, double min, double max)
     {
         if (double.IsNaN(value)) return value;
+        if (double.IsInfinity(value))
+            throw new ArgumentException("数值非法（Infinity）：拒绝下发非有限数", nameof(value));
         if (value < min) return min;
         if (value > max) return max;
         return value;

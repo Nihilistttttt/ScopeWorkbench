@@ -18,24 +18,8 @@ public partial class App : Application
         DispatcherUnhandledException += OnDispatcherUnhandledException;
         AppDomain.CurrentDomain.UnhandledException += OnDomainUnhandledException;
         TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
-
-        // [诊断]（2026-12-12 夜间出现无痕"崩溃"：事件日志/WER/crash.log 全空）：
-        // ProcessExit 只在**优雅退出**（含 Environment.Exit）时触发，被 taskkill/强杀不会触发。
-        // 下次再消失：swb_diag.log 有 [exit] 行 = 优雅退出（看退出码追调用链）；
-        // 没有 = 被外部强杀（排查是谁杀的）。
-        ExitTrace($"App ctor pid={Environment.ProcessId}");
-        AppDomain.CurrentDomain.ProcessExit += (_, _) => ExitTrace("ProcessExit（优雅退出）");
-        Exit += (_, e) => ExitTrace($"Application.Exit code={e.ApplicationExitCode}");
-    }
-
-    private static void ExitTrace(string what)
-    {
-        try
-        {
-            File.AppendAllText(Path.Combine(Path.GetTempPath(), "swb_diag.log"),
-                $"{DateTime.Now:HH:mm:ss.fff}  [exit] {what}\n");
-        }
-        catch { /* 诊断失败不影响主流程 */ }
+        // P2-4 (E8)：原来的 %TEMP%\swb_diag.log 退出痕迹（App ctor/Application.Exit/ProcessExit）已移除——
+        // 排查 12-12 无痕退出时临时加的插桩，长期在临时目录留文件；crash.log 仍按原样记录真实异常。
     }
 
     private static void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
@@ -100,7 +84,25 @@ public partial class App : Application
             Directory.CreateDirectory(dir);
             lock (CrashLogLock)
             {
-                File.AppendAllText(Path.Combine(dir, "crash.log"),
+                var path = Path.Combine(dir, "crash.log");
+                // P2-3 (B3)：crash.log 只增不减，长期运行会无限增长；超过 1 MiB 时把旧文件挪成 crash.log.1
+                //（只保留一份旧档），轮转失败不影响本次写入。
+                try
+                {
+                    var info = new FileInfo(path);
+                    if (info.Exists && info.Length > CrashLogMaxBytes)
+                    {
+                        var old = path + ".1";
+                        if (File.Exists(old))
+                            File.Delete(old);
+                        File.Move(path, old);
+                    }
+                }
+                catch
+                {
+                    // 轮转失败（被占用等）继续追加即可。
+                }
+                File.AppendAllText(path,
                     text + Environment.NewLine + new string('-', 80) + Environment.NewLine);
             }
         }
@@ -109,4 +111,6 @@ public partial class App : Application
             // 日志失败不能再抛异常，否则会掩盖原始故障。
         }
     }
+
+    private const long CrashLogMaxBytes = 1 << 20; // 1 MiB
 }

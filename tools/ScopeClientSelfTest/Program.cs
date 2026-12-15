@@ -59,6 +59,51 @@ static class Program
         return l;
     }
 
+    // 可脚本化假示波器：handler 按命令返回 (应答, 延迟毫秒)；Reply 为 null 表示不回包。
+    // 用于测超长行、并发查询、迟到应答这些时序/边界场景。
+    static TcpListener StartScriptedServer(Func<string, (string? Reply, int DelayMs)> handler)
+    {
+        var l = new TcpListener(IPAddress.Loopback, 0);
+        l.Start();
+        _ = Task.Run(async () =>
+        {
+            while (true)
+            {
+                TcpClient c;
+                try { c = await l.AcceptTcpClientAsync(); } catch { return; }
+                _ = Task.Run(async () =>
+                {
+                    using var _c = c;
+                    var ns = c.GetStream();
+                    var buf = new List<byte>();
+                    var one = new byte[1];
+                    try
+                    {
+                        while (true)
+                        {
+                            int n = ns.Read(one, 0, 1);
+                            if (n <= 0) return;
+                            if (one[0] == (byte)'\n')
+                            {
+                                var cmd = Encoding.ASCII.GetString(buf.ToArray()).Trim();
+                                buf.Clear();
+                                var (reply, delayMs) = handler(cmd);
+                                if (reply == null) continue;
+                                if (delayMs > 0) await Task.Delay(delayMs);
+                                var bytes = Encoding.ASCII.GetBytes(reply + "\n");
+                                await ns.WriteAsync(bytes);
+                                await ns.FlushAsync();
+                            }
+                            else if (one[0] != (byte)'\r') buf.Add(one[0]);
+                        }
+                    }
+                    catch { }
+                });
+            }
+        });
+        return l;
+    }
+
     static void Main()
     {
         // 1) 正常链路：*IDN? 有回包 → 连接成功且在线
@@ -138,6 +183,85 @@ static class Program
         Check("并发 Dispose 期间未抛 ObjectDisposedException", other == 0);
         race.Dispose();
         slowSrv.Stop();
+
+        // 5) 连接被拒：异常应是原始 SocketException（P1-12：原来 task.Wait 会包成 AggregateException）
+        {
+            var probe = new TcpListener(IPAddress.Loopback, 0);
+            probe.Start();
+            int closedPort = ((IPEndPoint)probe.LocalEndpoint).Port;
+            probe.Stop();
+            using var c = new ScopeClient();
+            Exception? caught = null;
+            // 本机实测：Windows 对 loopback 闭合端口约 2.0 s 才回 RST，超时必须设在其之上（原来 1500 会先超时）
+            try { c.Connect("127.0.0.1", closedPort, 5000); } catch (Exception ex) { caught = ex; }
+            Check("连接被拒抛 SocketException 而非 AggregateException", caught is SocketException,
+                caught == null ? "未抛异常" : caught.GetType().Name + ": " + caught.Message);
+            Check("连接被拒后 IsConnected=false", !c.IsConnected);
+        }
+
+        // 6) 超长单行应答（> 1 MiB）：ReadLine 必须抛 IOException，不能无限分配
+        {
+            var big = new string('A', (1 << 20) + 64);
+            var srv = StartScriptedServer(cmd =>
+                cmd.Contains(":SYST:ERR?") ? (big, 0)
+                : cmd.Contains("*IDN?") ? ("RIGOL TECHNOLOGIES,MSO5354,SN,00.01", 0)
+                : (null, 0));
+            int p = ((IPEndPoint)srv.LocalEndpoint).Port;
+            using var c = new ScopeClient();
+            c.Connect("127.0.0.1", p, 3000);
+            bool threw = false;
+            string msg = "";
+            try { c.Query(":SYST:ERR?", 3000); }
+            catch (IOException ex) { threw = true; msg = ex.Message; }
+            Check("超长应答行抛 IOException 且提示过长", threw && msg.Contains("过长"), msg);
+            srv.Stop();
+        }
+
+        // 7) 并发 Query：6 线程 × 8 次，应答必须与命令一一对应（不串包）
+        {
+            var srv = StartScriptedServer(cmd =>
+                cmd.EndsWith("?") ? ("REPLY:" + cmd, 15) : (null, 0));
+            int p = ((IPEndPoint)srv.LocalEndpoint).Port;
+            using var c = new ScopeClient();
+            c.Connect("127.0.0.1", p, 3000);
+            int totals = 0, mismatches = 0, errors = 0;
+            var threads = Enumerable.Range(0, 6).Select(t => new Thread(() =>
+            {
+                for (int i = 0; i < 8; i++)
+                {
+                    var cmd = $"CMD{t}_{i}?";
+                    try
+                    {
+                        var reply = c.Query(cmd, 4000);
+                        Interlocked.Increment(ref totals);
+                        if (reply != "REPLY:" + cmd) Interlocked.Increment(ref mismatches);
+                    }
+                    catch { Interlocked.Increment(ref errors); }
+                }
+            })).ToList();
+            threads.ForEach(t => t.Start());
+            threads.ForEach(t => t.Join());
+            Check("并发 Query 全部成功且不串包", errors == 0 && mismatches == 0 && totals == 48,
+                $"totals={totals} mismatches={mismatches} errors={errors}");
+            srv.Stop();
+        }
+
+        // 8) 迟到应答：首问超时、应答迟到；重试时必须拿到新应答，而不是上一条迟到的 "LATE"
+        {
+            int slowCount = 0;
+            var srv = StartScriptedServer(cmd =>
+            {
+                if (cmd.Contains("*IDN?")) return ("RIGOL TECHNOLOGIES,MSO5354,SN,00.01", 0);
+                if (!cmd.Contains("SLOW?")) return (null, 0);
+                return Interlocked.Increment(ref slowCount) == 1 ? ("LATE", 400) : ("FRESH", 0);
+            });
+            int p = ((IPEndPoint)srv.LocalEndpoint).Port;
+            using var c = new ScopeClient();
+            c.Connect("127.0.0.1", p, 3000);
+            var reply = c.Query("SLOW?", 200);
+            Check("迟到应答不污染重试结果", reply == "FRESH", $"reply={reply} slowCount={slowCount}");
+            srv.Stop();
+        }
 
         Console.WriteLine(fail == 0 ? "\n全部通过" : $"\n失败 {fail} 项");
         Environment.Exit(fail == 0 ? 0 : 1);

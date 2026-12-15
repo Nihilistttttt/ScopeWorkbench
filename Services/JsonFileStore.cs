@@ -1,8 +1,33 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO;
 using System.Text.Json;
 
 namespace ScopeWorkbench.Services;
+
+/// <summary>配置文件读取结果：必须区分“没文件”和“读失败”，否则 IO 错误会被当成首次启动。</summary>
+public enum JsonLoadStatus
+{
+    Loaded,
+    Missing,
+    Corrupt,
+    IoError,
+}
+
+/// <summary>带状态的读取结果。Value 只在 Loaded 时非空。</summary>
+public sealed class JsonLoadResult<T> where T : class
+{
+    public JsonLoadStatus Status { get; init; }
+    public T? Value { get; init; }
+    public string? Message { get; init; }
+    public string? QuarantinePath { get; init; }
+
+    /// <summary>P0-4：损坏文件的同目录 <c>.bak</c> 可解析并已自动恢复（此时 Status=Loaded，原损坏文件归档为 .bad-*）。</summary>
+    public bool RecoveredFromBackup { get; init; }
+
+    /// <summary>是否因为损坏/读取失败而进入只读保护。</summary>
+    public bool IsFailure => Status is JsonLoadStatus.Corrupt or JsonLoadStatus.IoError;
+}
 
 /// <summary>
 /// 本地 JSON 文件的原子读写（settings / presets / measure-presets / ui-settings 共用）。
@@ -13,8 +38,8 @@ namespace ScopeWorkbench.Services;
 /// 这里做两件事：
 /// 1) 写：先写 <c>.tmp</c>，再用 <see cref="File.Replace(string, string, string)"/>
 ///    一次性换到目标文件，并把上一版留成 <c>.bak</c>（异常时旧文件始终是完整的）；
-/// 2) 读：解析失败不静默丢弃，而是把坏文件改名成 <c>.bad-yyyyMMddHHmmss</c> 留证，
-///    然后返回 default（调用方回退到默认值，界面照常打开）。
+/// 2) 读：解析失败不静默丢弃，而是把坏文件改名成 <c>.bad-yyyyMMddHHmmss</c> 留证；
+///    读取失败（被占用/权限）和损坏都会把该路径标记为“本次会话只读”，后续 Save 拒绝覆盖。
 /// </summary>
 public static class JsonFileStore
 {
@@ -23,6 +48,11 @@ public static class JsonFileStore
 
     /// <summary>坏文件归档后缀，后接 yyyyMMddHHmmss 时间戳。</summary>
     public const string BadSuffix = ".bad-";
+
+    // 本次进程内加载失败的文件路径 -> 原因。即使损坏文件已被改名成 .bad-*，原路径仍受保护，
+    // 防止关闭时把“全是默认值”的内存对象写回，看起来像是恢复成功。
+    private static readonly ConcurrentDictionary<string, string> WriteProtection =
+        new(StringComparer.OrdinalIgnoreCase);
 
     // P2-F3: 持久化层的告警（损坏归档 / 读取失败 / 保存失败）以前只写 Debug，用户完全看不到。
     // 这里提供一条订阅通道；UI 还没订阅时消息先排队（AppSettings/UiSettings.Load 发生在字段初始化，
@@ -87,21 +117,23 @@ public static class JsonFileStore
     }
 
     /// <summary>
-    /// 读取并反序列化。文件不存在 → 返回 default；解析失败 → 坏文件改名成
-    /// <c>&lt;name&gt;.bad-yyyyMMddHHmmss</c> 后返回 default（并写调试日志留痕）。
+    /// 读取并反序列化。文件不存在 → Missing；读取异常 → IoError；
+    /// 解析失败 → 先尝试用同目录 <c>.bak</c> 自动恢复（成功则返回 Loaded + <see cref="JsonLoadResult{T}.RecoveredFromBackup"/>，
+    /// 坏文件归档成 <c>&lt;name&gt;.bad-yyyyMMddHHmmss</c>）；备份也不可用才返回 Corrupt。
+    /// 非 Loaded 结果都会把路径标记为本次会话只读保护，调用方不得再将默认对象写回。
     /// </summary>
-    /// <typeparam name="T">反序列化目标（必须是引用类型，才能用 null 表示 default）。</typeparam>
+    /// <typeparam name="T">反序列化目标（必须是引用类型）。</typeparam>
     /// <param name="path">文件绝对路径。</param>
-    public static T? Load<T>(string path) where T : class
+    public static JsonLoadResult<T> Load<T>(string path) where T : class
     {
         if (string.IsNullOrWhiteSpace(path))
         {
-            Trace("Load 收到空路径，返回默认值");
-            return null;
+            Trace("Load 收到空路径");
+            return new JsonLoadResult<T> { Status = JsonLoadStatus.IoError, Message = "路径为空" };
         }
 
         if (!File.Exists(path))
-            return null; // 首次启动：没有文件就是没有数据，不是错误
+            return new JsonLoadResult<T> { Status = JsonLoadStatus.Missing }; // 首次启动：没有文件不是错误
 
         string json;
         try
@@ -111,47 +143,166 @@ public static class JsonFileStore
         catch (Exception ex)
         {
             // 读不出来（占用/权限）不算文件损坏：不要改名，否则会把好文件锁死成 .bad。
-            RaiseNotice($"读取失败，保留原文件 {Path.GetFileName(path)}: {ex.Message}");
-            return null;
+            var message = $"读取失败，保留原文件 {Path.GetFileName(path)}；本次会话保持只读: {ex.Message}";
+            MarkProtected(path, message);
+            RaiseNotice(message);
+            return new JsonLoadResult<T> { Status = JsonLoadStatus.IoError, Message = message };
         }
 
         try
         {
             var value = JsonSerializer.Deserialize<T>(json, StorageJson.Options);
             if (value != null)
-                return value;
+            {
+                ClearProtection(path);
+                return new JsonLoadResult<T> { Status = JsonLoadStatus.Loaded, Value = value };
+            }
 
             // 内容字面是 "null"：等价于文件已损坏，走归档分支。
             throw new JsonException("反序列化结果为 null（文件内容可能是 \"null\"）");
         }
+        catch (Exception ex) when (ex is JsonException or NotSupportedException)
+        {
+            // P0-4 收尾：先尝试从同目录 .bak 自动恢复。.bak 是上一次成功保存时由 File.Replace 换下的整份旧版，
+            // 只要它还能完整解析就用它，而不是把整套配置退回默认值。
+            // 只对“损坏”走恢复：IoError（文件被占用/无权限）时 .bak 可能是更旧的内容，不能悄悄回退。
+            var backupPath = path + BackupSuffix;
+            if (TryReadBackup<T>(backupPath, out var backupValue, out var backupError))
+            {
+                var quarantined = QuarantineCorruptFile(path, ex);
+                if (TryRestoreFromBackup(backupPath, path, out var restoreError))
+                {
+                    ClearProtection(path);
+                    var okMessage = $"配置文件损坏：{Path.GetFileName(path)} 已归档为 {Path.GetFileName(quarantined)}，" +
+                                    $"并已从备份 {Path.GetFileName(backupPath)} 自动恢复（{ex.Message}）";
+                    RaiseNotice(okMessage);
+                    return new JsonLoadResult<T>
+                    {
+                        Status = JsonLoadStatus.Loaded,
+                        Value = backupValue,
+                        Message = okMessage,
+                        QuarantinePath = quarantined,
+                        RecoveredFromBackup = true,
+                    };
+                }
+
+                // 备份内容可用但写不回原路径（例如原文件被别的进程占着）：仍用备份内容，但保持只读保护，
+                // 避免关闭时把这份内存值/默认值覆盖回去。
+                var partialMessage = $"配置文件损坏且无法写回：{Path.GetFileName(path)} 已归档为 {Path.GetFileName(quarantined)}，" +
+                                     $"本次使用备份 {Path.GetFileName(backupPath)} 的内容但保持只读保护（{restoreError}）";
+                MarkProtected(path, partialMessage);
+                RaiseNotice(partialMessage);
+                return new JsonLoadResult<T>
+                {
+                    Status = JsonLoadStatus.Loaded,
+                    Value = backupValue,
+                    Message = partialMessage,
+                    QuarantinePath = quarantined,
+                    RecoveredFromBackup = true,
+                };
+            }
+
+            var quarantinedDefault = QuarantineCorruptFile(path, ex);
+            var backupHint = File.Exists(backupPath)
+                ? $"备份 {Path.GetFileName(backupPath)} 也无法解析（{backupError}）"
+                : $"未找到可用备份 {Path.GetFileName(backupPath)}";
+            var message = $"配置文件损坏：{Path.GetFileName(path)} 已备份为 {Path.GetFileName(quarantinedDefault)}；" +
+                          $"{backupHint}；本次回退默认值并保持只读保护（{ex.Message}）。" +
+                          $"如需人工恢复：关闭程序后用旧备份覆盖 {Path.GetFileName(path)} 再启动";
+            MarkProtected(path, message);
+            RaiseNotice(message);
+            return new JsonLoadResult<T>
+            {
+                Status = JsonLoadStatus.Corrupt,
+                Message = message,
+                QuarantinePath = quarantinedDefault,
+            };
+        }
+    }
+
+    /// <summary>尝试把 .bak 读成对象；不存在/读失败/不是合法 JSON/字面量 null 都算失败。</summary>
+    private static bool TryReadBackup<T>(string backupPath, out T? value, out string? error) where T : class
+    {
+        value = null;
+        error = null;
+        if (!File.Exists(backupPath))
+        {
+            error = "备份不存在";
+            return false;
+        }
+        try
+        {
+            var json = File.ReadAllText(backupPath);
+            var parsed = JsonSerializer.Deserialize<T>(json, StorageJson.Options);
+            if (parsed == null)
+            {
+                error = "备份内容是 null";
+                return false;
+            }
+            value = parsed;
+            return true;
+        }
+        catch (Exception ex) when (ex is JsonException or NotSupportedException or IOException
+                                      or UnauthorizedAccessException)
+        {
+            error = ex.Message;
+            return false;
+        }
+    }
+
+    /// <summary>把 .bak 内容原子地放回原路径：先复制成 .restore.tmp 再 Move(overwrite)。</summary>
+    private static bool TryRestoreFromBackup(string backupPath, string path, out string? error)
+    {
+        error = null;
+        var tmp = path + ".restore.tmp";
+        try
+        {
+            File.Copy(backupPath, tmp, overwrite: true);
+            File.Move(tmp, path, overwrite: true);
+            return true;
+        }
         catch (Exception ex)
         {
-            var quarantined = QuarantineCorruptFile(path, ex);
-            RaiseNotice($"配置文件损坏：{Path.GetFileName(path)} 已备份为 {Path.GetFileName(quarantined)}，本次回退默认值（{ex.Message}）");
-            return null;
+            error = ex.Message;
+            try
+            {
+                if (File.Exists(tmp))
+                    File.Delete(tmp);
+            }
+            catch
+            {
+                // 清理临时文件失败不影响结论。
+            }
+            return false;
         }
     }
 
     /// <summary>
     /// 原子写入：写 <c>&lt;path&gt;.tmp</c> → <see cref="File.Replace(string, string, string)"/>
     /// 换入目标并保留 <c>&lt;path&gt;.bak</c>；目标不存在时改用 <see cref="File.Move(string, string)"/>。
-    /// 保存失败不抛给调用方（保持原有"保存静默"的行为），但一定留调试痕迹，便于排查"改了没保存"。
+    /// 保存失败不抛给调用方，但会发 Notice；路径若处于只读保护则直接拒绝。
     /// </summary>
     /// <typeparam name="T">被写入的对象（必须是引用类型，与 Load 对称）。</typeparam>
     /// <param name="path">文件绝对路径。</param>
     /// <param name="value">要写入的对象。</param>
-    public static void Save<T>(string path, T value) where T : class
+    public static bool Save<T>(string path, T value) where T : class
     {
         if (string.IsNullOrWhiteSpace(path))
         {
             Trace("Save 收到空路径，已跳过");
-            return;
+            return false;
         }
 
         if (value == null)
         {
             Trace($"Save 收到 null，已跳过: {path}");
-            return;
+            return false;
+        }
+
+        if (IsWriteProtected(path))
+        {
+            RaiseNotice($"拒绝保存 {Path.GetFileName(path)}：该文件本次会话处于只读保护（加载失败，不覆盖原文件）");
+            return false;
         }
 
         try
@@ -175,6 +326,7 @@ public static class JsonFileStore
             {
                 File.Move(tmp, path);
             }
+            return true;
         }
         catch (Exception ex)
         {
@@ -190,6 +342,46 @@ public static class JsonFileStore
                 // 清理失败无关紧要：下次 Save 会直接覆盖同名 .tmp。
             }
             RaiseNotice($"保存失败（操作未被中断，但本次改动可能未落盘）：{Path.GetFileName(path)} — {ex.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>该路径本次会话是否因加载失败而被禁止写回。</summary>
+    public static bool IsWriteProtected(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return false;
+        try
+        {
+            return WriteProtection.ContainsKey(Path.GetFullPath(path));
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static void MarkProtected(string path, string message)
+    {
+        try
+        {
+            WriteProtection[Path.GetFullPath(path)] = message;
+        }
+        catch
+        {
+            // 无合法路径（理论上只在编程错误时出现）时无法保护，但 Notice 仍会发出。
+        }
+    }
+
+    private static void ClearProtection(string path)
+    {
+        try
+        {
+            WriteProtection.TryRemove(Path.GetFullPath(path), out _);
+        }
+        catch
+        {
+            // 同上。
         }
     }
 

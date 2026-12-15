@@ -399,7 +399,8 @@ public partial class NumberUnitBox : UserControl
         if (_internal || !Enter()) return;
         try
         {
-            if (!double.TryParse(NumberBox.Text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double shown))
+            if (!double.TryParse(NumberBox.Text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double shown)
+                || !double.IsFinite(shown))
             {
                 MarkValid(false, "不是合法数字");
                 return;
@@ -515,6 +516,9 @@ public partial class NumberUnitBox : UserControl
     private double ClampToRange(double value)
     {
         if (double.IsNaN(value)) return value;
+        // P1-3：±Infinity 不能当合法数传下去（否则会被格式化成 Infinity 下发设备）。
+        if (double.IsInfinity(value))
+            throw new ArgumentOutOfRangeException(nameof(value), "数值必须是有限数");
         if (!double.IsNaN(Minimum) && value < Minimum) return Minimum;
         if (!double.IsNaN(Maximum) && value > Maximum) return Maximum;
         return value;
@@ -634,7 +638,8 @@ public partial class NumberUnitBox : UserControl
     }
 
     private static double ValueOf(string raw) =>
-        double.TryParse((raw ?? string.Empty).Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : 0;
+        double.TryParse((raw ?? string.Empty).Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var v)
+        && double.IsFinite(v) ? v : 0;
 
     private static string Format(double value)
     {

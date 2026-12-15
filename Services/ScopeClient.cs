@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Net.Sockets;
 using System.Text;
@@ -40,12 +41,20 @@ public sealed class ScopeClient : IDisposable
         try
         {
             var task = client.ConnectAsync(Host, port);
-            if (!task.Wait(timeoutMs))
+            try
+            {
+                // 超时抛 TimeoutException；连接被拒绝/不可达直接抛原始 SocketException。
+                // 原来用 task.Wait(timeoutMs) 会把“目标计算机积极拒绝”包成 AggregateException，
+                // 界面只显示“发生一个或多个错误”，排查时看不出是线、IP 还是端口的问题。
+                task.WaitAsync(TimeSpan.FromMilliseconds(Math.Max(0, timeoutMs))).GetAwaiter().GetResult();
+            }
+            catch (TimeoutException)
             {
                 // 超时后 connect 任务仍在跑，必须挂个观察者，否则它最终以
                 // SocketException 故障时会变成 UnobservedTaskException（crash.log 噪声）
                 _ = task.ContinueWith(t => _ = t.Exception,
                     TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously);
+                try { client.Close(); } catch { } // 关掉局部 client，终止内核里还在重试的 SYN
                 throw new TimeoutException($"连接示波器 {Host}:{port} 超时");
             }
             _client = client;
@@ -62,6 +71,11 @@ public sealed class ScopeClient : IDisposable
         {
             // P2: 连接失败必须回滚。原来失败后 _client/_stream 仍指向"半条连接"，
             // IsConnected 会在这瞬间返回 true，界面闪一下"在线"再跳回未连接。
+            // 超时分支尚未把局部 client 交给字段，这里必须自己关掉（否则每次失败的候选连接都泄漏一个半开 socket）。
+            if (!ReferenceEquals(_client, client))
+            {
+                try { client.Close(); } catch { }
+            }
             Dispose();
             throw;
         }
@@ -99,12 +113,15 @@ public sealed class ScopeClient : IDisposable
     {
         lock (_sync)
         {
+            // P1-5：只对无副作用的查询自动重试；:SYST:ERR? / *OPC? 这类会消费错误队列或阻塞等待的
+            // 查询若被重发，第一次的真实错误会被第二次的 "0,No error" 掩盖。
+            bool retryable = IsRetryableQuery(command);
             PreDrain();
             try
             {
                 return QueryCore(command, timeoutMs);
             }
-            catch (Exception ex) when (IsTransient(ex))
+            catch (Exception ex) when (retryable && IsTransient(ex))
             {
                 // 读超时/断线后迟到的回复会污染下一次读取：清掉残留字节再重试一次
                 DrainStale();
@@ -113,7 +130,7 @@ public sealed class ScopeClient : IDisposable
             {
                 return QueryCore(command, timeoutMs);
             }
-            catch (Exception ex) when (IsTransient(ex) && CanReconnect())
+            catch (Exception ex) when (retryable && IsTransient(ex) && CanReconnect())
             {
                 // 第二次仍失败 = socket 真的抖断了：静默重连一次再问，恢复对 UI 透明
                 Reconnect();
@@ -121,6 +138,19 @@ public sealed class ScopeClient : IDisposable
             }
         }
     }
+
+    /// <summary>可自动重试的查询：读类查询幂等；清错误队列/同步等待类查询重发会掩盖真实结果。</summary>
+    private static bool IsRetryableQuery(string command)
+    {
+        var c = (command ?? string.Empty).Trim().ToUpperInvariant();
+        if (c.Contains(":SYST:ERR?", StringComparison.Ordinal)) return false;
+        if (c.StartsWith("*OPC", StringComparison.Ordinal)) return false;
+        return true;
+    }
+
+    // P1-5：单行/二进制块读取上限，避免设备异常或串包时无界分配/挂死。
+    private const int MaxLineChars = 1 << 20;                 // 1 M 字符
+    private const int MaxBinaryBlockBytes = 64 * 1024 * 1024; // 64 MB
 
     /// <summary>瞬态传输类异常（读/写超时、连接被复位、socket 已废弃），可通过重连恢复。</summary>
     private static bool IsTransient(Exception ex)
@@ -232,7 +262,7 @@ public sealed class ScopeClient : IDisposable
             {
                 result = QueryCore(command, timeoutMs);
             }
-            catch (IOException)
+            catch (IOException) when (IsRetryableQuery(command))
             {
                 // 与 Query 一致：读超时后迟到的回包会污染下一次读取，清残字节再重试一次。
                 DrainStale();
@@ -305,6 +335,14 @@ public sealed class ScopeClient : IDisposable
         {
             _stream!.ReadTimeout = 300;
             while (_stream.ReadByte() >= 0) { }
+            // P1-5：迟到的应答可能比首次超时晚一点到达；再等一个短窗口补排一次，
+            // 降低"残留回包被下一次查询误当成自己的应答"的概率。
+            Thread.Sleep(150);
+            if (_stream.DataAvailable)
+            {
+                _stream.ReadTimeout = 150;
+                while (_stream.ReadByte() >= 0) { }
+            }
         }
         catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException)
         {
@@ -368,7 +406,10 @@ public sealed class ScopeClient : IDisposable
             var lenText = new StringBuilder();
             for (int i = 0; i < nd; i++)
                 lenText.Append((char)ReadByte());
-            int length = int.Parse(lenText.ToString());
+            // P1-5：长度用 InvariantCulture 解析并做范围检查，拒绝畸形长度/超大分配。
+            if (!int.TryParse(lenText.ToString(), NumberStyles.None, CultureInfo.InvariantCulture, out int length)
+                || length < 0 || length > MaxBinaryBlockBytes)
+                throw new IOException($"IEEE 块长度非法: \"{lenText}\"");
             var data = ReadExact(length);
             // Consume the trailing newline without blocking the next command.
             try
@@ -400,7 +441,12 @@ public sealed class ScopeClient : IDisposable
             if (b == '\n')
                 break;
             if (b != '\r')
+            {
+                // P1-5：无上限行读取在串包/设备异常时会无限增长；超过上限视为链路异常。
+                if (sb.Length >= MaxLineChars)
+                    throw new IOException($"示波器应答行过长（>{MaxLineChars} 字符），疑似回包错位");
                 sb.Append((char)b);
+            }
         }
         return sb.ToString().Trim();
     }
@@ -441,23 +487,48 @@ public sealed class ScopeClient : IDisposable
 
     public void Dispose()
     {
-        // P2: 与并发 IO 串行化。原来直接置空 _stream/_client，若写线程正卡在 _stream.Write 上，
-        // 会拿到 ObjectDisposedException（上面各层只 catch IOException）而逃出统一错误处理。
-        // 用 TryEnter 带短超时不无限等：万一有长任务（MATH 收敛约 6 s）占着锁，仍按旧行为直接释放。
-        bool locked = Monitor.TryEnter(_sync, 800);
+        // P2: 与并发 IO 串行化。用 TryEnter 带短超时不无限等：万一有长任务（MATH 收敛约 6 s）占着锁，
+        // P1-5：抢不到锁时**不能**把 _stream/_client 置空——在途线程随后会拿到 NullReferenceException；
+        // 改为先关闭底层连接让在途 IO 尽快返回，字段清理交给等锁的后台任务，并仅在仍是同一会话时清空
+        //（期间可能已重连出新会话）。
+        if (!Monitor.TryEnter(_sync, 800))
+        {
+            var client = _client;
+            var stream = _stream;
+            try { stream?.Dispose(); } catch { }
+            try { client?.Close(); } catch { }
+            _ = Task.Run(() =>
+            {
+                lock (_sync)
+                {
+                    if (ReferenceEquals(_client, client) && ReferenceEquals(_stream, stream))
+                        ClearConnectionFields();
+                }
+            });
+            return;
+        }
         try
         {
-            try { _stream?.Dispose(); } catch { }
-            try { _client?.Dispose(); } catch { }
-            _stream = null;
-            _client = null;
-            _pending = -1;
-            _failCount = 0; // SW-07: 断开后计数归零，下次 Connect 不会一上来就被判离线
+            DisposeCore();
         }
         finally
         {
-            if (locked)
-                Monitor.Exit(_sync);
+            Monitor.Exit(_sync);
         }
+    }
+
+    private void DisposeCore()
+    {
+        try { _stream?.Dispose(); } catch { }
+        try { _client?.Dispose(); } catch { }
+        ClearConnectionFields();
+    }
+
+    private void ClearConnectionFields()
+    {
+        _stream = null;
+        _client = null;
+        _pending = -1;
+        _failCount = 0; // SW-07: 断开后计数归零，下次 Connect 不会一上来就被判离线
     }
 }

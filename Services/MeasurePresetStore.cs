@@ -1,4 +1,4 @@
-﻿using System.IO;
+using System.IO;
 
 namespace ScopeWorkbench.Services;
 
@@ -18,8 +18,11 @@ public static class MeasurePresetStore
 
     public static List<MeasureSet> Load()
     {
-        // SW-06: 原子读；文件损坏时由 JsonFileStore 归档成 .bad-* 留证，再回退空列表。
-        return JsonFileStore.Load<List<MeasureSet>>(FilePath) ?? new List<MeasureSet>();
+        // SW-06 / P0-4: 文件损坏或读取失败时回退空列表并进入只读保护，不再覆盖原文件。
+        var result = JsonFileStore.Load<List<MeasureSet>>(FilePath);
+        return result.Status == JsonLoadStatus.Loaded && result.Value != null
+            ? result.Value
+            : new List<MeasureSet>();
     }
 
     public static void Save(List<MeasureSet> sets)

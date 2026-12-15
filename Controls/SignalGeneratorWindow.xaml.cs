@@ -48,11 +48,22 @@ public partial class SignalGeneratorWindow : Window
     private string O => $":OUTP{_ch}";
 
     private readonly List<string> _sent = new();
+    // P1-4：一次「应用/设置」的多条命令先入队，由 Safe 在操作结束时整组事务下发，
+    // 避免逐条 Write 之间被主窗口读取/状态采样/远程命令插进来。
+    private readonly List<string> _pending = new();
 
     private void W(string cmd)
     {
         _sent.Add(cmd);
-        _dg.Write(cmd);
+        _pending.Add(cmd);
+    }
+
+    private void FlushPending()
+    {
+        if (_pending.Count == 0) return;
+        var batch = _pending.ToArray();
+        _pending.Clear();
+        _dg.WriteSequence(batch);
     }
 
     private string Q(string cmd) => _dg.Query(cmd);
@@ -122,6 +133,7 @@ public partial class SignalGeneratorWindow : Window
         catch (Exception ex)
         {
             _sent.Clear();
+            _pending.Clear();
             msg.Text = "失败: " + ex.Message;
             BottomMsg.Text = ex.Message;
             return false;
@@ -133,10 +145,12 @@ public partial class SignalGeneratorWindow : Window
         try
         {
             body();
+            FlushPending();
             CheckError(msg, what);
         }
         catch (Exception ex)
         {
+            _pending.Clear();
             msg.Text = "失败: " + ex.Message;
             BottomMsg.Text = ex.Message;
         }

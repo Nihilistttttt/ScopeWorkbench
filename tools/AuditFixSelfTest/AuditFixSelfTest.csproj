@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- 审计修复项（P0-1/P0-2/P0-4/P1-2/P1-3/P1-4/P1-5/P1-6 等）的离线自检：
+       全部硬件无关——临时目录里的 JSON/CSV、本地 loopback 上的假 HTTP 客户端、
+       纯函数/静态解析器，不连仪器、不起 WPF。源码直接引用产品文件，保证测的就是产品代码。 -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <AssemblyName>AuditFixSelfTest</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="..\..\Analysis\WaveCsv.cs" Link="Analysis\WaveCsv.cs" />
+    <Compile Include="..\..\Analysis\CyclePeakAnalyzer.cs" Link="Analysis\CyclePeakAnalyzer.cs" />
+    <Compile Include="..\..\Services\JsonFileStore.cs" Link="Services\JsonFileStore.cs" />
+    <Compile Include="..\..\Services\StorageJson.cs" Link="Services\StorageJson.cs" />
+    <Compile Include="..\..\Services\RemoteServer.cs" Link="Services\RemoteServer.cs" />
+    <Compile Include="..\..\Services\DgCommandBuilder.cs" Link="Services\DgCommandBuilder.cs" />
+    <Compile Include="..\..\Services\DgController.cs" Link="Services\DgController.cs" />
+    <Compile Include="..\..\Services\SpdController.cs" Link="Services\SpdController.cs" />
+    <Compile Include="..\..\Services\ScopeClient.cs" Link="Services\ScopeClient.cs" />
+    <Compile Include="..\..\Services\PresetStore.cs" Link="Services\PresetStore.cs" />
+  </ItemGroup>
+
+</Project>

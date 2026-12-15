@@ -123,6 +123,18 @@ details.adv[open] summary::before{transform:rotate(90deg)}
   <div id="link">连接中…</div>
 </header>
 
+<!-- ===== 访问令牌 ===== -->
+<div class="card">
+  <h2><span class="ic">🔑</span>访问令牌</h2>
+  <p class="sub">在桌面端「手机控制」卡启动服务后复制令牌；只保存在本浏览器会话</p>
+  <div class="field"><span class="lbl">令牌</span>
+    <input id="token" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="粘贴访问令牌"></div>
+  <div class="toolbar g2">
+    <button class="primary" onclick="saveToken()">保存令牌</button>
+    <button onclick="clearToken()">清除</button>
+  </div>
+</div>
+
 <!-- ===== 通道（批量） ===== -->
 <div class="card">
   <h2><span class="ic">📊</span>通道 · 批量</h2>
@@ -221,6 +233,8 @@ details.adv[open] summary::before{transform:rotate(90deg)}
 <script>
 const $ = id => document.getElementById(id);
 let _genMode = 'amp', _lastStatus = null;
+let _token = '';
+try { _token = sessionStorage.getItem('sw.token') || ''; } catch { }
 
 /* Toast 替代 alert：不打断操作流 */
 let _toastTimer = null;
@@ -232,10 +246,48 @@ function toast(msg, err=false){
   _toastTimer = setTimeout(()=>t.className='', 2200);
 }
 
+function authHeaders(extra) {
+  const h = extra || {};
+  if (_token) h['Authorization'] = 'Bearer ' + _token;
+  return h;
+}
+function syncTokenInput() {
+  const el = $('token');
+  if (el) el.value = _token;
+}
+function saveToken() {
+  const el = $('token');
+  _token = el ? el.value.trim() : '';
+  try {
+    if (_token) sessionStorage.setItem('sw.token', _token);
+    else sessionStorage.removeItem('sw.token');
+  } catch { }
+  if (!_token) { toast('请输入访问令牌', true); return; }
+  toast('令牌已保存');
+  refresh();
+}
+function clearToken() {
+  _token = '';
+  try { sessionStorage.removeItem('sw.token'); } catch { }
+  syncTokenInput();
+  $('dot').className = 'dot';
+  $('link').textContent = '请输入访问令牌';
+  toast('令牌已清除');
+}
+async function readJson(r) {
+  let j = null;
+  try { j = await r.json(); } catch { }
+  if (r.status === 401) throw new Error('访问令牌无效或已过期');
+  if (!r.ok) throw new Error((j && j.error) || ('HTTP ' + r.status));
+  if (!j) throw new Error('响应无效');
+  return j;
+}
+
 async function post(action, extra={}) {
+  if (!_token) throw new Error('请先填写访问令牌');
   const body = Object.assign({action}, extra);
-  const r = await fetch('/api/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-  const j = await r.json();
+  const r = await fetch('/api/command',{method:'POST',headers:authHeaders({'Content-Type':'application/json'}),body:JSON.stringify(body)});
+  const j = await readJson(r);
   if(!j.ok) throw new Error(j.error||'命令失败');
   return j;
 }
@@ -305,14 +357,29 @@ function fmtTb(v){
 }
 function esc(s){const d=document.createElement('div');d.textContent=s;return d.innerHTML}
 async function refresh(){
+  if (!_token) {
+    $('dot').className = 'dot';
+    $('link').textContent = '请输入访问令牌';
+    setChip('chipScope', undefined, '示波器 · 在线', '示波器 · 未连');
+    setChip('chipDg', undefined, '信号源 · 在线', '信号源 · 未连');
+    $('chipTb').textContent = '时基 · —';
+    return;
+  }
   try{
-    const r=await fetch('/api/status',{cache:'no-store'});const j=await r.json();
+    const r=await fetch('/api/status',{cache:'no-store',headers:authHeaders()});const j=await readJson(r);
     $('dot').className='dot '+((j.scope_connected||j.dg_connected)?'ok':'');
     $('link').textContent=(j.device_text||'')+(j.remote_url?'　'+j.remote_url:'');
     fill(j);
-  }catch(e){$('dot').className='dot';$('link').textContent='电脑服务未连接';}
+  }catch(e){
+    $('dot').className='dot';
+    const msg = (e && e.message) || '';
+    $('link').textContent = (msg === 'Failed to fetch' || msg === 'Load failed') ? '电脑服务未连接' : (msg || '电脑服务未连接');
+    setChip('chipScope', undefined, '示波器 · 在线', '示波器 · 未连');
+    setChip('chipDg', undefined, '信号源 · 在线', '信号源 · 未连');
+    $('chipTb').textContent = '时基 · —';
+  }
 }
-genMode();refresh();setInterval(refresh,2000);
+genMode();syncTokenInput();refresh();setInterval(refresh,2000);
 </script>
 </body>
 </html>
