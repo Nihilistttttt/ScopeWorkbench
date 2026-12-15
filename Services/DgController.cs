@@ -315,18 +315,20 @@ public sealed class DgController : IDisposable
         }
     }
 
-    public void SetOutput(bool on) => Write(":OUTP1:STAT " + (on ? "ON" : "OFF"));
+    /// <summary>切换指定通道的输出（2026-12-15 通道化；:OUTP2:STAT 已真机验证与 CH1 同构）。</summary>
+    public void SetOutput(bool on, int ch = 1) => Write($":OUTP{ch}:STAT " + (on ? "ON" : "OFF"));
 
-    public (double freq, double vpp, double offset, double phase, bool output, double high, double low) ReadAll()
+    public (double freq, double vpp, double offset, double phase, bool output, double high, double low) ReadAll(int ch = 1)
     {
         // SW-10: 6 条回读当成一次事务，避免与下发交错读出错位数据。
         lock (_sync)
         {
-            double freq = Parse(Query(":SOUR1:FREQ?"));
-            double vpp = Parse(Query(":SOUR1:VOLT?"));
-            double offset = Parse(Query(":SOUR1:VOLT:OFFS?"));
-            double phase = Parse(Query(":SOUR1:PHAS?"));
-            bool output = Query(":OUTP1:STAT?").Trim().Equals("ON", StringComparison.OrdinalIgnoreCase);
+            string src = ":SOUR" + ch.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            double freq = Parse(Query(src + ":FREQ?"));
+            double vpp = Parse(Query(src + ":VOLT?"));
+            double offset = Parse(Query(src + ":VOLT:OFFS?"));
+            double phase = Parse(Query(src + ":PHAS?"));
+            bool output = Query($":OUTP{ch}:STAT?").Trim().Equals("ON", StringComparison.OrdinalIgnoreCase);
             double high = offset + vpp / 2.0;
             double low = offset - vpp / 2.0;
             return (freq, vpp, offset, phase, output, high, low);

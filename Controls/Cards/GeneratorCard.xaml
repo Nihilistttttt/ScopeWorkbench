@@ -42,6 +42,7 @@
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
                 <TextBlock Text="信号发生器 DG4102" Style="{StaticResource CardHeaderTitle}"/>
                 <Border Grid.Column="1" Style="{StaticResource HeaderChip}" ToolTip="信号源回读">
@@ -50,6 +51,16 @@
                         <TextBlock x:Name="GenStatusText" Text="未连接" Style="{StaticResource ChipText}"/>
                     </StackPanel>
                 </Border>
+                <!--
+                    通道切换（2026-12-15 用户要求）：DG4102 双通道，卡上一次只编辑一个通道；
+                    按钮显示当前编辑通道，点击在 CH1/CH2 间切换。两个通道的波形/全部参数/输出状态
+                    在 MainWindow 的 _genCh 快照里**分别记忆**，切换只换视图不发任何 SCPI——
+                    点「读取」才同步仪器真实状态。CH2 命令集（:SOUR2:* / :OUTP2:STAT）已真机验证
+                    与 CH1 同构（见 Services/DgController.cs remarks）。
+                -->
+                <Button x:Name="GenChannelButton" Grid.Column="2" Content="编辑 CH1"
+                        Margin="10,0,0,0" Padding="8,2,8,2" FontWeight="SemiBold"
+                        ToolTip="切换编辑通道 CH1/CH2：两个通道的参数与输出状态分别记忆；切换不发仪器命令，点「读取」同步真实状态"/>
             </Grid>
         </GroupBox.Header>
         <StackPanel>

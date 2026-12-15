@@ -298,6 +298,17 @@ internal static class Program
         Check("RAMP 有 SYMM 查询", ":SOUR1:FUNC:RAMP:SYMM?", DgCommandBuilder.QueryCommandFor("RAMP", GenField.Symmetry) ?? "(null)");
         Check("波形查询", ":SOUR1:FUNC?", DgCommandBuilder.QueryFunction);
 
+        // ---------------- 双通道（2026-12-15）：ch=2 前缀 ----------------
+        Console.WriteLine("=== 双通道前缀 ===");
+        var ch2 = DgCommandBuilder.BuildApplyCommands("SIN", 2000, 0, 0.5, 0, 0.25, -0.25,
+            null, null, null, null, ch: 2);
+        Check("CH2 FUNC 前缀", ":SOUR2:FUNC SIN", Line(ch2, ":SOUR2:FUNC"));
+        Check("CH2 FREQ", ":SOUR2:FREQ 2000", Line(ch2, ":SOUR2:FREQ"));
+        Check("CH2 不含 CH1 前缀", "0", Count(ch2, ":SOUR1:").ToString());
+        Check("CH2 波形查询", ":SOUR2:FUNC?", DgCommandBuilder.QueryFunctionFor(2));
+        Check("CH2 DCYC 查询", ":SOUR2:FUNC:SQU:DCYC?", DgCommandBuilder.QueryCommandFor("SQU", GenField.Duty, 2) ?? "(null)");
+        Check("默认通道仍是 CH1", ":SOUR1:FUNC SQU", DgCommandBuilder.BuildFunctionCommand("SQU"));
+
         Console.WriteLine();
     }
 

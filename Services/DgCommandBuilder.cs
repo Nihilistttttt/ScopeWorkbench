@@ -104,8 +104,18 @@ public static class DgCommandBuilder
         ShapeSin, ShapeSquare, ShapeRamp, ShapePulse, ShapeNoise, ShapeDc,
     };
 
-    /// <summary>命令前缀（卡固定编辑 CH1，与 <see cref="DgController"/> 的 SetSine/SetHighLow 同口径）。</summary>
-    private const string P = ":SOUR1";
+    /// <summary>
+    /// 命令前缀（2026-12-15 起通道化：卡上可编辑 CH1/CH2，默认 CH1 与历史口径一致）。
+    /// </summary>
+    /// <remarks>
+    /// CH2 命令集（:SOUR2:* / :OUTP2:STAT）已于 2026-12-15 真机验证与 CH1 完全同构：
+    /// FUNC/FREQ/VOLT/VOLT:UNIT/VOLT:OFFS/PHAS/FUNC:SQU:DCYC/APPL:SIN 写入回读一致，
+    /// OUTP2:STAT ON/OFF 有效，CH1 状态不受 CH2 写入影响（DG4102 网线 5555，旁路脚本实测）。
+    /// </remarks>
+    private static string P(int ch) => ":SOUR" + ch.ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>CH1 前缀（历史 const，供 tools/GenCommandSelfTest 等旧断言引用）。</summary>
+    private const string P1 = ":SOUR1";
 
     /// <summary>最小幅度（与 <see cref="DgController.SetSine"/> 的下限一致）。</summary>
     public const double MinVpp = 0.001;
@@ -233,9 +243,11 @@ public static class DgCommandBuilder
         double? dutyPct,
         double? pulseWidthS,
         double? symmetryPct,
-        double? leadS)
+        double? leadS,
+        int ch = 1)
     {
         var k = NormalizeShape(shape);
+        var p = P(ch);
         var cmds = new List<string>(10);
 
         // ---- 幅度 / 偏置：先定真值（钳位 + 互补校验），再决定发哪几条 ----
@@ -280,41 +292,41 @@ public static class DgCommandBuilder
         if (double.IsNaN(phaseDeg)) phaseDeg = 0;
 
         // ---- 命令序列：顺序与 DgController.SetSine 一致 ----
-        cmds.Add($"{P}:FUNC {k}");
+        cmds.Add($"{p}:FUNC {k}");
 
         if (IsUsed(k, GenField.Freq))
         {
             if (double.IsNaN(freqHz) || freqHz <= 0)
                 throw new ArgumentException($"{k} 波形的频率必须为正（当前 {freqHz:G6}）", nameof(freqHz));
-            cmds.Add($"{P}:FREQ {Inv(freqHz)}");
+            cmds.Add($"{p}:FREQ {Inv(freqHz)}");
         }
 
         if (IsUsed(k, GenField.Vpp))
         {
-            cmds.Add($"{P}:VOLT:UNIT VPP");
-            cmds.Add($"{P}:VOLT {Inv(amp)}");
+            cmds.Add($"{p}:VOLT:UNIT VPP");
+            cmds.Add($"{p}:VOLT {Inv(amp)}");
         }
         if (IsUsed(k, GenField.Offset))
-            cmds.Add($"{P}:VOLT:OFFS {Inv(offs)}");
+            cmds.Add($"{p}:VOLT:OFFS {Inv(offs)}");
 
         if (IsUsed(k, GenField.Phase))
-            cmds.Add($"{P}:PHAS {Inv(phaseDeg)}");
+            cmds.Add($"{p}:PHAS {Inv(phaseDeg)}");
 
         // ---- 波形专属参数：三者互斥 ----
         if (IsUsed(k, GenField.Duty) && dutyPct.HasValue)
-            cmds.Add($"{P}:FUNC:SQU:DCYC {Inv(Clamp(dutyPct.Value, MinDutyPct, MaxDutyPct))}");
+            cmds.Add($"{p}:FUNC:SQU:DCYC {Inv(Clamp(dutyPct.Value, MinDutyPct, MaxDutyPct))}");
 
         if (IsUsed(k, GenField.Symmetry) && symmetryPct.HasValue)
-            cmds.Add($"{P}:FUNC:RAMP:SYMM {Inv(Clamp(symmetryPct.Value, 0, 100))}");
+            cmds.Add($"{p}:FUNC:RAMP:SYMM {Inv(Clamp(symmetryPct.Value, 0, 100))}");
 
         if (IsUsed(k, GenField.PulseWidth))
         {
             // 先把"脉宽优先"钉死，再写脉宽；全程不碰 :PULS:DCYC。
-            cmds.Add($"{P}:PULS:HOLD WIDTh");
+            cmds.Add($"{p}:PULS:HOLD WIDTh");
             if (pulseWidthS.HasValue)
-                cmds.Add($"{P}:PULS:WIDT {Inv(Clamp(pulseWidthS.Value, 1e-9, 1e3))}");
+                cmds.Add($"{p}:PULS:WIDT {Inv(Clamp(pulseWidthS.Value, 1e-9, 1e3))}");
             if (leadS.HasValue)
-                cmds.Add($"{P}:PULS:TRAN:LEAD {Inv(Clamp(leadS.Value, 0, 1e3))}");
+                cmds.Add($"{p}:PULS:TRAN:LEAD {Inv(Clamp(leadS.Value, 0, 1e3))}");
         }
 
         return cmds;
@@ -322,31 +334,37 @@ public static class DgCommandBuilder
 
     /// <summary>单条切波形命令（只切波形，不改其它参数）。</summary>
     /// <param name="shape">波形关键字。</param>
-    /// <returns><c>:SOUR1:FUNC &lt;shape&gt;</c>。</returns>
-    public static string BuildFunctionCommand(string shape) => $"{P}:FUNC {NormalizeShape(shape)}";
+    /// <param name="ch">通道（1/2），默认 CH1。</param>
+    /// <returns><c>:SOUR{ch}:FUNC &lt;shape&gt;</c>。</returns>
+    public static string BuildFunctionCommand(string shape, int ch = 1) => $"{P(ch)}:FUNC {NormalizeShape(shape)}";
 
-    /// <summary>回读命令：当前波形。</summary>
-    public const string QueryFunction = P + ":FUNC?";
+    /// <summary>回读命令：当前波形（CH1 口径的 const，供旧断言/工具引用）。</summary>
+    public const string QueryFunction = P1 + ":FUNC?";
+
+    /// <summary>回读命令：指定通道的当前波形。</summary>
+    public static string QueryFunctionFor(int ch) => P(ch) + ":FUNC?";
 
     /// <summary>按参数分组给出回读命令；该波形下无效的参数返回 null。</summary>
     /// <param name="shape">波形关键字。</param>
     /// <param name="field">参数分组（只支持 Freq/Phase/Vpp/Offset/Duty/PulseWidth/Symmetry/Lead）。</param>
+    /// <param name="ch">通道（1/2），默认 CH1。</param>
     /// <returns>查询命令，或 null（该波形下无此参数）。</returns>
-    public static string? QueryCommandFor(string shape, GenField field)
+    public static string? QueryCommandFor(string shape, GenField field, int ch = 1)
     {
         var k = NormalizeShape(shape);
         if (!IsUsed(k, field)) return null;
 
+        var p = P(ch);
         return field switch
         {
-            GenField.Freq => P + ":FREQ?",
-            GenField.Phase => P + ":PHAS?",
-            GenField.Vpp => P + ":VOLT?",
-            GenField.Offset => P + ":VOLT:OFFS?",
-            GenField.Duty => P + ":FUNC:SQU:DCYC?",
-            GenField.Symmetry => P + ":FUNC:RAMP:SYMM?",
-            GenField.PulseWidth => P + ":PULS:WIDT?",
-            GenField.Lead => P + ":PULS:TRAN:LEAD?",
+            GenField.Freq => p + ":FREQ?",
+            GenField.Phase => p + ":PHAS?",
+            GenField.Vpp => p + ":VOLT?",
+            GenField.Offset => p + ":VOLT:OFFS?",
+            GenField.Duty => p + ":FUNC:SQU:DCYC?",
+            GenField.Symmetry => p + ":FUNC:RAMP:SYMM?",
+            GenField.PulseWidth => p + ":PULS:WIDT?",
+            GenField.Lead => p + ":PULS:TRAN:LEAD?",
             _ => null,
         };
     }

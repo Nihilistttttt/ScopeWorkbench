@@ -59,6 +59,26 @@ public partial class MainWindow : Window
     private readonly List<MeasureRowUi> _measureRows = new();
     private readonly List<ChanRow> _chanRows = new();
 
+    // ---------------- 信号发生器双通道（2026-12-15 用户要求） ----------------
+    /// <summary>
+    /// 单个通道的界面状态快照：卡上一次只编辑一个通道，切换时把当前控件值存回快照、
+    /// 从另一份快照恢复——两个通道的波形/全部参数/输出状态/应用基线分别记忆。
+    /// 切换不发任何 SCPI；点「读取」才同步仪器真实状态。
+    /// </summary>
+    private sealed class GenChState
+    {
+        public string Wave = DgCommandBuilder.ShapeSin;
+        public double Freq = 10, Phase, Vpp = 1, Offset, High = 0.5, Low = -0.5;
+        public double? Duty = 50, PulseWidth = 0.0005, Symmetry = 50, Lead = 1e-9;
+        public bool OutputOn;
+        public double LastAppliedFreq = double.NaN;   // ESP 跟随源的频率基线（按通道记）
+        public string StatusText = "未连接";           // 卡头 chip 文本
+    }
+
+    private readonly GenChState[] _genCh = { new(), new() };
+    /// <summary>当前编辑通道（0 = CH1，1 = CH2）。</summary>
+    private int _genChActive;
+
     // 状态实时刷新：定期查 :TRIG:STAT?，避免界面停留在旧值（例如设备已 STOP 仍显示 TD）。
     private DispatcherTimer? _statusTimer;
     private bool _statusPolling;
@@ -70,9 +90,8 @@ public partial class MainWindow : Window
     private bool _espOnline;
     private string _espHost = "";
     private bool _espHigh;
-    // 上次成功应用到信号发生器的频率（Hz，基值）；NaN = 本会话还没应用过。
-    // ESP 跟随源增强用：应用时频率与它不同 → 先发 1 ms 复位脉冲再应用。
-    private double _lastAppliedGenFreq = double.NaN;
+    // 上次成功应用的频率（Hz 基值）按通道记在 _genCh[n].LastAppliedFreq（双通道各自有基线），
+    // ESP 跟随源增强用它判断"频率是否变化"。
 
     private enum ChState { NotRead, Pending, Writing, Ok, Fail }
 
@@ -297,6 +316,7 @@ public partial class MainWindow : Window
         GeneratorCard.GenOutputButton.Click += GenOutputButton_Click;
         GeneratorCard.GenReadButton.Click += ReadDgWave_Click;
         GeneratorCard.GenOpenFullButton.Click += OpenSignalGenerator_Click;
+        GeneratorCard.GenChannelButton.Click += GenChannelButton_Click;
         TimebaseCard.TbAutoButton.Click += AutoTimebase_Click;
         TimebaseCard.TbMinusButton.Click += NudgeTimebaseMinus_Click;
         TimebaseCard.TbPlusButton.Click += NudgeTimebasePlus_Click;
@@ -1473,6 +1493,7 @@ public partial class MainWindow : Window
     private void ApplyDgOutputState(bool outputOn)
     {
         _dgOutputOn = outputOn;
+        _genCh[_genChActive].OutputOn = outputOn;   // 双通道：输出状态记进当前编辑通道的快照
         GenOutputButton.Content = outputOn ? "关闭输出" : "开启输出";
         try
         {
@@ -1486,8 +1507,9 @@ public partial class MainWindow : Window
 
     private async Task ReadDgStatusCoreAsync()
     {
+        int ch = _genChActive + 1;
         var dg = RequireDg();
-        var s = await Task.Run(() => dg.ReadAll());
+        var s = await Task.Run(() => dg.ReadAll(ch));
         _dgLinking = true;
         try
         {
@@ -1500,7 +1522,8 @@ public partial class MainWindow : Window
         }
         finally { _dgLinking = false; }
         ApplyDgOutputState(s.output);
-        GenStatusText.Text = $"F={s.freq:G6} Hz, Vpp={s.vpp:G6}, Offset={s.offset:G6}, Phase={s.phase:G6}°, Output={(s.output ? "ON" : "OFF")}";
+        GenStatusText.Text = $"CH{ch} F={s.freq:G6} Hz, Vpp={s.vpp:G6}, Offset={s.offset:G6}, Phase={s.phase:G6}°, Output={(s.output ? "ON" : "OFF")}";
+        _genCh[_genChActive].StatusText = GenStatusText.Text;
         SyncFollowFreq();
         UpdatePrefix();
     }
@@ -3426,6 +3449,8 @@ public partial class MainWindow : Window
     /// </summary>
     private async Task<bool> ApplyGeneratorCoreAsync()
     {
+        int ch = _genChActive + 1;   // 双通道：应用到当前编辑通道
+        var st = _genCh[_genChActive];
         var shape = GenShapeKey();
         IReadOnlyList<string> cmds;
         double appliedFreq;
@@ -3434,12 +3459,12 @@ public partial class MainWindow : Window
             var (freq, phase, vpp, offset, high, low, duty, width, sym, lead) = CollectGenInputs(shape);
             appliedFreq = freq;
             cmds = DgCommandBuilder.BuildApplyCommands(
-                shape, freq, phase, vpp, offset, high, low, duty, width, sym, lead);
+                shape, freq, phase, vpp, offset, high, low, duty, width, sym, lead, ch);
         }
         catch (Exception ex)
         {
             // 组装阶段就失败（波形未知 / 频率≤0 / 幅度缺失）：不碰仪器，直接报出来。
-            Log($"信号源应用失败: {ex.Message}");
+            Log($"信号源 CH{ch} 应用失败: {ex.Message}");
             GenStatusText.Text = "失败: " + ex.Message;
             return false;
         }
@@ -3450,10 +3475,12 @@ public partial class MainWindow : Window
             //（首次无基线也算），先触发 1 ms 复位脉冲（P 1000 1：翻转-保持-翻回，结束后自动恢复常态），
             // 并在复位状态下立即并发写 DG——新频率要在复位窗口内就位，
             // 模拟实际"换频率前先复位"的操作时序（复位开始 → 写频 → 1 ms 后恢复）。
+            // 2026-12-15 双通道：复位捕获的物理连线是 DG CH1 → 示波器触发源，跟随源只对 CH1 生效，
+            // 在 CH2 上应用参数不触发复位脉冲（否则复位的是 CH1 的时序而改的是 CH2 的频率，语义错位）。
             string? espFireError = null;
-            double prevFreq = _lastAppliedGenFreq;
+            double prevFreq = st.LastAppliedFreq;
             Task? espFire = null;
-            if (EspFollowFreqCheck?.IsChecked == true && appliedFreq != prevFreq)
+            if (ch == 1 && EspFollowFreqCheck?.IsChecked == true && appliedFreq != prevFreq)
             {
                 const string resetCmd = "P 1000 1";   // 1 kHz × 1 周期 = 1 ms
                 var esp = new EspClient(EspIpBox.Text.Trim());
@@ -3472,28 +3499,28 @@ public partial class MainWindow : Window
                 // 中途失败就抛出、后面的不再发（避免只写了一半的幅度/偏置）。
                 foreach (var cmd in cmds) dg.Write(cmd);
             });
-            _lastAppliedGenFreq = appliedFreq;
+            st.LastAppliedFreq = appliedFreq;
 
             if (espFire != null)
             {
                 await espFire;   // 异常已在任务内捕获，这里只是等它落地
                 if (espFireError != null)
-                    Log($"跟随源：复位脉冲发送失败（{espFireError}），新频率 {appliedFreq:G6} Hz 已写入 DG");
+                    Log($"跟随源：复位脉冲发送失败（{espFireError}），新频率 {appliedFreq:G6} Hz 已写入 DG CH{ch}");
                 else
                 {
                     MarkEspOnline(EspIpBox.Text.Trim());
                     Log($"跟随源：频率 {prevFreq:G6} → {appliedFreq:G6} Hz，已先触发 1 ms 复位脉冲（P 1000 1），" +
-                        "复位状态下写入 DG，脉冲结束自动恢复常态");
+                        $"复位状态下写入 DG CH{ch}，脉冲结束自动恢复常态");
                 }
             }
             await ReadDgWaveCoreAsync();
-            Log($"信号源已应用（{shape}）：{string.Join(" | ", cmds)}");
+            Log($"信号源 CH{ch} 已应用（{shape}）：{string.Join(" | ", cmds)}");
             await ApplyFollowAsync();
             return true;
         }
         catch (Exception ex)
         {
-            Log("信号源应用失败: " + ex.Message);
+            Log($"信号源 CH{ch} 应用失败: " + ex.Message);
             if (GenStatusText != null) GenStatusText.Text = "失败: " + ex.Message;
             return false;
         }
@@ -3516,8 +3543,9 @@ public partial class MainWindow : Window
     /// </remarks>
     private async Task ReadDgWaveCoreAsync()
     {
+        int ch = _genChActive + 1;
         var dg = RequireDg();
-        var raw = await Task.Run(() => dg.Query(DgCommandBuilder.QueryFunction).Trim());
+        var raw = await Task.Run(() => dg.Query(DgCommandBuilder.QueryFunctionFor(ch)).Trim());
         var supported = DgCommandBuilder.TryNormalizeShape(raw, out var shape);
 
         // 基础六项（频率/相位/Vpp/偏置/输出状态/高低电平）沿用既有回读口径。
@@ -3525,7 +3553,7 @@ public partial class MainWindow : Window
 
         if (!supported)
         {
-            Log($"当前波形 {raw} 不在本卡支持范围（SIN/SQU/RAMP/PULS/NOIS/DC），波形专属参数未回读");
+            Log($"CH{ch} 当前波形 {raw} 不在本卡支持范围（SIN/SQU/RAMP/PULS/NOIS/DC），波形专属参数未回读");
             GenStatusText.Text += $" · {raw}";
             return;
         }
@@ -3539,7 +3567,7 @@ public partial class MainWindow : Window
             foreach (var field in new[]
                      { GenField.Duty, GenField.Symmetry, GenField.PulseWidth, GenField.Lead })
             {
-                var query = DgCommandBuilder.QueryCommandFor(shape, field);
+                var query = DgCommandBuilder.QueryCommandFor(shape, field, ch);
                 if (query == null) continue;
                 var text = dg.Query(query).Trim().Trim('"');
                 if (double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var v))
@@ -3555,15 +3583,16 @@ public partial class MainWindow : Window
         if (extra.TryGetValue(GenField.Lead, out var lead)) GenLeadBox.SetBaseValue(lead, silent: true, preferredUnit: "ns");
 
         GenStatusText.Text += $" · {shape}";
-        Log($"信号源已回读：{shape}" + (extra.Count == 0
+        Log($"信号源 CH{ch} 已回读：{shape}" + (extra.Count == 0
             ? ""
             : " / " + string.Join(" ", extra.Select(kv => $"{kv.Key}={kv.Value:G6}"))));
     }
 
 
-    // 单一切换按钮：关闭时开启、开启时关闭；状态由回读统一刷新。
+    // 单一切换按钮：关闭时开启、开启时关闭；状态由回读统一刷新（按当前编辑通道操作）。
     private async void GenOutputButton_Click(object sender, RoutedEventArgs e)
     {
+        int ch = _genChActive + 1;
         bool turnOn = !_dgOutputOn;
         // 与「应用」「读取」同一套离线口径：失败只进日志 + chip，不弹模态框（连点不会叠一堆对话框）。
         await RunGenUiAsync(async () =>
@@ -3579,10 +3608,71 @@ public partial class MainWindow : Window
                     return;
                 }
             }
-            await Task.Run(() => RequireDg().SetOutput(turnOn));
+            await Task.Run(() => RequireDg().SetOutput(turnOn, ch));
             await ReadDgStatusCoreAsync();
-            Log("信号源输出 " + (turnOn ? "ON（已先应用当前参数）" : "OFF"));
+            Log($"信号源 CH{ch} 输出 " + (turnOn ? "ON（已先应用当前参数）" : "OFF"));
         }, "输出切换");
+    }
+
+    // ---------------- 信号发生器双通道切换（2026-12-15 用户要求） ----------------
+
+    /// <summary>把当前界面上的波形/全部参数/输出状态存回当前编辑通道的快照。</summary>
+    private void SaveGenSnapshotFromUi()
+    {
+        var st = _genCh[_genChActive];
+        st.Wave = GenShapeKey();
+        st.Freq = D(GenFreqBox, 10);
+        st.Phase = D(GenPhaseBox, 0);
+        st.Vpp = D(GenVppBox, 1);
+        st.Offset = D(GenOffsetBox, 0);
+        st.High = D(GenHighBox, 0.5);
+        st.Low = D(GenLowBox, -0.5);
+        st.Duty = D(GenDutyBox, 50);
+        st.PulseWidth = D(GenPulseWidthBox, 0.0005);
+        st.Symmetry = D(GenSymmetryBox, 50);
+        st.Lead = D(GenLeadBox, 1e-9);
+        st.OutputOn = _dgOutputOn;
+        st.StatusText = GenStatusText.Text;
+    }
+
+    /// <summary>把目标通道的快照恢复到界面（不发任何 SCPI；灰化按该通道的波形重算）。</summary>
+    private void LoadGenSnapshotToUi(GenChState st)
+    {
+        _dgLinking = true;   // 高低电平 ↔ Vpp/偏置 的联动钩子在回填期间全部静默
+        try
+        {
+            SelectGenShape(st.Wave);
+            SetBase(GenFreqBox, st.Freq);
+            SetBase(GenPhaseBox, st.Phase);
+            SetBase(GenVppBox, st.Vpp);
+            SetBase(GenOffsetBox, st.Offset);
+            SetBase(GenHighBox, st.High);
+            SetBase(GenLowBox, st.Low);
+            SetBase(GenDutyBox, st.Duty ?? 50);
+            SetBase(GenPulseWidthBox, st.PulseWidth ?? 0.0005);
+            SetBase(GenSymmetryBox, st.Symmetry ?? 50);
+            SetBase(GenLeadBox, st.Lead ?? 1e-9);
+        }
+        finally { _dgLinking = false; }
+        UpdateGenFieldEnable();
+        ApplyDgOutputState(st.OutputOn);
+        GenStatusText.Text = st.StatusText;
+    }
+
+    /// <summary>
+    /// 「编辑 CH{n}」按钮：把当前界面状态存回当前通道快照 → 切到另一通道并恢复其快照。
+    /// 切换是纯界面动作，不发任何仪器命令；两个通道的参数/输出状态/应用基线（ESP 跟随）
+    /// 分别记忆。「应用」「开启输出」「读取」都作用于切换后的通道。
+    /// </summary>
+    private void GenChannelButton_Click(object sender, RoutedEventArgs e)
+    {
+        int from = _genChActive + 1;
+        SaveGenSnapshotFromUi();
+        _genChActive = 1 - _genChActive;
+        int to = _genChActive + 1;
+        LoadGenSnapshotToUi(_genCh[_genChActive]);
+        GeneratorCard.GenChannelButton.Content = "编辑 CH" + to;
+        Log($"信号源编辑通道 CH{from} → CH{to}（各通道参数与输出状态独立记忆，未发仪器命令）");
     }
 
     // ---------------- 方案组 Presets ----------------
