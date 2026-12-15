@@ -87,6 +87,14 @@
               行 2（SINGLE/复位/STOP）：本行内容本来就短，保持靠左（与改前一致）；
               ESP 面板：间隔提示/等效间隔/GPIO 状态文本列 Star，跟着拉伸。
         -->
+        <!--
+            12-15 用户要求：两行参数上下逐列对齐。
+            两行合并为同一个 Grid（同一套 ColumnDefinitions + 行 0 / 8px 间隔行 / 行 2），
+            列宽天然共享：默认源/单次源 标签、CH4/边沿/电平/数值框全部左缘与右缘重合。
+            原先是两个独立 Grid，各自按内容实测宽度不同（标签差 2px、365.8/250 数值框差 10px），
+            第二行逐列向左偏。电平 NumberUnitBox 设 Stretch，让 250 的值输入框撑满列宽对齐
+            365.8，mV 单位框随列右缘齐平。
+        -->
         <StackPanel MinWidth="574">
             <Grid>
                 <Grid.ColumnDefinitions>
@@ -99,6 +107,11 @@
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="8"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
                 <TextBlock Text="默认源" Style="{StaticResource Label}"/>
                 <ComboBox x:Name="TrigSourceBox" Grid.Column="1" SelectedIndex="3">
                     <ComboBoxItem Content="CH1"/><ComboBoxItem Content="CH2"/><ComboBoxItem Content="CH3"/><ComboBoxItem Content="CH4"/>
@@ -109,7 +122,7 @@
                 </ComboBox>
                 <TextBlock Grid.Column="4" Text="电平" Style="{StaticResource Label}" Margin="10,0,6,0"/>
                 <ctrl:NumberUnitBox x:Name="TrigLevelBox" Grid.Column="5"
-                                    AutoConvert="False"
+                                    AutoConvert="False" HorizontalAlignment="Stretch"
                                     Units="V,mV,uV" BaseUnit="V" Unit="V" Text="0.3658"
                                     ToolTip="上升沿触发电平"/>
                 <Button Grid.Column="6" x:Name="TrigApplyButton" Content="应用触发"
@@ -118,34 +131,23 @@
                 <Button Grid.Column="7" x:Name="TrigMenuOffButton" Content="隐藏菜单"
                         HorizontalAlignment="Left" Margin="8,0,0,0" MinWidth="76"
                         ToolTip="切换示波器屏幕右侧菜单显示（:SYSTem:KEY:PRESs MOFF）"/>
-            </Grid>
-            <!-- [12-13 用户要求] 第二行：SINGLE / 自动捕获复位 专用触发配置。
-                 与第一行（常规触发：应用触发/RUN/状态轮询用）完全独立、互不回退——
-                 SINGLE 按钮、自动捕获复位、远端 single/reset_capture(arm=true) 一律按本行执行；
-                 采集结束后自动恢复第一行的常规触发配置。 -->
-            <Grid Margin="0,8,0,0">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="*"/>
-                </Grid.ColumnDefinitions>
-                <TextBlock Text="单次源" Style="{StaticResource Label}"/>
-                <ComboBox x:Name="TrigSingleSourceBox" Grid.Column="1" SelectedIndex="3"
+                <!-- [12-13 用户要求] 第二行：SINGLE / 自动捕获复位 专用触发配置。
+                     与第一行（常规触发：应用触发/RUN/状态轮询用）完全独立、互不回退——
+                     SINGLE 按钮、自动捕获复位、远端 single/reset_capture(arm=true) 一律按本行执行；
+                     采集结束后自动恢复第一行的常规触发配置。 -->
+                <TextBlock Grid.Row="2" Text="单次源" Style="{StaticResource Label}"/>
+                <ComboBox x:Name="TrigSingleSourceBox" Grid.Row="2" Grid.Column="1" SelectedIndex="3"
                           ToolTip="SINGLE / 自动捕获复位 的触发源">
                     <ComboBoxItem Content="CH1"/><ComboBoxItem Content="CH2"/><ComboBoxItem Content="CH3"/><ComboBoxItem Content="CH4"/>
                 </ComboBox>
-                <TextBlock Grid.Column="2" Text="边沿" Style="{StaticResource Label}" Margin="10,0,6,0"/>
-                <ComboBox x:Name="TrigSingleEdgeBox" Grid.Column="3" SelectedIndex="1"
+                <TextBlock Grid.Row="2" Grid.Column="2" Text="边沿" Style="{StaticResource Label}" Margin="10,0,6,0"/>
+                <ComboBox x:Name="TrigSingleEdgeBox" Grid.Row="2" Grid.Column="3" SelectedIndex="1"
                           ToolTip="复位在保持线上是下降沿（~0.5 V → 0 V），所以默认 NEG">
                     <ComboBoxItem Content="POS"/><ComboBoxItem Content="NEG"/>
                 </ComboBox>
-                <TextBlock Grid.Column="4" Text="电平" Style="{StaticResource Label}" Margin="10,0,6,0"/>
-                <ctrl:NumberUnitBox x:Name="TrigSingleLevelBox" Grid.Column="5"
-                                    AutoConvert="False"
+                <TextBlock Grid.Row="2" Grid.Column="4" Text="电平" Style="{StaticResource Label}" Margin="10,0,6,0"/>
+                <ctrl:NumberUnitBox x:Name="TrigSingleLevelBox" Grid.Row="2" Grid.Column="5"
+                                    AutoConvert="False" HorizontalAlignment="Stretch"
                                     Units="V,mV,uV" BaseUnit="V" Unit="mV" Text="0.25"
                                     ToolTip="SINGLE / 自动捕获复位 的触发电平；默认 250 mV ≈ 保持线静态值 0.5 V 的一半"/>
             </Grid>
