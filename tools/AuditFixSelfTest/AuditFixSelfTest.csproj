@@ -16,11 +16,20 @@
     <Compile Include="Program.cs" />
     <Compile Include="..\..\Analysis\WaveCsv.cs" Link="Analysis\WaveCsv.cs" />
     <Compile Include="..\..\Analysis\CyclePeakAnalyzer.cs" Link="Analysis\CyclePeakAnalyzer.cs" />
+    <Compile Include="..\..\Analysis\CalibrationAnalysis.cs" Link="Analysis\CalibrationAnalysis.cs" />
+    <Compile Include="..\..\Analysis\CalibrationPlanner.cs" Link="Analysis\CalibrationPlanner.cs" />
+    <Compile Include="..\..\Analysis\WaveCsvWriter.cs" Link="Analysis\WaveCsvWriter.cs" />
+    <Compile Include="..\..\Services\CalibrationStore.cs" Link="Services\CalibrationStore.cs" />
+    <Compile Include="..\..\Services\CalibrationAdapter.cs" Link="Services\CalibrationAdapter.cs" />
+    <Compile Include="..\..\Services\CalibrationRunner.cs" Link="Services\CalibrationRunner.cs" />
+    <Compile Include="..\..\Services\ScopeRanging.cs" Link="Services\ScopeRanging.cs" />
     <Compile Include="..\..\Services\JsonFileStore.cs" Link="Services\JsonFileStore.cs" />
     <Compile Include="..\..\Services\StorageJson.cs" Link="Services\StorageJson.cs" />
     <Compile Include="..\..\Services\RemoteServer.cs" Link="Services\RemoteServer.cs" />
     <Compile Include="..\..\Services\DgCommandBuilder.cs" Link="Services\DgCommandBuilder.cs" />
     <Compile Include="..\..\Services\DgController.cs" Link="Services\DgController.cs" />
+    <Compile Include="..\..\Services\DgLiveFollow.cs" Link="Services\DgLiveFollow.cs" />
+    <Compile Include="..\..\Services\PowerLiveFollow.cs" Link="Services\PowerLiveFollow.cs" />
     <Compile Include="..\..\Services\SpdController.cs" Link="Services\SpdController.cs" />
     <Compile Include="..\..\Services\ScopeClient.cs" Link="Services\ScopeClient.cs" />
     <Compile Include="..\..\Services\PresetStore.cs" Link="Services\PresetStore.cs" />

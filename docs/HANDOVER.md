@@ -1,9 +1,10 @@
 # ScopeWorkbench 项目交接文档
 
-- 更新日期：2026-12-15
+- 更新日期：2026-12-16（§1–§8 为 12-15 口径；**12-15 晚–12-16 增量见文末 §9**）
 - 项目：`D:\Libraries\Projects\ScopeWorkbench`（.NET 8 / WPF / WinExe x64 / SDK 风格 csproj）
-- 当前基线：12-13 → 12-14 功能批次已整体提交（`e618178`）；12-15 信号发生器卡双通道（`971815c` → `cae5ffc` → `d9bef5c`）已收尾；`git log --oneline -30` 可看全貌
-- 配套文档：`docs/DEVLOG-2026-12-15.md`（**12-15 双通道 / 对齐 / 静默验证教训，最新**）、`docs/DEVLOG-2026-12-13_14.md`（**12-13/14 开发经历与经验教训 T1–T12**）、`docs/AUDIT-2026-12-11.md`（审计）、`docs/UI-RESTRUCTURE-DESIGN.md`（重构设计契约）、`docs/UI-TOKENS.md`（令牌说明）
+- 当前基线：12-13 → 12-14 功能批次已整体提交（`e618178`）；12-15 信号发生器卡双通道（`971815c` → `cae5ffc` → `d9bef5c`）已收尾；同日审计修复批次在分支 `fix/audit-2026-12-15`，最新提交 **`d21b9be`**（未合并、未推送）；`git log --oneline -30` 可看全貌
+- 配套文档：`docs/DEVLOG-2026-12-16.md`（**12-16 单通道校准 / 信号源与电源实机同步 / 测试后门 / 自动连接心跳，最新**）、`docs/DEVLOG-2026-12-15.md`（12-15 双通道 / 对齐 / 静默验证教训）、`docs/DEVLOG-2026-12-13_14.md`（**12-13/14 开发经历与经验教训 T1–T12**）、`docs/AUDIT-2026-12-11.md`（审计）、`docs/UI-RESTRUCTURE-DESIGN.md`（重构设计契约）、`docs/UI-TOKENS.md`（令牌说明）
+- 配套 Obsidian 知识库：`D:\Libraries\Projects\Obsidian\Obsidian\ScopeWorkbench\`（10 篇 `.md`，00–09；**位置、接入方式、维护约定见本文 §8**）
 
 ---
 
@@ -32,8 +33,8 @@ WPF 桌面程序，通过 LAN（示波器，默认 `169.254.10.201:5555`）和 U
 
 | 目录/文件 | 职责 | 注意 |
 |---|---|---|
-| `MainWindow.xaml` | **只剩顶栏 + ScrollViewer + 13 张卡的 `<cards:XxxCard/>` 组合**（约 10 KB） | 卡片内容不要往这里加了 |
-| `MainWindow.xaml.cs` | 全部事件处理器（含 42+ async void）、仪器操作核心、`ChanRow` 记录、约 60 个**同名私有转发属性**、信号源双通道快照 `GenChState` + `GenChannelCombo_SelectionChanged` | 转发属性形如 `private TextBox LogBox => LogCard.LogBox;`，让老代码按原名访问卡片内控件；**访问卡内控件前必须先在 MainWindow 加同名转发属性，否则 CS0103**；卡片纯视图，业务逻辑全在这里 |
+| `MainWindow.xaml` | **顶栏 + 40px 页签栏（主工作台/自动校准）+ ScrollViewer + 13 张卡的 `<cards:XxxCard/>` 组合 + 第二页 `CalibScroll`（内嵌 `AutoCalibrationPage`）** | 卡片内容不要往这里加了；翻页走 `SwitchPage/SyncPageUi` |
+| `MainWindow.xaml.cs` | 全部事件处理器（含 42+ async void）、仪器操作核心、`ChanRow` 记录、约 60 个**同名私有转发属性**、信号源双通道快照 `GenChState`（含校准联动字段 `NominalVpp/ShowingDgActual/ManualOverride/LinkedVpp/LinkedOffset`）、自动校准执行 `RunAutoCalibrationAsync` 与联动状态机（`CalLinkChanged`/`ApplyCalLinked`/`CalOn*Committed`/`HookCalLinkCommit`） | 转发属性形如 `private TextBox LogBox => LogCard.LogBox;`，让老代码按原名访问卡片内控件；**访问卡内控件前必须先在 MainWindow 加同名转发属性，否则 CS0103**；卡片纯视图，业务逻辑全在这里 |
 | `Controls/Cards/*.xaml(.cs)` | 13 张卡 + `ChannelRow` / `MathRow`，一文件一卡/一行，根节点 = `<ctrl:CardFrame>`（卡）或 `<Grid>`（行） | 卡/行 XAML 里**没有事件特性**，事件统一在 MainWindow 构造函数挂接；卡内控件 x:Name 保持原名 |
 | `Controls/CardFrame.cs` | 卡片外框：内容按**无限宽**测量 → 宽高 ceil8 → 自带 16px 间距 + Debug 断言 | 已改 partial 以承载 XAML 根；不要让它传递父级宽度约束（会导致宽度随视口漂移，已踩过坑） |
 | `Controls/TextMetrics.cs` | `FormattedText` 按文字实测算输入框/下拉框宽度（ceil8） | "按字数定宽"的唯一实现 |
@@ -45,7 +46,16 @@ WPF 桌面程序，通过 LAN（示波器，默认 `169.254.10.201:5555`）和 U
 | `Services/ScopeClient.cs` | 示波器 TCP 客户端：`LockExclusive` 排他锁、`TryQuery` 不排队、Ping 心跳、失败计数判离线 | `LockExclusive` 用 Monitor，**using 块内绝不能 await** |
 | `Services/DgController.cs` | 信号源控制，电压钳位（Vpp≤4、高低电平±5、高−低≤4），InvariantCulture 格式化；**支持双通道**：`SetOutput(on, ch)` / `ReadAll(ch)` 走 `:SOUR{n}` / `:OUTP{n}`（默认 `ch=1` 兼容旧调用） | **LAN 模式 Query 前必须排空接收缓冲**（DG4102 应答残留坑，DEVLOG T3）；同一时间只允许一个客户端连 DG；**连续快查必须每条查询间 sleep ≈0.35s**，否则应答"滞后一条"（DEVLOG-12-15 T1） |
 | `Services/DgCommandBuilder.cs` | 纯函数命令组装器（灰化矩阵 + 下发序列 + 回读查询）；方法均带 `int ch = 1` 默认参数：`BuildApplyCommands(..., ch)` / `BuildFunctionCommand(..., ch)` / `QueryFunctionFor(ch)` / `QueryCommandFor(..., ch)`；`QueryFunction` 常量保留为 CH1 | 改命令必须同步跑 `tools/GenCommandSelfTest`（142 项）；新增 `:SOUR2` 前缀断言在 `RunReadbackCommands` 末尾 |
-| `Controls/Cards/GeneratorCard.xaml(.cs)` | 信号发生器卡：卡头（标题+chip 两列无按钮），字段 Grid **11 列**（0 标签/1 字段/2 空隙，重复四组）三行逐列对齐：行 A 通道·波形·频率·相位；行 B Vpp·偏置·高·低；行 C 占空比·脉宽·对称度·上升沿 | **不新增行**（高度不变）；列定义 0..10 共 11 列，行 B/C 必须从列 0 起（曾插通道组导致多一列，见 d9bef5c）；`GenChannelCombo` 必须 `HorizontalAlignment="Left"`（否则在 126 宽字段列里居中偏右 23px） |
+| `Controls/Cards/GeneratorCard.xaml(.cs)` | 信号发生器卡：卡头（标题+chip 两列无按钮），字段 Grid **11 列**（0 标签/1 字段/2 空隙，重复四组）三行逐列对齐：行 A 通道·波形·频率·相位；行 B Vpp·偏置·高·低；行 C 占空比·脉宽·对称度·上升沿；按钮行「应用 / 开启输出 … 读取 / 自动校准 / 完整功能…」 | **不新增行**（高度不变）；列定义 0..10 共 11 列，行 B/C 必须从列 0 起（曾插通道组导致多一列，见 d9bef5c）；`GenChannelCombo` 必须 `HorizontalAlignment="Left"`（否则在 126 宽字段列里居中偏右 23px）；`GenCalibButton` 点击只切到第二页（不直接开跑） |
+| `Controls/AutoCalibrationPage.xaml(.cs)` | 第二页自动校准视图（纯视图，不碰仪器）：参数卡（`CalChanBox`（标签 **DG 通道**）/`CalNominalBox`（**标称幅度（差分 Vpp）**）/`CalArmModeBox`+`CalArmRatioBox`（**电路适配/每臂系数**：本电路 ×0.5 / 通用 ×1.0 / 自定义）/`CalFreqsBox`/`CalMaxIterBox`/`CalPointsBox`/5 个容差框/2 个手动阈值框）、联动卡（`CalLinkCheck` + `CalLinkStatusText` + 规则说明）、逐频点结果表 `CalResultsList`（含「每臂目标」列）、校准表 `CalTableList`（含「每臂系数」列）+ 编辑栏（DG 通道/标称差分/每臂系数/频率/DG Vpp/偏置 + 保存修改 + 删除选中 + 刷新 + 导入/导出 CSV）；事件 `RunRequested/StopRequested/LinkChanged`；参数持久化到 `calibration-ui.json`（含 `PerArmRatio`） | 标称口径 = 差分输出峰峰值（= 单端输入幅度），每臂目标 = 标称 × 每臂系数（本电路 0.5）；`PerArmRatio` 属性由模式/系数框得出；参数框改动走 `PersistUiQuietly`（LostFocus）；`Return`/`ApplyUiSettings` 有 `_loading` 守卫 |
+| `Analysis/CalibrationAnalysis.cs` | 校准误差口径与评分：`CalibrationTolerances`、`CalibrationMetrics`、`CalibrationAnalyzer`（RMS 口径 Vpp / RobustVpp、不平衡、差模偏置 `|mean1−mean2|/2`、共模诊断、相位差、频率估计、加权评分与 Pass） | 纯函数，不抛异常；容差 `Normalize()` 夹合法范围 |
+| `Analysis/CalibrationPlanner.cs` | `CalibrationPlanner.NextStep` / `InitialGuess`：闭环迭代规划（增益/偏置增益估计、阻尼 0.9、Done 条件） | 纯函数 |
+| `Analysis/WaveCsvWriter.cs` | 写 `time_s,ch1_v,ch2_v` CSV（再由 `WaveCsv.Parse` 回读，同一条解析链） | |
+| `Services/CalibrationRunner.cs` | 逐频点闭环：保存示波器快照 15 项 → 种子/初猜 → 写 DG（SIN/freq/phase 0/Vpp/偏置/输出 ON）→ 设示波器挡位/时基/触发（用 `ScopeRanging` 公式）→ 采 CH1/CH2 二进制波形 → 写 CSV → `WaveCsv.Parse` → 分析 → 规划；**每个测量点至少两份一致 CSV 融合**（每帧独立 `...-it{轮}-s{序号}.csv`，`CalibrationAnalyzer.Fuse` 平均后重算），单帧不采信；`Consistent`/削顶放大挡位 1.8× 重测；结束 finally 恢复示波器原设置 | 与 GUI/CLI 共用；`CalibrationRunOptions.ArmRatio`（默认 0.5），内部以**每臂目标 = 标称×ArmRatio** 驱动 `InitialGuess/MeasureOnce/Analyze/Fuse/Consistent/expected`；`CalibrationEntry.NominalVpp=用户标称(差分 Vpp)`、`ArmRatio=系数`、`Ch1Vpp/Ch2Vpp=每臂实测`；CSV 名 `...-nominal{标称}Vpp-arm{系数}-it{轮}-s{序号}.csv`；`CalibrationIterationInfo/CalibrationPointResult` 暴露 `CsvPaths`（≥2）与 `ArmRatio/PerArmTargetVpp` |
+| `Services/CalibrationAdapter.cs` | 校准口径/电路适配纯函数：`CircuitPerArmRatio=0.5`（本电路单端转差分）、`DirectPerArmRatio=1.0`（通用每臂=标称）、`NormalizeRatio`（非有限/≤0 回退 0.5，夹 [0.01,100]）、`PerArmTarget(nominal, ratio)`、`IsCircuitHalf/IsDirect` | 标称口径唯一换算入口；与 GUI/CLI/自检共用 |
+| `Services/ScopeRanging.cs` | 示波器时基/垂直挡位“最佳便于测量”唯一来源：`ScaleForVpp`（主界面 `NiceScaleForVpp` 同公式：每臂 Vpp/6 取整数 mV 挡位约占 6 格）、`TimebaseForFrequency(freq, periods=5)`（时基卡自动匹配/跟随源同公式 `周期数/频率/10`，默认 5 周期铺满 10 格，夹 [100ns,50s]） | 主界面 `NiceScaleForVpp`/`AutoTimebase_Click`/`ApplyFollowAsync` 与 `CalibrationRunner` 共用；改公式只改这里 |
+| `Services/CalibrationStore.cs` | 校准表 `calibration.json`（`CalibrationEntry`/`CalibrationTable`，Version=2；键 = channel + **标称差分 Vpp** + **ArmRatio** + freq_hz，容差 1e-3，`Find` 最近匹配、`Upsert`、`Remove`（可带 armRatio）、`RemoveEntry`、`Sorted`、CSV `ToCsv/ParseCsv/Merge`，CSV 末列 `arm_ratio`）；`Load` 将 Version 1 旧表按本电路 0.5 系数迁移（旧 Nominal 为每臂目标 → `NominalVpp = 旧/0.5`, `ArmRatio=0.5`）；第二页参数 `CalibrationUiSettings` → `calibration-ui.json`（含 `PerArmRatio=0.5`，`Load` 规范化夹取） | 用 `JsonFileStore` 原子写；CSV 支持 MHz/kHz/Hz/M/k 后缀；旧 CSV 无 `arm_ratio` 列按 1.0 |
+| `tools/CalibrationCli/` | 无界面 CLI（`analyze/plan/calibrate/list/lookup/delete/export/import`，`--store/--json/--csv`，`calibrate/lookup/delete --arm-ratio` 默认 0.5，`analyze/plan` 可选 `--arm-ratio` 换算每臂目标） | 与 GUI 共用同一核心；真机批量扫频/离线回归 |
 | `Services/SpdController.cs` | SPD3303X-E 电源（VXI-11 单连接长持有）；CH3 防呆抛异常；串/并联 CH2 输出联动禁用 | 本机固件无 CH3 远程开关（1.01.01.02.03 起）；改前跑 `tools/Spd3303SelfTest` |
 | `Controls/Cards/PowerCard.xaml(.cs)` | 电源控制卡（模式/电压/电流/输出） | 输出开关不入方案组；「开启输出」先走 `ApplyPowerCoreAsync` |
 | `Analysis/` | 周期峰值分析（CyclePeakAnalyzer）与 CSV 波形解析（WaveCsv），纯函数 + record 结果，不抛异常 | 供 WaveformWindow 使用，与 UI 解耦 |
@@ -67,6 +77,8 @@ WPF 桌面程序，通过 LAN（示波器，默认 `169.254.10.201:5555`）和 U
 6. **测量顺序**：仪器 ITEM1..10 在屏幕上从右往左排，`SyncMeasureOrderAsync` 倒序写入，界面从上到下 = 屏幕从左到右。
 7. **统计语义**：统计自然覆盖所有已开测量项，**没有"统计项/源"选择器**；`:MEASure:STATistic:ITEM?` 会打开统计显示，关闭时只发 `DISPlay OFF` 且关完不读值；`RESet` 与"重新统计"重复，已去掉独立按钮。
 8. **信号源双通道**（12-15）：DG4102 CH1/CH2 完全同构，卡上一次只编辑一个通道（`_genChActive`）。切换通道 = 把当前控件值存入 `_genCh[from]` 快照 → 回填 `_genCh[to]`（回填期间 `_dgLinking`/`_genChSwitching` 守卫静默，联动钩子不触发写命令），**切换是纯界面动作不发任何 SCPI**；「读取」/「应用」/「开启输出」按当前编辑通道下发，日志带 `CH{n}` 前缀。`GenChState` 记录：波形/频率/相位/Vpp/偏置/高/低/占空比/脉宽/对称度/上升沿/输出状态/ESP 应用频率基线/状态 chip 文本。**ESP 复位脉冲跟随源频率仅 CH1 生效**（物理连线 DG CH1 → 示波器触发源，CH2 改频会语义错位）。
+9. **第二页：自动校准**（12-15）：首页 `GeneratorCard.GenCalibButton`「自动校准」（位于「读取」与「完整功能…」之间）点击只切页；顶栏第二行 40px 页签栏 `PageWorkbenchToggle`/`PageCalibToggle`（挂 `Checked/Unchecked` 而非 `Click`，`_pageSyncing` 防递归）+ `PageHintText`；`MainScroll` 与 `CalibScroll` 切换显示。第二页 `AutoCalibrationPage` 为纯视图，闭环在 `MainWindow.RunAutoCalibrationAsync`（走 `_deviceOpGate` + `SetGenChannelLocked(true)`，`Task.Run` 内跑 `CalibrationRunner`，进度经 `OnUiAsync` 回 UI）。**标称口径**：参数卡「DG 通道」= 信号发生器输出通道 CH1/CH2（不是示波器通道；示波器固定 CH1=XI_P / CH2=XI_N 采两臂）；「标称幅度（差分 Vpp）」= 用户希望差分输出得到的峰峰值（= 单端输入信号幅度）；**每臂目标 = 标称 × 每臂系数**（「电路适配」默认本电路单端转差分 ×0.5：输入 1 Vpp → 两臂各 0.5 Vpp；通用 ×1.0；自定义系数）。校准表键 = DG 通道 × 标称差分幅度 × 每臂系数 × 频点 → DG 实际 Vpp/偏置 + 实测/时间戳；**卡片「应用」下发的是校准后的 DG 实际值**；**每个测量点至少采两份一致 CSV 融合（同一测量点前后至少测两次）**，时基/垂直挡位沿用既有 `ScopeRanging` 公式（5 周期铺 10 格、每臂约 6 格整数 mV 挡位；周期数取时基卡 `PeriodsBox`，CLI `--periods`）。
+10. **联动（标称 ⇄ DG 实际）**：第二页 `CalLinkCheck` 开启后，校准完成回读会把卡片切换为 DG 实际值（`GenChState.ShowingDgActual=true, NominalVpp=标称差分`）；改频率或输入命中校准表的标称幅度 → `Find(表, ch, nominal, f, AutoCalibPage.PerArmRatio)` → `ApplyCalLinked` 写 Vpp/偏置并重算高/低电平；手动大幅修改（Vpp 偏离 > `ManualVppThresholdPct` 默认 5%，或偏置偏离 > `ManualOffsetThresholdMv` 默认 20 mV）→ 仅本次跳过并进入手动接管（`ManualOverride=true`，改频率不再自动套用，重新输入命中标称或重开关联解除）；小幅手改保留手动值但按标称关联。**联动判定只能挂提交钩子**（`HookCalLinkCommit`：LostFocus 离开 / UnitChanged / Enter；`_calApplying`/`_dgLinking` 守卫），不能挂 `TextChanged`（UIA 写入/`SetBaseValue(silent:true)` 会误判手动修改）。
 
 ---
 
@@ -95,6 +107,11 @@ WPF 桌面程序，通过 LAN（示波器，默认 `169.254.10.201:5555`）和 U
 | **ComboBox 在列内默居中**（12-15） | 80 宽通道下拉在 126 宽字段列里偏右 23px（`L=896` vs 其它框 `L=873`） | 下拉加 `HorizontalAlignment="Left"` → 三行左缘齐平（873/1057/1261/1468） |
 | **重名控件 UIA 定位歧义**（12-15） | `child_window(title="应用"/"通道"/"频率")` 报 ElementAmbiguous（2–3 个重名） | 按钮/字段框改用 `auto_id`（如 `GenApplyButton`/`GenChannelCombo`/`GenFreqBox`）定位；标签对齐改读字段框 `rectangle()` |
 | **验证把窗口弹到前台**（12-15，用户批评） | 脚本 `set_focus()`/点击抢焦点；被遮挡截图抓到前台其它窗口内容 | **静默纪律**：只用 UIA `invoke()`/`select()` + 读 `rectangle()` + 读日志 Edit 文本，不置前不点击；被遮挡时不抓图（`PrintWindow`/`ImageGrab` 不可靠），改坐标断言 |
+| **25M/HRES 保存 `:WAV:DATA?` 超时**（12-16） | 高分辨率+25M+0.5 s/div，保存时 `:STOP` 后 `:WAV:PRE?` 正常但 `:WAV:DATA?` 永不返回（~8 s/通道超时，重试无效） | 根因：运行/触发中直接 STOP 帧不完整。保存改走 `:SINGle`（必要时 `:TFORce`）拿完整帧自然 STOP；超时才回退 STOP+按深度等待；脏 STOP 失败自动 rescue single 重取一帧并重拍截图。详见 §9.5 / `DEVLOG-2026-12-16.md` §8。**不得降深度** |
+| **后门 `/set` 不触发校准联动**（12-16） | `/set GenFreqBox 1 Hz` 后 `GenVppBox` 仍是上一次频点的 DG 实际值 | `SetBaseValue(silent:true)` 不触发 LostFocus/Enter/UnitChanged；`TestSet` 的 NumberUnitBox 分支补发 KeyDown Enter 触发提交钩子 |
+| **LTspice 输入幅度口径**（12-16） | 旧仿真 B 源单端 A/2、A=1.9 → 差模峰值 1.9 V，实际板测差模峰值 0.5 V（每臂 0.25 V 峰值），C10 结论偏大 | 仿真按实际 A=0.5 重跑；C10 在 `XI_SE` 与 `$1N101`（U1B IN−，经 R4=1 kΩ 接 UO）之间，τ=R4·C10；峰值检测板=12-13 网表，转接板=12-15 网表（THS4531A + DG413 + ESP8266，峰值检测板插在转接板上） |
+| **Rigol :OFFS 符号反的**（12-16 晚，用户纠正） | CH4 细读 UO 时设 +500 mV 偏置 → CSV 读数 −0.388 V 假值 | `:CHANn:OFFS` 的屏幕中心电压 = **−OFFS**：要把 +0.5 V 拉到中心必须写 **−500 mV**；写 +500 mV 会把轨迹推出 8 格屏外 → BYTE 削顶（raw=255 单码）→ 公式 (raw−yorig−yref)×yinc 得假值。换算公式本身正确无需改。Rigol 偏置一律反号记 |
+| **CH4 粗挡位读 UO 分辨率不够**（12-16 晚） | 0.18 V/div（跟随源给的）UO 只有 3 个码 485.66/494.33/503.01 mV（LSB 8.67 mV），把 2.6 mV 纹波量化成 8.7–17.3 mV 的「跳动」 | 每个频点 `GenApplyButton` 后重新下发 CH4：`/set CH4.ScaleBox 0.02 mV` + `/set CH4.OffsetBox -0.5 V` + `POST /applych {"ch":4}`（后门新增：`CHn.ScaleBox/OffsetBox` 行定位 + `/applych` 只下发单行，不碰 MATH）。LSB → 0.87 mV；UO 实测 0.489–0.497 V 落在 ±80 mV 窗内 |
 
 ---
 
@@ -127,6 +144,7 @@ WPF 桌面程序，通过 LAN（示波器，默认 `169.254.10.201:5555`）和 U
 | `971815c` | 信号发生器卡双通道：DgCommandBuilder/DgController 通道化（默认 `ch=1`）、`GenChState` 快照、CH2 SCPI 真机验证、自检 +6 条（共 142 项） |
 | `cae5ffc` | 通道切换从卡头按钮改为行 A 第一列下拉 `GenChannelCombo`（不新增行，高度不变） |
 | `d9bef5c` | 行 B/C 回到列 0 起逐列对齐（11 列，不多出一列）；`GenChannelCombo` 左对齐（左缘 873 齐平） |
+| （未提交，12-15 晚） | **自动校准**：`Analysis/CalibrationAnalysis|CalibrationPlanner|WaveCsvWriter`、`Services/CalibrationRunner|CalibrationStore`、`Controls/AutoCalibrationPage`、首页 `GenCalibButton`、顶栏页签与 `CalibScroll`、联动状态机、`tools/CalibrationCli`、`AuditFixSelfTest` +6 项（241 项）；详见 `docs/DEVLOG-2026-12-15.md` §5 |
 
 ---
 
@@ -169,5 +187,106 @@ python -c "from PIL import ImageGrab; ImageGrab.grab().save(r'C:/Users/hp/AppDat
 - **双通道待扩展口径**：完整功能页（`SignalGeneratorWindow`）与方案组里的 DG 段暂仍按 CH1 单通道口径，未接入双通道快照；如需扩展按 `GenChState` 模式补齐。CH2 改频率不会触发 ESP 复位脉冲跟随源（有意限制，见 §3 第 8 条）。
 - **MOFF 菜单收起效果**需用户在示波器屏幕上肉眼确认一次。
 - **六频点差分链路补偿**：`10 Hz` 读数不刷新问题仍待修（2026-12-11 起挂账）；手机端暂缓。
-- **测试**：`ScopeClient` 有硬件无关自检（`tools/ScopeClientSelfTest`，10 项）；信号源命令组装有离线自检（`tools/GenCommandSelfTest`，142 项）。UI/布局与 SCPI 时序仍无自动化，靠编译 + 静默 UIA 坐标断言 + 真机手工。
+- **测试**：`ScopeClient` 有硬件无关自检（`tools/ScopeClientSelfTest`，15 项）；信号源命令组装有离线自检（`tools/GenCommandSelfTest`，142 项）；审计修复离线自检 `tools/AuditFixSelfTest`（**351 项**（12-16；12-15 为 251 项），含自动校准分析/融合/规划/存储/每臂系数适配/v1→v2 迁移/CSV `arm_ratio`/UI 参数/`ScopeRanging`）；自动校准另有真机 CLI `tools/CalibrationCli` 与第二页静默 UIA 实测（见 `docs/DEVLOG-2026-12-15.md` §5）。
+- **自动校准遗留（12-15 晚；12-16 已补单通道，见 §9）**：已实测 CH1 1 Vpp 标称（差分）×0.5 → 每臂 0.5 Vpp @ 1k（新版 1 轮达标）/10k 闭环、联动全部语义、校准表编辑/导入导出/删除（含每臂系数）、取消恢复、v1 旧表迁移（7 条 0.5 每臂 → 1.0 差分 ×0.5，1k 已用新版重测更新）；未实机跑 CH2 标称校准、其他标称幅度（如 0.5 Vpp 差分 → 每臂 0.25）GUI 实跑、通用 ×1.0/自定义系数实机、`GenChannelCombo` 切通道后的联动快照恢复、1280 最小窗口下 `CalibScroll` 横向滚动体验；`calibration.json` 现存 7 条 CH1 实机记录（Version 2，Nominal 1.0 / ArmRatio 0.5，频点 1/10/100/1k/10k/100k/1M），`calibration-ui.json` 已恢复用户测试前参数（Nominal 0.1 等，PerArmRatio 0.5）；新版应用已重新启动并自动连接在运行。
 
+---
+
+## 8. 配套 Obsidian 知识库（位置 / 接入 / 维护约定）
+
+> 仓库里的 `docs/` 是给开发者的线性交接文档；Obsidian 知识库是与源码**分离**的结构化笔记库（架构地图、仪器协议、审计证据、源码行号索引、行动清单），二者口径需同步维护。
+
+### 8.1 位置与边界
+
+- **Vault 根目录**：`D:\Libraries\Projects\Obsidian\Obsidian`（`.obsidian/` 配置在此；vault 内还有其它项目笔记）。
+- **本项目知识库文件夹**：`D:\Libraries\Projects\Obsidian\Obsidian\ScopeWorkbench\`，10 篇 `.md`，文件名以 `ScopeWorkbench NN ` 开头，避免与 vault 中其它笔记重名：
+
+| 前缀 | 笔记 | 内容 |
+|---|---|---|
+| 00 | 总览 | 入口与导航（Mermaid 图谱）、当前基线、自检数字、修复批次口径 |
+| 01 | 架构地图 | 分层、卡片、启动链、线程/锁模型 |
+| 02 | 仪器与硬件 | 四类设备地址/协议、命令坑位、真机验证纪律 |
+| 03 | UI 与交互契约 | 布局/卡片/单位/统计/双通道约定 |
+| 04 | 数据与配置 | 设置/方案/UI 参数文件 schema、JsonFileStore 语义 |
+| 05 | 测试与构建 | 构建与自检命令、覆盖项、验证禁区、真机规程 |
+| 06 | 审计报告 2026-12-15 | 服务/UI 两份只读审计的合并证据与修复建议 |
+| 07 | 历史与决策 | 时间线、关键决策理由、旧审计对照 |
+| 08 | 源码索引 | 按任务查入口/文件/类/方法/关键行号 |
+| 09 | 行动清单 | P0/P1/P2 修复项、验收条件、建议批次 |
+
+- **重要**：知识库是 Obsidian vault 内的独立文件夹，**不是**源码仓库 `D:\Libraries\Projects\ScopeWorkbench` 的子目录，也没有随 `d21b9be` 提交（源码仓库与 vault 是两个独立目录）。源码改动后要手动回填知识库，两边不会自动同步。
+
+### 8.2 怎么接入 Obsidian
+
+1. **桌面 App 打开**：Obsidian → “打开文件夹作为库 / Open folder as vault” → 选 `D:\Libraries\Projects\Obsidian\Obsidian`（vault 根，不是 `ScopeWorkbench` 子文件夹）→ 左侧文件树进入 `ScopeWorkbench/`，从 `ScopeWorkbench 00 总览.md` 开始；00 里有 Mermaid 知识库地图和“从哪里开始看”导航表，笔记之间用 `[[ScopeWorkbench NN ...|显示名]]` wikilink 跳转。
+2. **CLI 接入（可选）**：本机已把 7 个 Obsidian 相关 skill 装在**用户级**目录 `C:\Users\hp\.workbuddy\skills\`（电脑级，不随账号变化）：`obsidian-markdown`、`obsidian-cli`、`obsidian-bases`、`obsidian-headless`、`json-canvas`、`defuddle`、`knap`。其中 `obsidian-cli` 需要 **Obsidian App 正在运行**，命令示例：
+   ```bash
+   obsidian help
+   obsidian read file="ScopeWorkbench 00 总览"
+   obsidian search query="SYST:ERR" limit=10
+   ```
+   注意 CLI 即使失败也返回退出码 0，必须读输出；错误以 `Error:` 开头。`file=` 按 wikilink 方式解析（不需路径），`path=` 是相对 vault 根的路径（如 `ScopeWorkbench/ScopeWorkbench 05 测试与构建.md`）。`content=` 中反斜杠会被 `\n`/`\t` 替换规则破坏，长文本或含 Windows 路径的内容直接写 `.md` 文件。
+3. **直接文件编辑**：本轮就是直接改 vault 里的 `.md`（保留 YAML frontmatter + wikilink + `> [!info]` callout 语法）。需要 Obsidian 的 Markdown 扩展语法时参考 `obsidian-markdown` skill。
+
+### 8.3 维护约定（改动源码后回填知识库）
+
+- **证据优先**：知识库的审计结论基于只读静态证据（基线 master `0911b09`）；真机时序、固件差异、可利用性标注为“未能验证的假设”，不要把静态推断写成实测。
+- **真机纪律**：任何仪器功能先旁路 SCPI 真机验证再改代码；验证静默（不置前、不点击、被遮挡不截图）——与本文 §0 / §4 / §6 一致。
+- **更新顺序**：先改对应主题笔记（02 仪器 / 04 数据 / 05 测试 / 08 索引的行号），再更新 06 审计报告的日期/结论、09 行动清单的状态，最后回填 00 总览的基线与自检数字；不要把知识库里的 fix 描述当成已改源码。
+- **当前口径（2026-12-16）**：master/分支同前；工作区另有 12-15 晚–12-16 未提交改动（单通道校准 Version 3、`Services/DgLiveFollow.cs`、`Services/PowerLiveFollow.cs`、`MainWindow.TestHook.cs`、实机同步/心跳/测试后门、第二页与卡片改动、`AuditFixSelfTest` 351 项全过）。详见下面 §9 与 `docs/DEVLOG-2026-12-16.md`。
+- **旧口径（2026-12-15，留档）**：master `0911b09`；修复分支 `fix/audit-2026-12-15` @ `d21b9be`（未合并、未推送）；其上工作区另有**自动校准**一整批未提交改动（新文件 `Analysis/Calibration*.cs`、`Services/CalibrationRunner|CalibrationStore|ScopeRanging.cs`、`Controls/AutoCalibrationPage.*`、`tools/CalibrationCli/`，改 `MainWindow.xaml(.cs)`、`GeneratorCard.xaml`、`AuditFixSelfTest`、`HANDOVER.md`）。离线自检 `ScopeClientSelfTest` 15/15、`GenCommandSelfTest` 142/142、`AuditFixSelfTest` 241/241；自动校准 CH1 1k/10k 闭环与联动已真机验证（两份 CSV 融合与时基/挡位公式修订已编译+自检，待在重启后的新版上真机复测一次）；CH2/第二档标称幅度/通道切换联动待实机补测。
+- **版本管理**：vault 根目录本身有 git，但 `ScopeWorkbench/` 文件夹目前未被跟踪；知识库更新不进入源码仓库的提交，按用户指示单独处理。
+---
+
+## 9. 2026-12-15 晚 – 12-16 增量（单通道校准 / 实机同步 / 测试后门 / 自动连接心跳）
+
+> 详细记录见 `docs/DEVLOG-2026-12-16.md`。以下为接手要点。
+
+### 9.1 新功能与改动
+
+| 主题 | 改动位置 | 要点 |
+|---|---|---|
+| **单通道校准** | `Analysis/CalibrationAnalysis.cs`（`CalibrationMode`、`AnalyzeSingle`、`BuildSingleMetrics`、`Fuse` 模式校验）、`Services/CalibrationAdapter.cs`（`NormalizeMode/NormalizeTargetChannel/EffectiveArmRatio/ModeToken/ModeLabel/ParseMode`）、`Services/CalibrationRunner.cs`（`CalibrationRunOptions.Mode/TargetScopeChannel`、单通道只采所选示波器通道）、`Services/CalibrationStore.cs`（**CurrentVersion=3**：`CalibrationEntry.Mode/TargetScopeChannel`、v2→v3 迁移补 `Differential/0`、键含模式与目标通道、单通道 `ArmRatio` 恒 1.0、CSV 19 列追加 `mode,target_ch`、`CalibrationUiSettings.Mode/TargetScopeChannel`）、`Controls/AutoCalibrationPage.xaml(.cs)`（`CalArmModeBox` 第 4 项「单通道」、`CalScopeChBox` 单通道示波器通道）、`tools/CalibrationCli`（`--mode diff\|single`、`--scope-ch 1\|2`）、`MainWindow.xaml.cs` 联动按模式+通道查表 | 单通道口径：标称 = 所选示波器通道目标 Vpp；只评 Vpp 误差 / 直流均值偏离 0 V / 频率误差；不平衡与相位恒 0 不计权重与达标；系数恒 1.0 |
+| **信号源实机同步** | 新增 `Services/DgLiveFollow.cs`；`MainWindow.xaml.cs` `PollDgStatusAsync/ApplyDgHardwareReading/OnDgHardwareVppOffsetEdited/ReadDgChannelSnapshot/GenLiveSync_Toggled/ResetDgPollBaseline`；`GeneratorCard.xaml` 新增 `GenLiveSyncCheck`「实机同步」；`AppSettings.DgLiveSync`（默认 true） | 1.5 s 轮询回读 DG CH1/CH2（`:FUNC?` + `ReadAll`），面板手动改频率/Vpp/偏置/相位/输出/波形时软件卡片读数跟上；`FollowDgFreqCheck`/`BatchFollow` 开启时触发 `ApplyFollowAsync` 更新时基/挡位/ESP；波形令牌变化重读波形专属参数；联动开启且 `ShowingDgActual` 时实机大幅改 Vpp/偏置 → `ManualOverride` |
+| **电源实机同步** | 新增 `Services/PowerLiveFollow.cs`；`MainWindow.xaml.cs` `PollPowerStatusAsync/ApplyPowerHardwareReading/ReadPowerSnapshot/PowerLiveSync_Toggled/BeginPowerOp/EndPowerOp/ResetPowerPollBaseline`；`PowerCard.xaml` 新增 `PowerLiveSyncCheck`「实机同步」；`AppSettings.PowerLiveSync`（默认 true） | 1.5 s 回读四设定 + `SYST:STAT?` + 六项实测；状态变化刷新输出按键/跟踪模式；设定框只回填“本次实机确实变了”的项；用户电源操作期间（`_powerOpDepth`/`_powerGate`）轮询让路并作废在途结果；实测行有变化才刷新 |
+| **测试后门（AI 测试接口）** | 新增 `MainWindow.TestHook.cs`；`MainWindow.xaml.cs` `Log()` 同步写 4000 行环形缓冲、`MainWindow_Loaded` 末尾 `StartTestHook()`；`AppSettings.TestHookEnabled`（默认 true）/`TestHookPort`（18765） | 仅 `127.0.0.1:18765` 极简 HTTP JSON：`GET /health /state /logs?since=N`，`POST /click {"target":"按钮Name或AutomationId"}`、`POST /set {"target":"控件","value":…,"unit":"V"}`；`/state` 返回设备状态 + gen/power 摘要 + 可视化树全部命名控件值（约 180+ 个）。优先用它替代 UIA 做自动化 |
+| **自动连接心跳** | `MainWindow.xaml.cs` `AutoConnectPowerAsync/AutoConnectScopeAsync/AutoConnectDgAsync`、`ApplyDefaultPresetAfterStartupAsync`、`DescribeProbeError`；DG 网线回退分支补 `ResetDgPollBaseline()` | 已连接设备不再直接跳过，先发 `*IDN?` 心跳（示波器 1.5 s 查询/2.5 s 总等待；电源 3 s；信号源 4.5 s）；失败则 Dispose→置空→作废基线→记「心跳无应答…连接已失效，重新连接…」→ 完整重连；默认方案在 DG 未连时先记「信号发生器未连接，本次不自动应用」 |
+
+### 9.2 12-16 真机验证结论
+
+- 编译 `dotnet build ScopeWorkbench.csproj -c Debug` = 0 error / 0 warning；`tools/AuditFixSelfTest` = **351/351 PASS**（+单通道 44 项、+`DgLiveFollow`/`PowerLiveFollow` 56 项；12-15 为 251 项）。
+- 信号源实机同步：用户手转 DG CH1 频率旋钮，软件读数逐次跟随；打开 `FollowDgFreqCheck`+`EspFollowFreqCheck` 后外部改 DG 1→5000 Hz → `FreqBox=5000`、时基自动下发 `0.0001 s/div`、`EspFreqBox=5 kHz`；改回 1 Hz 自动回 0.5 s/div。
+- 电源实机同步：外部 VXI-11 改 `CH1:VOLT 12.50`、`CH1:CURR 0.25` → 软件 ≤1.5 s 跟上（`PowerV1Box=12.5`、`PowerV2Box=12.5`、`PowerI2Box=250 mA`，`PowerI1Box` 需多一轮的原因是与外部写入并发读到跨通道半新半旧快照，下一轮自动补齐，非设备延迟/代码 bug）；改回 `15.00 V / 0.20 A` 软件同样自动恢复。当前现场：串联、15 V/0.2 A、输出 OFF。
+- 自动连接：第二次点「重新自动连接」日志三行「…已连接（心跳正常），跳过」，随后默认方案正常应用完成。
+- 已知限制：DG LAN 偶发整体失联（ping 通但 TCP `*IDN?` 超时，裸 socket 亦连不上），属设备/网络侧，软件此时靠心跳判失效并重连。
+
+### 9.3 更新后的待办（替代 §7 中对应旧项）
+
+- 单通道校准剩余：CLI 真机单通道 `calibrate` 全频点扫描（GUI CH1/CH2 闭环与 UIA 已验证）；`calibration.json` 当前落盘仍为 Version 2（8 条差分 CH1），下次保存自动升 Version 3。
+- 实机同步剩余：`PowerLiveSyncCheck` 取消/恢复、电源输出开启时实测行刷新与 `RefreshPowerMeasCoreAsync` 并发、波形变化触发 `ReadDgWaveCoreAsync` 的实机用例；DG 联动开关 + 实机大幅改 Vpp/偏置触发 `ManualOverride` 的实机用例。
+- 测试后门：默认开启仅回环；如发布给非测试场景可在 `settings.json` 设 `TestHookEnabled=false`。
+
+### 9.4 12-16 下午补充修订（偏置归零 / 默认方案只应用一次 / ESP 跟随源单位 / 0.5 V 不往下换算）
+
+| 主题 | 改动位置 | 要点 |
+|---|---|---|
+| **0.5 V 不往下换算** | `Controls/NumberUnitBox.xaml.cs`（`SetBaseValue`、`AutoConvertToEngineeringUnit`、`CopyValueFrom`） | V 量纲 `|值| >= 0.5` 优先用 `V`（0.5 V 显示 `0.5 V` 而非 `500 mV`；`0.55 V` 等允许变长 1 字符）；`CopyValueFrom` 保留来源当前单位 |
+| **跟随源偏置默认归 0** | `MainWindow.xaml.cs` `ApplyFollowAsync` | 触发条件 `scaleChanged || offsetNonZero`；下发时通道/MATH 偏置全部置 0、`ApplyChannelCoreAsync(..., offsetV: 0, ...)`、`BatchOffset=0`；日志「跟随源：源 … Vpp → 挡位 …；直流偏置默认归 0」 |
+| **自动校准结束偏置归 0** | `Services/CalibrationRunner.cs` `RestoreScopeSnapshot`；`MainWindow.xaml.cs` `RunAutoCalibrationAsync` finally | 快照恢复时 `:CHAN1/2:OFFS` 一律写 0（不再恢复旧偏置），日志「…CH1/CH2 偏置已归 0」；校准后 `ReadChannelsCoreAsync()` 回读通道表刷新界面 |
+| **默认方案只自动应用一次** | `MainWindow.xaml.cs` `_defaultPresetAutoApplied`、`AutoConnect_Click`、`ApplyDefaultPresetAfterStartupAsync` | 首次「自动连接」完成后应用默认方案并置位；之后重点日志「默认方案已自动应用过，本次重新连接不再重复应用…」；应用失败不置位以便下次重试 |
+| **ESP 跟随源单位** | `Controls/Cards/TriggerCard.xaml`（`EspFreqBox`） | `Units="Hz,kHz"` → `Units="Hz,kHz,MHz"`；DG 改 1 MHz 后 `EspFreqBox` 显示 `1 MHz` |
+
+实测（新二进制）：批量覆盖 0.5 V → 通道行显示 `0.5 V`；开启跟随源 DG 2.04082 Vpp → `ScaleBox=350 mV`、`OffsetBox/BatchOffset=0 V`，实机 `:CHAN1:OFFS?=0`；校准点启动后立即停止 → 日志「示波器原设置已恢复（15 项，RUN；CH1/CH2 偏置已归 0）」且 `OffsetBox=0 V`；第二次点自动连接不再重复应用默认方案；DG 改 1 MHz 后 `EspFreqBox=1 MHz`。`build` 0/0，`AuditFixSelfTest` 351/351 PASS。现场已恢复（DG 1 Hz/2.04082 Vpp/OFF，电源串联 15V/0.2A 输出 OFF，`BatchFollow`/`FollowDgFreqCheck` 开、`EspFollowFreqCheck` 关、`EspFreqBox=10 Hz`、挡位 350 mV/偏置 0 V）。
+
+### 9.5 12-16 晚：25M 保存修复 / 后门扩展 / 校准联动 / 实测与 C10 仿真
+
+| 主题 | 改动位置 | 要点 |
+|---|---|---|
+| **25M/HRES 保存失败修复** | `MainWindow.xaml.cs` `SaveToPrefixCoreAsync`、新增 `TrySingleCompleteStopAsync`/`RestoreTriggerSweepAsync` | 根因：运行/触发中直接 `:STOP` 得到不完整帧，`:WAV:DATA?` 永不返回（25M/HRES/慢时基）。修复：保存前未 STOP → 发 `:SINGle` 等「离开 STOP→回到 STOP」（`WAIT` ≥1.2 s 自动 `:TFORce`，超时预算 `max(12,2*frameSec+8)` s，超时才回退 `:STOP`+按深度等停稳 `clamp(pts/1e7,0.8,4)s`，结束恢复 `:TRIG:SWEep?`）；CSV 失败自动单次重取一帧+重拍截图最多 4 次。诊断日志 `crash.log` tag `SaveCsv`。**禁止降深度** |
+| **测试后门 `/save`** | `MainWindow.TestHook.cs` `TestSaveAsync` | `POST /save {"prefix","directory","waveform"}` → `ResolveRemoteSaveDirectory` → 与界面同一条 `SaveToPrefixCoreAsync`；不弹对话框。AI 自动化统一用 127.0.0.1:18765（`scratch\appctl.py`），**不用手机服务远程 API** |
+| **后门 `/set` 提交钩子** | `MainWindow.TestHook.cs` `TestSet`（NumberUnitBox 分支） | `SetBaseValue(silent:true)` 不触发 LostFocus/Enter/UnitChanged → 补发 `NumberBox` KeyDown Enter；`/set GenFreqBox` 后 `GenVppBox/GenOffsetBox` 按校准表自动换成 DG 实际值（验证：100 Hz→1.024688 V/−5.823 mV；1 Hz→1.023884 V/−4.710 mV）。脚本设频后等 `[校准] 联动（改频率）` 日志再点 `GenApplyButton`（有竞态） |
+| **1 Hz–100 kHz 实测（C10=100 pF）** | `scratch\pd_sweep_hook25m.py`、`pdtest\sweep_c100p_25m.log/.json`、`sweep\c100p_sweep_25m\` | 16 频点、25M/HRES、校准表匹配幅度+联动、跟随源挡位/时基、ESP 1 ms 复位、CH3 0 V 触发、每点 A/B/C 保存；结果见 `docs/DEVLOG-2026-12-16.md` §9（err_fit 全程 −0.8…+3.2 mV，单帧最坏 +4.3/−3.7 mV，**全频段 ≤5 mV 达标**）。UO 逐帧 ±3 mV 跳动已定位为 CH4 0.18 V/div 码格（8.67 mV）对 UO 8.7–17.3 mV 纹波的占空比平均差异，非电路漂移（§9.2） |
+| **仿真补正 / C10 推荐** | `scratch\c10sim\c10_matrix.py`、`c10_matrix2.json`、`k_<f>_<cx>.net/.log`、`docs/DEVLOG-2026-12-16.md` §9.3/§10 | 原仿真输入幅度错（差模 1.9 V 峰值，实际 0.5 V）；按实际 A=0.5 重跑（1/10/100 kHz × none/10p…330p）。100 kHz 误差：none +1.2、68p +2.1、100p +1.6、150p +0.7、180p −0.8、220p −2.3、330p −8.1 mV；10 kHz 随 C 单调升（100p +1.4、150p +2.0、220p +2.3）；1 kHz 无关（~+0.7…+1.6）。**推荐 C10=100 pF C0G 0402 50 V（GRM1555C1H101JA01D；注意 100=10 pF 的料号陷阱），现板无需改** |
+| **细挡位复测 + 误差重算**（12-16 17:00） | `scratch\pd_sweep_fine.py`、`pdtest\sweep_fine.log/.json/_summary.json`、`sweep\c100p_fine\`（48 帧）、`summarize_fine.py` | 每频点 3 帧（S1/S2/S3），相邻帧保存起点间隔 ≥10 周期（1 Hz 10.00 s=10.0 周期，2 Hz 14.6 周期，≥50 Hz 由保存耗时自动满足）；CH4 20 mV/div + −500 mV；**48 帧 err_dc = −2.26…+3.38 mV（均值 +0.74，|max| 3.38，预算 5 mV）**；各频点均值 −0.42…+2.02 mV。UO 纹波实测 1.8–6.2 mV p-p（旧粗挡位看似 8.7–17.3 是量化假象）；UO 均值帧散 0.04–3.5 mV 为真实慢变化（≤±1.5 mV）。详见 DEVLOG §11 |
+
+**自动化入口**：项目根 `AGENTS.md`（知识地图+硬规则+回填协议，交接/换 AI 先读它）；本机用户记忆 `C:/Users/hp/.workbuddy/USER.md`。

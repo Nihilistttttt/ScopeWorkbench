@@ -436,6 +436,7 @@ public partial class NumberUnitBox : UserControl
         var units = ParseUnits(Units).ToList();
         if (units.Count < 2) return;
 
+        bool isVoltBase = (BaseUnit ?? "V").Trim().Equals("V", StringComparison.OrdinalIgnoreCase);
         string currentShown = Format(truth / Factor(Unit));
         string? bestUnit = null;
         string? bestText = null;
@@ -444,11 +445,15 @@ public partial class NumberUnitBox : UserControl
         {
             double v = truth / Factor(u);
             double abs = Math.Abs(v);
-            if (abs < 1 || abs >= 1000) continue;
+            // 用户 12-16：V 量纲下 0.5 V 及以上允许用 V 表示（0.5 V 不往下换成 500 mV），
+            // 其余仍按 [1,1000) 工程档位；向上换算（如 500 mV 提交 → 0.5 V）照常。
+            bool voltHalfUp = isVoltBase && u.Equals("V", StringComparison.OrdinalIgnoreCase) && abs >= 0.5 && abs < 1000;
+            if (!(abs >= 1 && abs < 1000) && !voltHalfUp) continue;
 
             string t = FormatWithDecimals(v);
             if (!IsLossless(t, v)) continue;
-            if (t.Length > currentShown.Length) continue;   // 守门③：不得变长
+            // 守门③：不得变长；但 0.5 V 及以上优先用 V（0.55 V 从 550 mV 上来多 1 个字符也允许）
+            if (t.Length > currentShown.Length && !voltHalfUp) continue;
 
             bestUnit = u;
             bestText = t;
@@ -586,7 +591,14 @@ public partial class NumberUnitBox : UserControl
         var unit = preferredUnit;
         if (unit == null || !ParseUnits(Units).Contains(unit))
         {
-            unit = ParseUnits(Units).FirstOrDefault(u => Math.Abs(baseValue / Factor(u)) >= 1
+            // 用户 12-16：0.5 V 及以上不往 mV 换算（0.5 V 显示 0.5 V，不显示 500 mV）
+            var baseUnit = (BaseUnit ?? "V").Trim();
+            if (baseUnit.Equals("V", StringComparison.OrdinalIgnoreCase) && Math.Abs(baseValue) >= 0.5 - 1e-12)
+            {
+                var volt = ParseUnits(Units).FirstOrDefault(u => u.Equals("V", StringComparison.OrdinalIgnoreCase));
+                if (volt != null) unit = volt;
+            }
+            unit ??= ParseUnits(Units).FirstOrDefault(u => Math.Abs(baseValue / Factor(u)) >= 1
                                                        && Math.Abs(baseValue / Factor(u)) < 1000)
                    ?? ParseUnits(Units).FirstOrDefault(u => Math.Abs(Factor(u) - 1) < 1e-12)
                    ?? ParseUnits(Units).FirstOrDefault() ?? Unit;
@@ -626,9 +638,10 @@ public partial class NumberUnitBox : UserControl
         }
     }
 
-    /// <summary>从另一个人 NumberUnitBox 复制真值。</summary>
+    /// <summary>从另一个 NumberUnitBox 复制真值（保留来源当前显示单位，例如批量条的 V 复制到通道行仍是 V）。</summary>
     /// <param name="other">来源控件。</param>
-    public void CopyValueFrom(NumberUnitBox other) => SetBaseValue(other.BaseValue(), silent: false);
+    public void CopyValueFrom(NumberUnitBox other) =>
+        SetBaseValue(other.BaseValue(), silent: false, preferredUnit: string.IsNullOrEmpty(other.Unit) ? null : other.Unit);
 
     private static bool NearlyEqual(double a, double b)
     {

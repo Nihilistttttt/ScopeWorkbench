@@ -12,6 +12,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using ScopeWorkbench.Analysis;
 using ScopeWorkbench.Controls;
 using ScopeWorkbench.Services;
 
@@ -34,6 +35,17 @@ public partial class MainWindow : Window
     // 电源输出状态（发生器同款按键的字段跟踪；CH1/CH2 可回读同步）。
     // CH3 行已移除（2026-12-14 用户要求）：本机固件不实现 CH3 远程开关，timer 也只作用于 CH1/CH2
     private readonly bool?[] _powerOut = { false, false };
+    // ---- 电源实机同步（2026-12-16 用户要求：电源状态也实时回读实机状态，和信号发生器「实机同步」一样）----
+    /// <summary>轮询在途标记（同一时刻只允许一轮电源实机回读）。</summary>
+    private bool _powerPolling;
+    /// <summary>最近一次电源实机回读基线；null = 尚无基线（或刚做过写操作/手动读取，下一轮只安静建基线）。</summary>
+    private PowerReading? _powerLastHw;
+    /// <summary>基线失效/写操作时递增；在途轮询结果跨过它就视为过期并丢弃。</summary>
+    private int _powerHwEpoch;
+    /// <summary>轮询连续回读失败次数（日志节流用）。</summary>
+    private int _powerPollFailCount;
+    /// <summary>电源用户操作进行中的嵌套深度（应用/输出切换/切模式/读取/刷新/方案）：>0 时轮询让路。</summary>
+    private int _powerOpDepth;
     // CH3 固件能力提示只打一次日志的标记（连接后 ApplyPowerConnectedUi 检查）
     private bool _powerCh3Warned;
     private RemoteServer? _remote;
@@ -63,6 +75,18 @@ public partial class MainWindow : Window
 
     private bool _dgOutputOn;
     private bool _dgLinking;
+
+    // ---- 实机同步（2026-12-15 用户要求：实机上手动调信号发生器时软件自动跟上读数；开了跟随源时联动更新）----
+    /// <summary>轮询在途标记（同一时刻只允许一轮实机回读）。</summary>
+    private bool _dgPolling;
+    /// <summary>最近一次实机回读的基线（按通道；null = 尚无基线，下一轮只建基线不报变化）。</summary>
+    private readonly DgReading?[] _dgLastHw = new DgReading?[2];
+    /// <summary>权威回读（手动读取/应用/输出切换/校准同步）写基线时递增；轮询结果跨过它就视为过期并丢弃。</summary>
+    private int _dgHwEpoch;
+    /// <summary>轮询连续回读失败次数（日志节流用）。</summary>
+    private int _dgPollFailCount;
+    /// <summary>信号源「完整功能…」模态窗口打开期间置 true（窗口自己在操作同一台 DG，轮询让路）。</summary>
+    private bool _genFullWindowOpen;
     private List<PresetProfile> _presets = new();
     private List<MeasureSet> _measureSets = new();
     private UiSettings _uiSettings = UiSettings.Load();
@@ -83,11 +107,35 @@ public partial class MainWindow : Window
         public bool OutputOn;
         public double LastAppliedFreq = double.NaN;   // ESP 跟随源的频率基线（按通道记）
         public string StatusText = "未连接";           // 卡头 chip 文本
+
+        // ---- 自动校准联动状态（按通道独立记忆，切通道保留）----
+        /// <summary>最近一次关联的标称幅度（联动开关下"我改的是希望示波器测到的标称值"）；NaN = 尚未关联。</summary>
+        public double NominalVpp = double.NaN;
+        /// <summary>当前 Vpp/偏置显示是否为校准表/校准结果给出的 DG 实际值（false = 显示的只是普通设定值/标称值）。</summary>
+        public bool ShowingDgActual;
+        /// <summary>用户手动大幅改过 Vpp 或偏置（超过第二页阈值）：视为手动接管，改频率时不再自动套用校准表，直到重新输入命中校准表的标称或重新校准。</summary>
+        public bool ManualOverride;
+        /// <summary>最近一次由联动/校准程序写入卡片的 DG 实际 Vpp / 偏置（手动大幅修改判定基准）。</summary>
+        public double LinkedVpp = double.NaN;
+        public double LinkedOffset = double.NaN;
     }
 
     private readonly GenChState[] _genCh = { new(), new() };
     /// <summary>当前编辑通道（0 = CH1，1 = CH2）。</summary>
     private int _genChActive;
+
+    // ---------------- 自动校准（第二页 + 首页信号源卡入口） ----------------
+    /// <summary>校准表（通道 × 标称幅度 × 频点 → DG 实际 Vpp/偏置 + 实测），与第二页共用同一实例。</summary>
+    private CalibrationTable _calTable = new();
+    private readonly string _calTablePath = CalibrationStore.DefaultPath;
+    private CancellationTokenSource? _calCts;
+    private bool _calRunning;
+    /// <summary>程序正在把联动/校准结果写入信号源卡片（期间提交钩子不响应）。</summary>
+    private bool _calApplying;
+    /// <summary>当前页：0 = 主工作台，1 = 自动校准。</summary>
+    private int _currentPage;
+    /// <summary>SyncPageUi 回写页签勾选状态期间置位（防止 Checked/Unchecked 递归）。</summary>
+    private bool _pageSyncing;
 
     // 状态实时刷新：定期查 :TRIG:STAT?，避免界面停留在旧值（例如设备已 STOP 仍显示 TD）。
     private DispatcherTimer? _statusTimer;
@@ -143,6 +191,9 @@ public partial class MainWindow : Window
     private Controls.NumberUnitBox GenLeadBox => GeneratorCard.GenLeadBox;
     private System.Windows.Controls.Button GenOutputButton => GeneratorCard.GenOutputButton;
     private System.Windows.Controls.Button GenReadButton => GeneratorCard.GenReadButton;
+    private System.Windows.Controls.CheckBox GenLiveSyncCheck => GeneratorCard.GenLiveSyncCheck;
+    private System.Windows.Controls.CheckBox PowerLiveSyncCheck => PowerCard.PowerLiveSyncCheck;
+    private System.Windows.Controls.Button GenCalibButton => GeneratorCard.GenCalibButton;
 
     private System.Windows.Controls.TextBlock TimebaseStatusText => TimebaseCard.TimebaseStatusText;
     private Controls.NumberUnitBox FreqBox => TimebaseCard.FreqBox;
@@ -326,13 +377,30 @@ public partial class MainWindow : Window
         PowerCard.PowerOut1Button.Click += PowerOutButton_Click;
         PowerCard.PowerOut2Button.Click += PowerOutButton_Click;
         PowerCard.PowerTrackBox.SelectionChanged += PowerTrack_Changed;
+        PowerCard.PowerLiveSyncCheck.Checked += PowerLiveSync_Toggled;
+        PowerCard.PowerLiveSyncCheck.Unchecked += PowerLiveSync_Toggled;
         PowerCard.PowerRefreshMeasButton.Click += RefreshPowerMeas_Click;
         ApplyPowerTrackLimits(_powerTrack); // 与 XAML 默认值对齐（分开模式 32V/3A，CH2 可用）
         GeneratorCard.GenApplyButton.Click += ApplyGenerator_Click;
         GeneratorCard.GenOutputButton.Click += GenOutputButton_Click;
         GeneratorCard.GenReadButton.Click += ReadDgWave_Click;
         GeneratorCard.GenOpenFullButton.Click += OpenSignalGenerator_Click;
+        GeneratorCard.GenCalibButton.Click += GenCalibButton_Click;
         GeneratorCard.GenChannelCombo.SelectionChanged += GenChannelCombo_SelectionChanged;
+        GeneratorCard.GenLiveSyncCheck.Checked += GenLiveSync_Toggled;
+        GeneratorCard.GenLiveSyncCheck.Unchecked += GenLiveSync_Toggled;
+
+        // 自动校准（第二页）：页面事件与校准表；联动提交钩子挂在 Vpp/偏置/频率框（LostFocus / Enter / 切单位）
+        _calTable = CalibrationStore.Load(_calTablePath);
+        AutoCalibPage.Log = msg => Log("[校准] " + msg);
+        AutoCalibPage.RunRequested += () => Fire(RunAutoCalibrationAsync, "自动校准");
+        AutoCalibPage.StopRequested += StopAutoCalibration;
+        AutoCalibPage.LinkChanged += CalLinkChanged;
+        AutoCalibPage.AttachTable(_calTable, _calTablePath);
+        HookCalLinkCommit(GenVppBox, CalOnVppCommitted);
+        HookCalLinkCommit(GenOffsetBox, CalOnOffsetCommitted);
+        HookCalLinkCommit(GenFreqBox, CalOnFreqCommitted);
+        SyncPageUi();
         TimebaseCard.TbAutoButton.Click += AutoTimebase_Click;
         TimebaseCard.TbMinusButton.Click += NudgeTimebaseMinus_Click;
         TimebaseCard.TbPlusButton.Click += NudgeTimebasePlus_Click;
@@ -386,6 +454,10 @@ public partial class MainWindow : Window
     private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
     {
         _settings = AppSettings.Load();
+        // 信号源实机同步开关（默认开；与 settings.json 的 DgLiveSync 对齐；事件里同值不重复写盘/记日志）
+        GenLiveSyncCheck.IsChecked = _settings.DgLiveSync;
+        // 电源实机同步开关（默认开；与 settings.json 的 PowerLiveSync 对齐）
+        PowerLiveSyncCheck.IsChecked = _settings.PowerLiveSync;
         ScopeIpBox.Text = _settings.ScopeHost;
         DgResourceBox.Text = _settings.DgResource;
         EspIpBox.Text = _settings.EspHost;
@@ -414,10 +486,12 @@ public partial class MainWindow : Window
         MainScroll.ScrollToTop();
         ShowStartupStorageWarningIfNeeded();
 
-        // 状态实时刷新：1.5s 查一次 :TRIG:STAT?，仅在示波器连接时生效。
+        // 状态实时刷新：1.5s 查一次示波器 :TRIG:STAT?；同一拍里做信号源实机同步回读（手动调实机时软件跟上读数 +
+        // 跟随源联动），两者互不阻塞（并行等待，各自有在途保护）。
         _statusTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) };
-        _statusTimer.Tick += async (_, _) => await PollScopeStatusAsync();
+        _statusTimer.Tick += async (_, _) => await Task.WhenAll(PollScopeStatusAsync(), PollDgStatusAsync(), PollPowerStatusAsync());
         _statusTimer.Start();
+        StartTestHook();   // 本地测试后门（127.0.0.1:TestHookPort，供 AI/脚本读写界面状态）
 
         await Task.CompletedTask;
     }
@@ -649,6 +723,7 @@ public partial class MainWindow : Window
     private void Log(string message)
     {
         var line = $"[{DateTime.Now:HH:mm:ss}] {message}";
+        TestLogAppend(line);   // 测试后门 /logs 的环形缓冲（线程安全）
         if (!Dispatcher.CheckAccess())
         {
             Dispatcher.BeginInvoke(() => Log(message));
@@ -958,6 +1033,9 @@ public partial class MainWindow : Window
 
     // ---------- 自动连接：示波器 + 信号源 + ESP ----------
 
+    /// <summary>默认方案是否已在本会话自动应用过（用户 12-16：只在第一次点自动连接完成后应用，后续再点不再重置现场）。</summary>
+    private bool _defaultPresetAutoApplied;
+
     private async void AutoConnect_Click(object sender, RoutedEventArgs e)
     {
         ConnectMainButton.IsEnabled = false;
@@ -965,8 +1043,12 @@ public partial class MainWindow : Window
         {
             Log("自动连接：开始扫描仪器…");
             await AutoConnectAllAsync();
-            // 2026-12-14 用户要求：仪器就绪后自动应用默认方案（开软件后的测量方案）
-            await ApplyDefaultPresetAfterStartupAsync();
+            // 2026-12-14 用户要求：仪器就绪后自动应用默认方案。
+            // 2026-12-16 用户修订：只在第一次点「自动连接」完成后应用一次；后续再点只做重连，不再重置当前仪器/界面设置。
+            if (_defaultPresetAutoApplied)
+                Log("默认方案已自动应用过，本次重新连接不再重复应用（需要时请在方案组手动选择并应用）");
+            else
+                await ApplyDefaultPresetAfterStartupAsync();
         }
         catch (Exception ex)
         {
@@ -989,6 +1071,14 @@ public partial class MainWindow : Window
         await Task.WhenAll(scopeTask, dgTask, espTask, powerTask);
     }
 
+    /// <summary>心跳/探活异常摘要：超时统一写“超时”，AggregateException 取内层消息。</summary>
+    private static string DescribeProbeError(Exception ex)
+    {
+        if (ex is AggregateException ae && ae.InnerException != null) return DescribeProbeError(ae.InnerException);
+        if (ex is TimeoutException) return "等待应答超时";
+        return $"{ex.GetType().Name}: {ex.Message}";
+    }
+
     /// <summary>自动连接电源（设备连接卡里的 IP；VXI-11，见 SpdController）。失败只记日志。</summary>
     private async Task AutoConnectPowerAsync()
     {
@@ -996,8 +1086,25 @@ public partial class MainWindow : Window
         {
             if (_spd?.IsConnected == true)
             {
-                Log("电源已连接，跳过");
-                return;
+                // 2026-12-16 用户要求：已连接的设备不能直接跳过，先发心跳（*IDN?）确认还活着。
+                var probe = _spd;
+                try
+                {
+                    await Task.Run(() => probe.Query("*IDN?")).WaitAsync(TimeSpan.FromMilliseconds(3000));
+                    Log("电源已连接（心跳正常），跳过");
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    Log($"电源心跳无应答（{DescribeProbeError(ex)}），连接已失效，重新连接…");
+                    try { probe.Dispose(); } catch { }
+                    if (ReferenceEquals(_spd, probe))
+                    {
+                        _spd = null;
+                        ResetPowerPollBaseline();
+                        await OnUiAsync(UpdateHeader);
+                    }
+                }
             }
             var host = await OnUiAsync(() => DeviceCard.PowerIpBox.Text.Trim());
             if (string.IsNullOrWhiteSpace(host))
@@ -1013,6 +1120,7 @@ public partial class MainWindow : Window
                 await Task.Run(() => spd.Connect(host));
                 var old = _spd;
                 _spd = spd;
+                ResetPowerPollBaseline();
                 swapped = true;
                 old?.Dispose();
                 await OnUiAsync(() =>
@@ -1044,8 +1152,24 @@ public partial class MainWindow : Window
         {
             if (_scope?.IsConnected == true)
             {
-                Log("示波器已连接，跳过");
-                return;
+                // 2026-12-16 用户要求：已连接的示波器先发心跳（*IDN?）确认还活着，不再盲目跳过。
+                var probe = _scope;
+                try
+                {
+                    await Task.Run(() => probe.Query("*IDN?", 1500)).WaitAsync(TimeSpan.FromMilliseconds(2500));
+                    Log("示波器已连接（心跳正常），跳过");
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    Log($"示波器心跳无应答（{DescribeProbeError(ex)}），连接已失效，重新连接…");
+                    try { probe.Dispose(); } catch { }
+                    if (ReferenceEquals(_scope, probe))
+                    {
+                        _scope = null;
+                        await OnUiAsync(UpdateHeader);
+                    }
+                }
             }
             var candidates = new List<string>();
             var configured = await OnUiAsync(() => ScopeIpBox.Text.Trim());
@@ -1140,8 +1264,26 @@ public partial class MainWindow : Window
         {
             if (_dg?.IsOpen == true)
             {
-                Log("信号源已连接，跳过");
-                return;
+                // 2026-12-16 用户要求：已连接的信号源先发心跳（*IDN?）确认还活着；LAN 断线后 IsOpen 仍为 true，
+                // 不探活就会一直「已连接，跳过」后面写命令才报“远程主机强迫关闭连接”。
+                var probe = _dg;
+                try
+                {
+                    await Task.Run(() => probe.Query("*IDN?")).WaitAsync(TimeSpan.FromMilliseconds(4500));
+                    Log("信号源已连接（心跳正常），跳过");
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    Log($"信号源心跳无应答（{DescribeProbeError(ex)}），连接已失效，重新连接…");
+                    try { probe.Dispose(); } catch { }
+                    if (ReferenceEquals(_dg, probe))
+                    {
+                        _dg = null;
+                        ResetDgPollBaseline();
+                        await OnUiAsync(UpdateHeader);
+                    }
+                }
             }
             var resources = new List<string>();
             var configured = await OnUiAsync(() => DgResourceBox.Text.Trim());
@@ -1160,6 +1302,7 @@ public partial class MainWindow : Window
                     await Task.Run(() => dg.Open(res));
                     var old = _dg;
                     _dg = dg;
+                    ResetDgPollBaseline();
                     swapped = true;
                     old?.Dispose();
                     await OnUiAsync(() =>
@@ -1195,6 +1338,7 @@ public partial class MainWindow : Window
                     await Task.Run(() => dg2.Open(lanRes));
                     var old = _dg;
                     _dg = dg2;
+                    ResetDgPollBaseline();
                     swapped2 = true;
                     old?.Dispose();
                     await OnUiAsync(() =>
@@ -1382,6 +1526,7 @@ public partial class MainWindow : Window
                     await Task.Run(() => dg.Open(dgResource));
                     var old = _dg;
                     _dg = dg;
+                    ResetDgPollBaseline();
                     swapped = true;
                     old?.Dispose();
                     DgResourceBox.Text = _dg.Resource;
@@ -1431,6 +1576,7 @@ public partial class MainWindow : Window
                     await Task.Run(() => spd.Connect(host));
                     var old = _spd;
                     _spd = spd;
+                    ResetPowerPollBaseline();
                     swapped = true;
                     old?.Dispose();
                     DeviceCard.PowerIpBox.Text = spd.Host;
@@ -1564,24 +1710,29 @@ public partial class MainWindow : Window
         int want = box.SelectedIndex;
         if (want == _powerTrack)
             return; // 初始触发或失败回弹，不是用户切换
-        await RunUiAsync(async () =>
+        BeginPowerOp();   // 切模式期间实机同步轮询让路
+        try
         {
-            var spd = RequirePower();
-            await Task.Run(() =>
+            await RunUiAsync(async () =>
             {
-                // 切模式前先关两路输出：串联/并联下两路联动，带输出切换不安全
-                spd.SetOutput(1, false);
-                spd.SetOutput(2, false);
-                spd.SetTrack(want);
+                var spd = RequirePower();
+                await Task.Run(() =>
+                {
+                    // 切模式前先关两路输出：串联/并联下两路联动，带输出切换不安全
+                    spd.SetOutput(1, false);
+                    spd.SetOutput(2, false);
+                    spd.SetTrack(want);
+                });
+                _powerTrack = want;
+                _powerOut[0] = false;
+                _powerOut[1] = false;
+                ApplyPowerOutState(1, false);
+                ApplyPowerOutState(2, false);
+                ApplyPowerTrackLimits(want);
+                Log($"电源模式: {ComboText(box)}（输出已关闭）");
             });
-            _powerTrack = want;
-            _powerOut[0] = false;
-            _powerOut[1] = false;
-            ApplyPowerOutState(1, false);
-            ApplyPowerOutState(2, false);
-            ApplyPowerTrackLimits(want);
-            Log($"电源模式: {ComboText(box)}（输出已关闭）");
-        });
+        }
+        finally { EndPowerOp(); }
         // RunUiAsync 吞异常：以 _powerTrack 是否更新为准回弹下拉框
         if (box.SelectedIndex != _powerTrack)
             box.SelectedIndex = _powerTrack;
@@ -1610,6 +1761,7 @@ public partial class MainWindow : Window
         }
         try
         {
+        BeginPowerOp();   // 应用期间实机同步轮询让路 + 基线作废（完成后安静重建）
         PowerCard.PowerV1Box.Commit();
         PowerCard.PowerI1Box.Commit();
         PowerCard.PowerV2Box.Commit();
@@ -1665,6 +1817,7 @@ public partial class MainWindow : Window
         }
         finally
         {
+            EndPowerOp();
             _deviceOpGate.Release();
         }
     }
@@ -1675,19 +1828,24 @@ public partial class MainWindow : Window
     /// <summary>电源「读取」（发生器同款）：回读设备设定值填回数值框。</summary>
     private async void ReadPower_Click(object sender, RoutedEventArgs e)
     {
-        await RunUiAsync(async () =>
+        BeginPowerOp();   // 读取期间实机同步轮询让路（避免同时回填同一批数值框）
+        try
         {
-            var spd = RequirePower();
-            var v1 = await Task.Run(() => spd.QueryVoltageSetting(1));
-            var i1 = await Task.Run(() => spd.QueryCurrentSetting(1));
-            var v2 = await Task.Run(() => spd.QueryVoltageSetting(2));
-            var i2 = await Task.Run(() => spd.QueryCurrentSetting(2));
-            SetPowerBox(PowerCard.PowerV1Box, v1);
-            SetPowerBox(PowerCard.PowerI1Box, i1);
-            SetPowerBox(PowerCard.PowerV2Box, v2);
-            SetPowerBox(PowerCard.PowerI2Box, i2);
-            Log($"电源设定读取: CH1 {v1} V / {i1} A，CH2 {v2} V / {i2} A");
-        });
+            await RunUiAsync(async () =>
+            {
+                var spd = RequirePower();
+                var v1 = await Task.Run(() => spd.QueryVoltageSetting(1));
+                var i1 = await Task.Run(() => spd.QueryCurrentSetting(1));
+                var v2 = await Task.Run(() => spd.QueryVoltageSetting(2));
+                var i2 = await Task.Run(() => spd.QueryCurrentSetting(2));
+                SetPowerBox(PowerCard.PowerV1Box, v1);
+                SetPowerBox(PowerCard.PowerI1Box, i1);
+                SetPowerBox(PowerCard.PowerV2Box, v2);
+                SetPowerBox(PowerCard.PowerI2Box, i2);
+                Log($"电源设定读取: CH1 {v1} V / {i1} A，CH2 {v2} V / {i2} A");
+            });
+        }
+        finally { EndPowerOp(); }
     }
 
     /// <summary>把设备回读文本（如 "3.30"）安全填进 NumberUnitBox；解析失败填 0。</summary>
@@ -1709,34 +1867,39 @@ public partial class MainWindow : Window
     {
         int ch = ReferenceEquals(sender, PowerCard.PowerOut1Button) ? 1 : 2;
         bool turnOn = _powerOut[ch - 1] != true;
-        await RunUiAsync(async () =>
+        BeginPowerOp();   // 输出切换（含先应用）期间实机同步轮询让路
+        try
         {
-            var spd = RequirePower();
-            if (turnOn)
+            await RunUiAsync(async () =>
             {
-                // 2026-12-14 用户要求：没开输出时调好的参数，点「开启输出」直接按新参数输出——
-                // 先走一遍与「应用」完全相同的下发流程，失败则不打开输出。
-                bool applied = await ApplyPowerCoreAsync();
-                if (!applied)
+                var spd = RequirePower();
+                if (turnOn)
                 {
-                    Log("电源参数未生效，已取消本次开启输出");
-                    return;
+                    // 2026-12-14 用户要求：没开输出时调好的参数，点「开启输出」直接按新参数输出——
+                    // 先走一遍与「应用」完全相同的下发流程，失败则不打开输出。
+                    bool applied = await ApplyPowerCoreAsync();
+                    if (!applied)
+                    {
+                        Log("电源参数未生效，已取消本次开启输出");
+                        return;
+                    }
                 }
-            }
-            try
-            {
-                await Task.Run(() => spd.SetOutput(ch, turnOn));
-                _powerOut[ch - 1] = turnOn;
-                ApplyPowerOutState(ch, turnOn);
-                SetPowerVerificationState(null);
-                Log($"电源 CH{ch} 输出 {(turnOn ? "ON（已先应用当前参数）" : "OFF")}");
-            }
-            catch (Exception ex)
-            {
-                SetPowerVerificationState(ex.Message);
-                throw;
-            }
-        });
+                try
+                {
+                    await Task.Run(() => spd.SetOutput(ch, turnOn));
+                    _powerOut[ch - 1] = turnOn;
+                    ApplyPowerOutState(ch, turnOn);
+                    SetPowerVerificationState(null);
+                    Log($"电源 CH{ch} 输出 {(turnOn ? "ON（已先应用当前参数）" : "OFF")}");
+                }
+                catch (Exception ex)
+                {
+                    SetPowerVerificationState(ex.Message);
+                    throw;
+                }
+            });
+        }
+        finally { EndPowerOp(); }
     }
 
     private async void RefreshPowerMeas_Click(object sender, RoutedEventArgs e)
@@ -1746,25 +1909,168 @@ public partial class MainWindow : Window
 
     private async Task RefreshPowerMeasCoreAsync()
     {
-        var spd = RequirePower();
-        // 6 次串行查询 + 1 次状态寄存器（设备单线程）；实测每次 ~30ms，总量 <0.5s
-        var v1 = await Task.Run(() => spd.Measure('V', 1));
-        var i1 = await Task.Run(() => spd.Measure('I', 1));
-        var p1 = await Task.Run(() => spd.Measure('P', 1));
-        var v2 = await Task.Run(() => spd.Measure('V', 2));
-        var i2 = await Task.Run(() => spd.Measure('I', 2));
-        var p2 = await Task.Run(() => spd.Measure('P', 2));
-        await OnUiAsync(() =>
+        BeginPowerOp();   // 电源用户操作进行中：实机同步轮询让路（并让在途结果作废）
+        try
         {
-            PowerCard.PowerMeasText.Text = $"CH1 {v1}V {i1}A {p1}W   CH2 {v2}V {i2}A {p2}W";
-            PowerCard.PowerMeasText.ToolTip = PowerCard.PowerMeasText.Text;
-        });
-        // SYST:STAT? 回读：同步 CH1/CH2 输出与跟踪模式（未文档化寄存器，见 SpdController 位图注释）
-        int? stat = await Task.Run(() => spd.QueryStatus());
-        Log(stat is int s
-            ? $"电源状态同步: SYST:STAT? = 0x{s:X2}（CH1 {((s & 0x10) != 0 ? "ON" : "OFF")} / CH2 {((s & 0x20) != 0 ? "ON" : "OFF")}）"
-            : "电源状态回读: SYST:STAT? 无应答，保持界面现状");
-        await OnUiAsync(() => SyncPowerStatusUi(stat));
+            var spd = RequirePower();
+            // 6 次串行查询 + 1 次状态寄存器（设备单线程）；实测每次 ~30ms，总量 <0.5s
+            var v1 = await Task.Run(() => spd.Measure('V', 1));
+            var i1 = await Task.Run(() => spd.Measure('I', 1));
+            var p1 = await Task.Run(() => spd.Measure('P', 1));
+            var v2 = await Task.Run(() => spd.Measure('V', 2));
+            var i2 = await Task.Run(() => spd.Measure('I', 2));
+            var p2 = await Task.Run(() => spd.Measure('P', 2));
+            await OnUiAsync(() =>
+            {
+                PowerCard.PowerMeasText.Text = $"CH1 {v1}V {i1}A {p1}W   CH2 {v2}V {i2}A {p2}W";
+                PowerCard.PowerMeasText.ToolTip = PowerCard.PowerMeasText.Text;
+            });
+            // SYST:STAT? 回读：同步 CH1/CH2 输出与跟踪模式（未文档化寄存器，见 SpdController 位图注释）
+            int? stat = await Task.Run(() => spd.QueryStatus());
+            Log(stat is int s
+                ? $"电源状态同步: SYST:STAT? = 0x{s:X2}（CH1 {((s & 0x10) != 0 ? "ON" : "OFF")} / CH2 {((s & 0x20) != 0 ? "ON" : "OFF")}）"
+                : "电源状态回读: SYST:STAT? 无应答，保持界面现状");
+            await OnUiAsync(() => SyncPowerStatusUi(stat));
+        }
+        finally { EndPowerOp(); }
+    }
+
+    // ---------------- 电源实机同步（2026-12-16 用户要求：电源状态也实时回读实机状态，和信号发生器一样） ----------------
+
+    /// <summary>换/连到新电源时清掉实机同步基线（新设备第一次轮询只建基线，不报「实机变化」）。</summary>
+    private void ResetPowerPollBaseline()
+    {
+        _powerLastHw = null;
+        _powerHwEpoch++;
+        _powerPollFailCount = 0;
+    }
+
+    /// <summary>电源用户操作开始：轮询让路 + 基线作废（操作完成后下一轮安静重建基线，不误报「实机变化」）。可嵌套。</summary>
+    private void BeginPowerOp()
+    {
+        _powerOpDepth++;
+        _powerLastHw = null;
+        _powerHwEpoch++;
+    }
+
+    private void EndPowerOp()
+    {
+        if (_powerOpDepth > 0) _powerOpDepth--;
+    }
+
+    /// <summary>「实机同步」开关（电源卡复选框）：持久化到 settings.json，默认开。</summary>
+    private void PowerLiveSync_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_settings == null) return;
+        bool on = PowerCard.PowerLiveSyncCheck.IsChecked == true;
+        if (_settings.PowerLiveSync == on) return;   // Loaded 里按配置回写勾选框时的同值触发不重复处理
+        _settings.PowerLiveSync = on;
+        _settings.Save();
+        Log(on
+            ? "电源实机同步：已开启（每 1.5 秒自动回读设定/输出/模式并刷新实测电压电流功率；面板手动改动时软件自动跟上）"
+            : "电源实机同步：已关闭（只在点「读取」/「刷新」/「应用」时回读电源）");
+    }
+
+    /// <summary>一次后台读取（11 条查询，SpdController 内部锁保证单条原子）：设定 V/I 两路 + SYST:STAT? + 六项实测。</summary>
+    private static PowerReading ReadPowerSnapshot(SpdController spd)
+    {
+        static double Set(string? text) => SpdController.TryParseSetting(text, out var v) ? v : double.NaN;
+        double v1 = Set(spd.QueryVoltageSetting(1));
+        double i1 = Set(spd.QueryCurrentSetting(1));
+        double v2 = Set(spd.QueryVoltageSetting(2));
+        double i2 = Set(spd.QueryCurrentSetting(2));
+        int? stat = spd.QueryStatus();
+        string mv1 = (spd.Measure('V', 1) ?? "").Trim();
+        string mi1 = (spd.Measure('I', 1) ?? "").Trim();
+        string mp1 = (spd.Measure('P', 1) ?? "").Trim();
+        string mv2 = (spd.Measure('V', 2) ?? "").Trim();
+        string mi2 = (spd.Measure('I', 2) ?? "").Trim();
+        string mp2 = (spd.Measure('P', 2) ?? "").Trim();
+        return new PowerReading(v1, i1, v2, i2, stat, mv1, mi1, mp1, mv2, mi2, mp2);
+    }
+
+    /// <summary>
+    /// 电源实机同步轮询（随 1.5 s 状态定时器一起跑）：回读设定/输出/跟踪模式并刷新实测行；
+    /// 面板上手动改电压/电流/输出/模式时软件卡片读数自动跟上（只读不写电源）。
+    /// </summary>
+    /// <remarks>
+    /// 不占设备闸门：用户操作（应用/输出切换/切模式/读取/刷新/方案，闸门或 _powerOpDepth）在进行时整轮跳过；
+    /// 在途轮询结果若跨过 _powerHwEpoch（操作开始/换设备）则丢弃，避免旧读数盖掉刚写入的新值。
+    /// </remarks>
+    private async Task PollPowerStatusAsync()
+    {
+        if (_powerPolling || _powerOpDepth > 0 || _calApplying) return;
+        if (_appLifetimeCts.IsCancellationRequested || _settings == null || !_settings.PowerLiveSync) return;
+        var spd = _spd;
+        if (spd is not { IsConnected: true }) return;
+        if (_deviceOpGate.CurrentCount == 0) return;
+
+        _powerPolling = true;
+        try
+        {
+            int epoch = _powerHwEpoch;
+            var read = await Task.Run(() =>
+            {
+                try { return (ok: true, r: ReadPowerSnapshot(spd)); }
+                catch { return (ok: false, r: default(PowerReading)); }
+            });
+
+            if (!read.ok)
+            {
+                _powerPollFailCount++;
+                // 日志节流：第 1 次和之后每 20 次（≈30 s）记一条
+                if (_powerPollFailCount == 1 || _powerPollFailCount % 20 == 0)
+                    Log($"电源实机同步：回读失败（连续第 {_powerPollFailCount} 次），下一轮自动重试；若一直失败请检查电源连接");
+                return;
+            }
+            _powerPollFailCount = 0;
+
+            // 回读期间有用户操作/换设备/开始校准/关窗 → 本轮结果过期，丢弃
+            if (epoch != _powerHwEpoch || !ReferenceEquals(_spd, spd) || !spd.IsConnected) return;
+            if (_appLifetimeCts.IsCancellationRequested || _powerOpDepth > 0 || _calApplying) return;
+            if (_settings == null || !_settings.PowerLiveSync || _deviceOpGate.CurrentCount == 0) return;
+
+            var cur = read.r;
+            var prev = _powerLastHw;
+            _powerLastHw = cur;
+            _powerHwEpoch++;
+            if (prev.HasValue && !PowerLiveFollow.SameState(prev.Value, cur))
+            {
+                Log($"电源实机同步：检测到实机变化（手动调节/面板操作）{PowerLiveFollow.DescribeChange(prev.Value, cur)}；软件读数已跟上");
+            }
+            ApplyPowerHardwareReading(prev, cur);
+        }
+        finally
+        {
+            _powerPolling = false;
+        }
+    }
+
+    /// <summary>
+    /// 电源实机同步的 UI 落地：输出/跟踪状态复用 SyncPowerStatusUi（只改界面），
+    /// 设定值只回填「本次实机确实变了」的那几个框（不碰用户正在改、未应用的其他框），实测行有变才刷新。
+    /// </summary>
+    private void ApplyPowerHardwareReading(PowerReading? prev, PowerReading cur)
+    {
+        if (cur.Stat.HasValue) SyncPowerStatusUi(cur.Stat);
+        if (prev.HasValue)
+        {
+            var p = prev.Value;
+            if (double.IsFinite(cur.V1Set) && !PowerLiveFollow.SameSetting(p.V1Set, cur.V1Set))
+                SetBase(PowerCard.PowerV1Box, cur.V1Set);
+            if (double.IsFinite(cur.I1Set) && !PowerLiveFollow.SameSetting(p.I1Set, cur.I1Set))
+                SetBase(PowerCard.PowerI1Box, cur.I1Set);
+            if (double.IsFinite(cur.V2Set) && !PowerLiveFollow.SameSetting(p.V2Set, cur.V2Set))
+                SetBase(PowerCard.PowerV2Box, cur.V2Set);
+            if (double.IsFinite(cur.I2Set) && !PowerLiveFollow.SameSetting(p.I2Set, cur.I2Set))
+                SetBase(PowerCard.PowerI2Box, cur.I2Set);
+        }
+        var meas = PowerLiveFollow.FormatMeas(cur);
+        if (!string.Equals(PowerCard.PowerMeasText.Text, meas, StringComparison.Ordinal))
+        {
+            PowerCard.PowerMeasText.Text = meas;
+            PowerCard.PowerMeasText.ToolTip = meas;
+        }
     }
 
     private async void DiscoverDg_Click(object sender, RoutedEventArgs e)
@@ -1838,7 +2144,11 @@ public partial class MainWindow : Window
         var s = await Task.Run(() => dg.ReadAll(ch));
         await OnUiAsync(() =>
         {
-            var text = $"CH{ch} F={s.freq:G6} Hz, Vpp={s.vpp:G6}, Offset={s.offset:G6}, Phase={s.phase:G6}°, Output={(s.output ? "ON" : "OFF")}";
+            // 手动读取只回读基础六项（不带 :FUNC?）：基线里保留已有波形令牌，没有则留空（未知，轮询会补学）
+            var reading = new DgReading(s.freq, s.vpp, s.offset, s.phase, s.output, s.high, s.low, _dgLastHw[genIndex]?.Func ?? "");
+            _dgLastHw[genIndex] = reading;
+            _dgHwEpoch++;   // 权威回读：在途的实机同步轮询结果作废（避免旧读数盖掉刚应用的新值）
+            var text = DgLiveFollow.FormatStatus(ch, reading);
             var st = _genCh[genIndex];
             st.Freq = s.freq;
             st.Vpp = s.vpp;
@@ -1863,8 +2173,244 @@ public partial class MainWindow : Window
             ApplyDgOutputState(s.output);
             GenStatusText.Text = text;
             SyncFollowFreq();
+            SyncEspFollowFreq();
+            UpdateEspIntervalPreview();
             UpdatePrefix();
         });
+    }
+
+    // ---------------- 信号源实机同步（2026-12-15 用户要求：实机手动调 DG，软件跟上读数 + 跟随源联动） ----------------
+
+    /// <summary>换/连到新信号源时清掉实机同步基线（新设备第一次轮询只建基线，不报「实机变化」）。</summary>
+    private void ResetDgPollBaseline()
+    {
+        _dgLastHw[0] = null;
+        _dgLastHw[1] = null;
+        _dgHwEpoch++;
+        _dgPollFailCount = 0;
+    }
+
+    /// <summary>「实机同步」开关（卡上复选框）：持久化到 settings.json，默认开。</summary>
+    private void GenLiveSync_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_settings == null) return;
+        bool on = GenLiveSyncCheck.IsChecked == true;
+        if (_settings.DgLiveSync == on) return;   // Loaded 里按配置回写勾选框时的同值触发不重复处理
+        _settings.DgLiveSync = on;
+        _settings.Save();
+        Log(on
+            ? "信号源实机同步：已开启（每 1.5 秒自动回读 CH1/CH2；实机面板手动调节时软件读数和跟随源自动跟上）"
+            : "信号源实机同步：已关闭（只在点「读取」/「应用」/切换输出时回读信号源）");
+    }
+
+    /// <summary>一次后台读取：波形令牌（:FUNC?）+ 基础六项（ReadAll）。任一查询失败即抛（由调用方整轮丢弃）。</summary>
+    private static DgReading ReadDgChannelSnapshot(DgController dg, int ch)
+    {
+        var func = dg.Query(DgCommandBuilder.QueryFunctionFor(ch));
+        var s = dg.ReadAll(ch);
+        return new DgReading(s.freq, s.vpp, s.offset, s.phase, s.output, s.high, s.low, DgLiveFollow.NormalizeFunc(func));
+    }
+
+    /// <summary>
+    /// 实机同步轮询（随 1.5 s 状态定时器一起跑）：回读 DG CH1/CH2，与上次实机基线比较；
+    /// 有变化（= 实机面板手动调节/其他程序下发）就把读数写回卡片（当前编辑通道）与快照（两通道都记），
+    /// 并按「跟随源」开关联动：时基频率、批量挡位（重新下发示波器）、ESP 频率与间隔预览。
+    /// </summary>
+    /// <remarks>
+    /// <para>只读不写信号源；不占设备闸门（_deviceOpGate）：用户点「应用/读取/输出切换」时轮询直接让路，
+    /// 正在进行的设备操作（闸门被占）、校准（_calRunning/_selfCalRunning）、完整功能页打开时整轮跳过。</para>
+    /// <para>与用户操作并发时用 _dgHwEpoch 判定过期：回读期间只要有权威回读/设备更换（epoch 变了）就丢弃本轮结果，
+    /// 避免旧读数盖掉刚应用的新值。</para>
+    /// </remarks>
+    private async Task PollDgStatusAsync()
+    {
+        if (_dgPolling || _selfCalRunning || _calRunning || _calApplying || _dgLinking || _genFullWindowOpen) return;
+        if (_appLifetimeCts.IsCancellationRequested || _settings == null || !_settings.DgLiveSync) return;
+        var dg = _dg;
+        if (dg?.IsOpen != true) return;
+        // 有用户设备操作在跑（应用/读取/切换输出/电源/校准）：不插队，等下一轮
+        if (_deviceOpGate.CurrentCount == 0) return;
+
+        _dgPolling = true;
+        bool followNeeded = false;
+        try
+        {
+            int epoch = _dgHwEpoch;
+            var read = await Task.Run(() =>
+            {
+                try
+                {
+                    var a = ReadDgChannelSnapshot(dg, 1);
+                    var b = ReadDgChannelSnapshot(dg, 2);
+                    return (ok: true, a, b);
+                }
+                catch
+                {
+                    return (ok: false, a: default(DgReading), b: default(DgReading));
+                }
+            });
+
+            if (!read.ok)
+            {
+                _dgPollFailCount++;
+                // 日志节流：第 1 次和之后每 20 次（≈30 s）记一条，避免设备离线时刷屏
+                if (_dgPollFailCount == 1 || _dgPollFailCount % 20 == 0)
+                    Log($"信号源实机同步：回读失败（连续第 {_dgPollFailCount} 次），下一轮自动重试；若一直失败请检查信号源连接");
+                return;
+            }
+            _dgPollFailCount = 0;
+
+            // 回读期间有权威回读/换设备/开始校准/开始用户操作/关窗 → 本轮结果过期，丢弃
+            if (epoch != _dgHwEpoch || !ReferenceEquals(_dg, dg) || dg.IsOpen != true) return;
+            if (_appLifetimeCts.IsCancellationRequested) return;
+            if (_selfCalRunning || _calRunning || _calApplying || _dgLinking || _genFullWindowOpen) return;
+            if (_settings == null || !_settings.DgLiveSync || _deviceOpGate.CurrentCount == 0) return;
+
+            var readings = new[] { read.a, read.b };
+            var funcChangedChannels = new List<int>();
+            var oldFuncs = new Dictionary<int, string>();
+            for (int genIndex = 0; genIndex < 2; genIndex++)
+            {
+                var cur = readings[genIndex];
+                var prev = _dgLastHw[genIndex];
+                if (prev.HasValue && DgLiveFollow.SameReading(prev.Value, cur))
+                {
+                    // 数值没变：若基线缺波形令牌（手动读取只回读基础六项），安静补学一次；不算变化、不报日志
+                    if (DgLiveFollow.NormalizeFunc(prev.Value.Func).Length == 0 && DgLiveFollow.NormalizeFunc(cur.Func).Length > 0)
+                        _dgLastHw[genIndex] = cur;
+                    continue;
+                }
+                bool first = !prev.HasValue;
+                string oldFunc = prev?.Func ?? "";
+                var (needFollow, funcChanged) = ApplyDgHardwareReading(genIndex, prev ?? cur, cur, first);
+                followNeeded |= needFollow;
+                if (funcChanged)
+                {
+                    funcChangedChannels.Add(genIndex);
+                    oldFuncs[genIndex] = oldFunc;
+                }
+                _dgHwEpoch++;
+            }
+
+            // 波形被实机换掉：复用「读取」的完整回读（波形专属参数、灰化矩阵、日志口径与手动读取一致）
+            foreach (int idx in funcChangedChannels)
+            {
+                try
+                {
+                    await ReadDgWaveCoreAsync(idx);
+                }
+                catch (Exception ex)
+                {
+                    // 回读失败：把基线波形令牌退回旧值，让下一轮轮询还能检测到「波形变了」再重试
+                    if (_dgLastHw[idx] is { } curBase)
+                        _dgLastHw[idx] = curBase with { Func = oldFuncs.TryGetValue(idx, out var of) ? of : "" };
+                    Log($"信号源 CH{idx + 1} 实机同步：检测到波形变化但参数回读失败（{ex.Message}），下一轮重试");
+                }
+            }
+        }
+        finally
+        {
+            _dgPolling = false;
+        }
+
+        // 跟随源联动放在 finally 之后（_dgPolling 已复位；ApplyFollowAsync 自己写示波器、不读 DG，不需要闸门）
+        if (followNeeded && _scope?.IsConnected == true && !_selfCalRunning && !_calRunning)
+            await ApplyFollowAsync();
+    }
+
+    /// <summary>
+    /// 实机同步的 UI 落地：把一次实机回读写进通道快照与（当前编辑通道的）卡片、做联动接管判定。
+    /// 返回（是否需要触发跟随源下发， 是否波形变化需要重读波形参数）。
+    /// </summary>
+    private (bool FollowNeeded, bool FuncChanged) ApplyDgHardwareReading(int genIndex, DgReading prev, DgReading cur, bool first)
+    {
+        int ch = genIndex + 1;
+        var st = _genCh[genIndex];
+        var text = DgLiveFollow.FormatStatus(ch, cur);
+        st.Freq = cur.Freq;
+        st.Vpp = cur.Vpp;
+        st.Offset = cur.Offset;
+        st.Phase = cur.Phase;
+        st.High = cur.High;
+        st.Low = cur.Low;
+        st.OutputOn = cur.Output;
+        st.StatusText = text;
+        _dgLastHw[genIndex] = cur;
+
+        bool active = _genChActive == genIndex;
+        string pFunc = DgLiveFollow.NormalizeFunc(prev.Func), cFunc = DgLiveFollow.NormalizeFunc(cur.Func);
+        bool funcChanged = !first && pFunc.Length > 0 && cFunc.Length > 0
+                           && !string.Equals(pFunc, cFunc, StringComparison.Ordinal);
+        bool followNeeded = false;
+
+        if (!first)
+        {
+            bool freqChanged = !DgLiveFollow.NearlyEqual(prev.Freq, cur.Freq);
+            bool vppChanged = !DgLiveFollow.NearlyEqual(prev.Vpp, cur.Vpp);
+            bool offsetChanged = !DgLiveFollow.NearlyEqual(prev.Offset, cur.Offset);
+            // 联动开关下实机手动改 Vpp/偏置：与卡片里手改同口径（超阈值 = 手动接管，阈值内保留实机读数）
+            OnDgHardwareVppOffsetEdited(genIndex, prev, cur, vppChanged, offsetChanged);
+            if (active)
+            {
+                if (freqChanged && FollowDgFreqCheck?.IsChecked == true) followNeeded = true;
+                if (vppChanged && BatchFollow?.IsChecked == true) followNeeded = true;
+            }
+            Log(string.Create(CultureInfo.InvariantCulture,
+                $"信号源 CH{ch} 实机同步：检测到实机变化（手动调节/面板操作）{DgLiveFollow.DescribeChange(prev, cur)}；软件读数已跟上{(active ? "" : "〔非当前编辑通道，仅更新快照〕")}"));
+        }
+        else if (active)
+        {
+            // 首次建基线（如刚连接/刚换设备后第一次轮询）：若开了跟随源，也让示波器对齐一次
+            followNeeded = FollowDgFreqCheck?.IsChecked == true || BatchFollow?.IsChecked == true;
+        }
+
+        if (active)
+        {
+            // _dgLinking：回填期间 Vpp/偏置/高/低 的 UI 联动钩子与联动提交钩子全部静默（与手动读取一致）
+            _dgLinking = true;
+            try
+            {
+                SetBase(GenFreqBox, cur.Freq);
+                SetBase(GenVppBox, cur.Vpp);
+                SetBase(GenOffsetBox, cur.Offset);
+                SetBase(GenPhaseBox, cur.Phase);
+                SetBase(GenHighBox, cur.High);
+                SetBase(GenLowBox, cur.Low);
+            }
+            finally { _dgLinking = false; }
+            ApplyDgOutputState(cur.Output);
+            GenStatusText.Text = text;
+            SyncFollowFreq();          // 时基「频率」框跟随 DG 频率（勾了跟随才动）
+            SyncEspFollowFreq();       // ESP 频率框跟随 DG 频率（勾了跟随才动）
+            UpdateEspIntervalPreview();
+            UpdatePrefix();
+        }
+        return (followNeeded, funcChanged);
+    }
+
+    /// <summary>
+    /// 联动开关下检测到实机手动改 Vpp/偏置：与卡片里手动改同口径——偏离联动基线的幅度超阈值判「手动接管」
+    /// （之后改频率不再自动套用校准表），阈值内保留实机读数并继续按标称套表。只改联动状态与日志，不碰界面。
+    /// </summary>
+    private void OnDgHardwareVppOffsetEdited(int genIndex, DgReading prev, DgReading cur, bool vppChanged, bool offsetChanged)
+    {
+        if (!vppChanged && !offsetChanged) return;
+        if (!AutoCalibPage.LinkEnabled) return;
+        var st = _genCh[genIndex];
+        if (!st.ShowingDgActual) return;   // 显示的不是联动表给的 DG 实际值时无需判定
+        var (vppPctLimit, offMvLimit) = AutoCalibPage.ManualThresholds();
+        double baseVpp = double.IsFinite(st.LinkedVpp) && st.LinkedVpp > 0 ? st.LinkedVpp : prev.Vpp;
+        double baseOff = double.IsFinite(st.LinkedOffset) ? st.LinkedOffset : prev.Offset;
+        double pct = baseVpp > 0 ? Math.Abs(cur.Vpp - baseVpp) / baseVpp * 100.0 : 0.0;
+        double deltaMv = Math.Abs(cur.Offset - baseOff) * 1000.0;
+        bool big = (vppChanged && pct > vppPctLimit) || (offsetChanged && deltaMv > offMvLimit);
+        st.ShowingDgActual = false;
+        if (big) st.ManualOverride = true;
+        string tail = big
+            ? string.Create(CultureInfo.InvariantCulture, $"偏离超阈值，视为手动接管：保持实机读数 {cur.Vpp:G6} Vpp / {cur.Offset:G6} V；之后改频率不再自动套用校准表（重新输入命中校准表的标称或重新校准后恢复）")
+            : string.Create(CultureInfo.InvariantCulture, $"偏离在阈值内，保留实机读数 {cur.Vpp:G6} Vpp / {cur.Offset:G6} V；改频率仍会按记忆的标称幅度套用校准表");
+        Log(string.Create(CultureInfo.InvariantCulture,
+            $"[校准] 联动：检测到 CH{genIndex + 1} 实机手动修改 Vpp/偏置（相对联动值偏离 {pct:0.#}% / {deltaMv:0.##} mV，阈值 {vppPctLimit:0.##}% / {offMvLimit:0.##} mV）→ {tail}"));
     }
 
     private async void DiscoverEsp_Click(object sender, RoutedEventArgs e)
@@ -2108,14 +2654,8 @@ public partial class MainWindow : Window
 
     // 根据源幅度选“整数 mV 挡位”，让波形约占 6 格，既不削顶也不过小。
     // 不用 1-2-5 的粗序列；≥10mV 以 10mV 为步进向上取整（如 120/130/140/170mV），极小信号用 1mV 步进。
-    private static double NiceScaleForVpp(double vpp)
-    {
-        double desiredMv = Math.Max(1e-6, vpp) / 6.0 * 1000.0;
-        double step = desiredMv < 10 ? 1.0 : 10.0;
-        double roundedMv = Math.Ceiling(desiredMv / step) * step;
-        if (roundedMv < 1) roundedMv = 1;
-        return Math.Round(roundedMv / 1000.0, 9);
-    }
+    // 公式收口到 ScopeRanging.ScaleForVpp，自动校准也走同一实现（避免另一套 1-2-5 粗挡位）。
+    private static double NiceScaleForVpp(double vpp) => ScopeRanging.ScaleForVpp(vpp);
 
     // 跟随源：垂直挡位按信号源 Vpp 自动选挡并下发；时基跟随则按信号源频率重算并下发。
     // 仅在信号源参数实际变化后调用（应用信号源 / 应用方案），无需用户再点“下发”。
@@ -2123,8 +2663,8 @@ public partial class MainWindow : Window
     {
         if (_followApplying) return;
         if (_scope?.IsConnected != true) return;
-        // 自校正期间任何多余 SCPI 都会打乱校准流程，跟随源必须让路。
-        if (_selfCalRunning) { Log("自校正进行中，已跳过「跟随源」下发"); return; }
+        // 自校正/自动校准期间任何多余 SCPI 都会打乱校准流程，跟随源必须让路。
+        if (_selfCalRunning || _calRunning) { Log("自校正/自动校准进行中，已跳过「跟随源」下发"); return; }
 
         double vpp = D(GenVppBox, 1);
         double freq = D(GenFreqBox, 10);
@@ -2154,10 +2694,13 @@ public partial class MainWindow : Window
         {
             // 用户 12-13 条：1Vpp → 1.001Vpp 这类不改变选挡结果的输入，不要再整套下发一遍
             //（MATH 挡位下发还带 1.2s 异步重设收敛，纯属白抖）。挡位不变 → 只记日志跳过。
+            // 用户 12-16 条：跟随源同时要把示波器通道直流偏置（垂直偏移）默认归 0，不再保留旧偏置。
             bool scaleChanged = chRows.Concat(mathRows)
                 .Any(r => r.Scale == null ||
                           Math.Abs(r.Scale.Value - scale) > Math.Max(1e-6, scale * 0.005));
-            if (!scaleChanged)
+            bool offsetNonZero = chRows.Concat(mathRows)
+                .Any(r => r.Offset == null || Math.Abs(r.Offset.Value) > 1e-12);
+            if (!scaleChanged && !offsetNonZero)
             {
                 Log($"跟随源：源 {vpp:G6} Vpp → 挡位 {scale:G4} V/div 不变，跳过下发");
             }
@@ -2169,7 +2712,8 @@ public partial class MainWindow : Window
                     foreach (var r in chRows)
                     {
                         r.Scale.SetBaseValue(scale);
-                        await ApplyChannelCoreAsync(r.Index, r.En.IsChecked == true, ComboText(r.Bw), scale, D(r.Offset, 0),
+                        r.Offset?.SetBaseValue(0);
+                        await ApplyChannelCoreAsync(r.Index, r.En.IsChecked == true, ComboText(r.Bw), scale, 0,
                             ComboText(r.Coup), ComboText(r.Probe), r.Inv.IsChecked == true);
                     }
                     // 数字通道垂直挡位同样随源幅度变化；MATH 必须走带延时的方法
@@ -2177,9 +2721,16 @@ public partial class MainWindow : Window
                     foreach (var r in mathRows)
                     {
                         r.Scale.SetBaseValue(scale);
+                        r.Offset?.SetBaseValue(0);
                         await ApplyMathRowAsync(r);
                     }
-                    Log($"跟随源：源 {vpp:G6} Vpp → 挡位 {scale:G4} V/div（CH {chRows.Count} / MATH {mathRows.Count}）");
+                    // 批量条自身的“偏移”也同步归 0，避免下次「覆盖并应用」再把旧偏置带回来
+                    if (BatchOffset != null && Math.Abs(BatchOffset.BaseValue()) > 1e-12)
+                        BatchOffset.SetBaseValue(0);
+                    string changedNote = scaleChanged
+                        ? $"挡位 {scale:G4} V/div"
+                        : $"挡位 {scale:G4} V/div 不变";
+                    Log($"跟随源：源 {vpp:G6} Vpp → {changedNote}（CH {chRows.Count} / MATH {mathRows.Count}）；直流偏置默认归 0");
                 }
                 finally
                 {
@@ -2193,7 +2744,7 @@ public partial class MainWindow : Window
             double periods = D(PeriodsBox, 5);
             if (periods > 0)
             {
-                double seconds = periods / freq / 10.0;
+                double seconds = ScopeRanging.TimebaseForFrequency(freq, periods);
                 // 同一原则：时基算出来没变（或差异 <0.5%）也不重复下发
                 double curTb = double.TryParse(TimebaseBox.Text.Trim(), System.Globalization.NumberStyles.Float,
                     System.Globalization.CultureInfo.InvariantCulture, out var t) ? t : double.NaN;
@@ -3152,7 +3703,7 @@ public partial class MainWindow : Window
             MessageBox.Show(this, "频率和周期数必须大于 0");
             return;
         }
-        var seconds = periods / freq / 10.0;
+        var seconds = ScopeRanging.TimebaseForFrequency(freq, periods);
         TimebaseBox.SetBaseValue(seconds);
         Log($"自动时基: {freq} Hz, {periods} 周期 -> {seconds:G6} s/div");
         try
@@ -3989,6 +4540,10 @@ public partial class MainWindow : Window
         // 基础六项（频率/相位/Vpp/偏置/输出状态/高低电平）沿用既有回读口径。
         await ReadDgStatusCoreAsync(genIndex);
 
+        // 实机同步基线补齐波形令牌（本次回读已拿到 :FUNC?）：之后轮询不会把「应用/手动读取换的波形」误报成实机变化
+        if (_dgLastHw[genIndex] is { } hwBase)
+            _dgLastHw[genIndex] = hwBase with { Func = DgLiveFollow.NormalizeFunc(raw) };
+
         var st = _genCh[genIndex];
         if (!supported)
         {
@@ -4156,6 +4711,465 @@ public partial class MainWindow : Window
         }
         finally { _genChSwitching = false; }
         Log($"信号源编辑通道 CH{from} → CH{_genChActive + 1}（各通道参数与输出状态独立记忆，未发仪器命令）");
+    }
+
+    // ---------------- 自动校准（第二页）与联动（标称 ⇄ DG 实际） ----------------
+
+    // 页签用 Checked/Unchecked（而不是 Click）：UIA TogglePattern 只改 IsChecked 不触发 Click，
+    // 挂在 Checked 上后静默自动化也能翻页；程序回写勾选期间由 _pageSyncing 挡住递归。
+    private void PageToggle_Checked(object sender, RoutedEventArgs e)
+    {
+        if (_pageSyncing) return;
+        _currentPage = ReferenceEquals(sender, PageCalibToggle) ? 1 : 0;
+        SyncPageUi();
+        if (_currentPage == 0) SyncPageWidth();
+    }
+
+    private void PageToggle_Unchecked(object sender, RoutedEventArgs e)
+    {
+        if (_pageSyncing) return;
+        SyncPageUi();   // 再次点已选页签：保持当前页（重新勾上）
+    }
+
+    private void GenCalibButton_Click(object sender, RoutedEventArgs e)
+    {
+        SwitchPage(1);
+        Log("[校准] 已从信号源卡「自动校准」切到自动校准页");
+    }
+
+    private void SwitchPage(int page)
+    {
+        _currentPage = page == 1 ? 1 : 0;
+        SyncPageUi();
+        if (_currentPage == 0) SyncPageWidth();
+    }
+
+    private void SyncPageUi()
+    {
+        bool calib = _currentPage == 1;
+        _pageSyncing = true;
+        try
+        {
+            if (PageWorkbenchToggle != null) PageWorkbenchToggle.IsChecked = !calib;
+            if (PageCalibToggle != null) PageCalibToggle.IsChecked = calib;
+        }
+        finally { _pageSyncing = false; }
+        if (MainScroll != null) MainScroll.Visibility = calib ? Visibility.Collapsed : Visibility.Visible;
+        if (CalibScroll != null) CalibScroll.Visibility = calib ? Visibility.Visible : Visibility.Collapsed;
+        if (PageHintText != null)
+            PageHintText.Text = calib
+                ? "当前页：自动校准（左侧设参数 → 开始校准；下方逐频点结果与校准表可编辑/删除/导入导出）"
+                : "当前页：主工作台（信号源卡「自动校准」或本页页签可切到自动校准）";
+    }
+
+    /// <summary>提交钩子：LostFocus 离开控件 / Enter / 切单位后触发（编辑中间态不查表，避免逐键换值）。</summary>
+    private void HookCalLinkCommit(NumberUnitBox box, Action onCommit)
+    {
+        box.LostFocus += (_, _) => { if (!box.IsKeyboardFocusWithin) onCommit(); };
+        box.UnitChanged += (_, _) => onCommit();
+        box.NumberBox.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler((_, e) =>
+        {
+            if (e.Key is System.Windows.Input.Key.Enter or System.Windows.Input.Key.Return) onCommit();
+        }), handledEventsToo: true);
+    }
+
+    /// <summary>当前第二页选择的电路模式与单通道目标通道（每次查表前读取）。</summary>
+    private (CalibrationMode Mode, int TargetScope, double ArmRatio) CurrentCalSelection()
+    {
+        var mode = CalibrationAdapter.NormalizeMode(AutoCalibPage.SelectedMode);
+        int target = CalibrationAdapter.NormalizeTargetChannel(mode, AutoCalibPage.TargetScopeChannel);
+        double armRatio = CalibrationAdapter.EffectiveArmRatio(mode, AutoCalibPage.PerArmRatio);
+        return (mode, target, armRatio);
+    }
+
+    /// <summary>校准标称描述（日志/状态用）：差分 = 标称差分×每臂系数→每臂目标；单通道 = 被测示波器通道标称 Vpp（均值目标 0V）。</summary>
+    private string CalNominalText(double nominalVpp)
+    {
+        var (mode, target, ratio) = CurrentCalSelection();
+        return mode == CalibrationMode.Single
+            ? string.Create(CultureInfo.InvariantCulture, $"单通道 CH{target} 标称 {nominalVpp:G6} Vpp（该路目标峰峰值，均值目标 0V）")
+            : string.Create(CultureInfo.InvariantCulture, $"标称差分 {nominalVpp:G6} Vpp × {ratio:G6}（每臂目标 {CalibrationAdapter.PerArmTarget(nominalVpp, ratio):G6} Vpp）");
+    }
+
+    /// <summary>联动开关变化（第二页勾选/取消）：开启时把当前卡上数值按标称解析并套用校准表。</summary>
+    private void CalLinkChanged(bool enabled)
+    {
+        int ch = _genChActive + 1;
+        var st = _genCh[_genChActive];
+        if (!enabled)
+        {
+            Log("[校准] 联动已关闭：输入框恢复为普通 DG 设定值（当前显示保持不变；重新开启时按记住的标称/当前值重新解析校准表）");
+            return;
+        }
+        st.ManualOverride = false;
+        double f = D(GenFreqBox, double.NaN);
+        double shownVpp = D(GenVppBox, double.NaN);
+        if (!(f > 0) || !(shownVpp > 0))
+        {
+            Log("[校准] 联动：当前频率/幅度无效，未套用校准表");
+            return;
+        }
+        var (calMode, calScope, armRatio) = CurrentCalSelection();
+        if (st.ShowingDgActual && double.IsFinite(st.NominalVpp) && st.NominalVpp > 0)
+        {
+            var hit = CalibrationStore.Find(_calTable, ch, st.NominalVpp, f, armRatio, calMode, calScope);
+            if (hit != null) { ApplyCalLinked(ch, hit, st.NominalVpp, f, "开启联动"); return; }
+            Log(string.Create(CultureInfo.InvariantCulture,
+                $"[校准] 联动已开启：CH{ch} {CalNominalText(st.NominalVpp)}@ {CalibrationRunner.FreqLabel(f)}Hz 暂无校准记录，保持当前显示（DG 实际 {shownVpp:G6} Vpp）"));
+            return;
+        }
+        // 显示的是普通设定值 → 联动开关下它就是“希望得到的标称幅度”（差分模式=差分输出峰峰值/单端输入；单通道=该路峰峰值）
+        var hit2 = CalibrationStore.Find(_calTable, ch, shownVpp, f, armRatio, calMode, calScope);
+        if (hit2 != null)
+        {
+            st.NominalVpp = shownVpp;
+            ApplyCalLinked(ch, hit2, shownVpp, f, "开启联动");
+            return;
+        }
+        st.NominalVpp = shownVpp;
+        st.ShowingDgActual = false;
+        Log(string.Create(CultureInfo.InvariantCulture,
+            $"[校准] 联动已开启：CH{ch} {CalNominalText(shownVpp)}@ {CalibrationRunner.FreqLabel(f)}Hz 暂无校准记录，先按标称值显示（校准完成后自动切换为 DG 实际值）"));
+    }
+
+    /// <summary>把校准记录里的 DG 实际 Vpp/偏置写到当前编辑通道卡片（同步高/低电平），并记联动状态与日志。</summary>
+    private void ApplyCalLinked(int ch, CalibrationEntry hit, double nominalVpp, double frequencyHz, string trigger)
+    {
+        int genIndex = _genChActive;
+        if (ch != genIndex + 1) return;
+        var st = _genCh[genIndex];
+        double vpp = Math.Clamp(hit.DgVpp, GenVppBox.Minimum, GenVppBox.Maximum);
+        _calApplying = true;
+        try
+        {
+            SetBase(GenVppBox, vpp);
+            ApplyDgOffsetRange(vpp);   // 先按新 Vpp 收窄/放宽偏置范围，避免偏置被旧范围夹掉
+            SetBase(GenOffsetBox, Math.Clamp(hit.DgOffset, -5.0, 5.0));
+        }
+        finally { _calApplying = false; }
+        DgLinkFromVppOffset();         // 由新 Vpp/偏置重算高/低电平
+        st.NominalVpp = nominalVpp;
+        st.ShowingDgActual = true;
+        st.ManualOverride = false;
+        st.LinkedVpp = D(GenVppBox, vpp);
+        st.LinkedOffset = D(GenOffsetBox, hit.DgOffset);
+        var hitMode = CalibrationAdapter.NormalizeMode(hit.Mode);
+        if (hitMode == CalibrationMode.Single)
+        {
+            int tsc = CalibrationAdapter.NormalizeTargetChannel(hitMode, hit.TargetScopeChannel);
+            double tv = tsc == 2 ? hit.Ch2Vpp : hit.Ch1Vpp;
+            double tm = tsc == 2 ? hit.Ch2Mean : hit.Ch1Mean;
+            string tvSigned = (tm >= 0 ? "+" : "") + tm.ToString("0.0000", CultureInfo.InvariantCulture);
+            Log(string.Create(CultureInfo.InvariantCulture,
+                $"[校准] 联动（{trigger}）：CH{ch} 单通道 CH{tsc} 标称 {nominalVpp:G6} Vpp（该路目标峰峰值，均值目标 0V）@ {CalibrationRunner.FreqLabel(frequencyHz)}Hz → " +
+                $"DG 实际 {st.LinkedVpp:G6} Vpp / 偏置 {st.LinkedOffset:G6} V（实测 CH{tsc} {tv:G5} Vpp / 均 {tvSigned} V，{(hit.Pass ? "达标" : "未达标")}）"));
+            return;
+        }
+        Log(string.Create(CultureInfo.InvariantCulture,
+            $"[校准] 联动（{trigger}）：CH{ch} 标称差分 {nominalVpp:G6} Vpp × {CalibrationAdapter.NormalizeRatio(hit.ArmRatio):G6}（每臂目标 {CalibrationAdapter.PerArmTarget(nominalVpp, hit.ArmRatio):G6} Vpp）@ {CalibrationRunner.FreqLabel(frequencyHz)}Hz → " +
+            $"DG 实际 {st.LinkedVpp:G6} Vpp / 偏置 {st.LinkedOffset:G6} V（实测 CH1 {hit.Ch1Vpp:G5} / CH2 {hit.Ch2Vpp:G5} Vpp，{(hit.Pass ? "达标" : "未达标")}）"));
+    }
+
+    /// <summary>Vpp 框提交（联动开关下输入 = 标称幅度；未命中校准表且大幅偏离最近 DG 实际值 → 视为手动接管）。</summary>
+    private void CalOnVppCommitted()
+    {
+        if (_calApplying || _dgLinking) return;
+        var st = _genCh[_genChActive];
+        int ch = _genChActive + 1;
+        double v = D(GenVppBox, double.NaN);
+        if (!double.IsFinite(v) || v <= 0) return;
+        if (!AutoCalibPage.LinkEnabled)
+        {
+            st.ShowingDgActual = false;
+            st.NominalVpp = double.NaN;
+            st.ManualOverride = false;
+            st.LinkedVpp = double.NaN;
+            st.LinkedOffset = double.NaN;
+            return;
+        }
+        double f = D(GenFreqBox, double.NaN);
+        var (calMode, calScope, armRatio) = CurrentCalSelection();
+        var (vppPct, _) = AutoCalibPage.ManualThresholds();
+        if (f > 0)
+        {
+            var hit = CalibrationStore.Find(_calTable, ch, v, f, armRatio, calMode, calScope);
+            if (hit != null)
+            {
+                st.NominalVpp = v;
+                ApplyCalLinked(ch, hit, v, f, "改标称");
+                return;
+            }
+        }
+        bool showing = st.ShowingDgActual && double.IsFinite(st.LinkedVpp) && st.LinkedVpp > 0;
+        if (showing)
+        {
+            if (Math.Abs(v - st.LinkedVpp) <= 1e-9) return;
+            double pct = Math.Abs(v - st.LinkedVpp) / st.LinkedVpp * 100.0;
+            if (pct > vppPct)
+            {
+                st.ManualOverride = true;
+                st.ShowingDgActual = false;
+                Log(string.Create(CultureInfo.InvariantCulture,
+                    $"[校准] 联动：CH{ch} 手动大幅修改 Vpp {st.LinkedVpp:G6} → {v:G6} V（偏离 {pct:0.#}% > 阈值 {vppPct:0.##}%），" +
+                    $"本次跳过联动覆盖并保持 {v:G6} Vpp；之后改频率不再自动套用校准表（重新输入命中校准表的标称或重新校准后恢复）"));
+                return;
+            }
+            st.ShowingDgActual = false;
+            Log(string.Create(CultureInfo.InvariantCulture,
+                $"[校准] 联动：CH{ch} Vpp 小幅手改 {st.LinkedVpp:G6} → {v:G6} V（{pct:0.#}% ≤ 阈值 {vppPct:0.##}%），保留手动值；改频率仍会按标称 {st.NominalVpp:G6} Vpp 套用校准表"));
+            return;
+        }
+        // 原本是普通设定值：联动开关下它就是标称幅度（差分模式=差分输出峰峰值/单端输入；单通道=该路峰峰值）
+        st.NominalVpp = v;
+        if (f > 0)
+            Log(string.Create(CultureInfo.InvariantCulture,
+                $"[校准] 联动：CH{ch} {CalNominalText(v)}@ {CalibrationRunner.FreqLabel(f)}Hz 暂无校准记录（按原值，不自动换算）"));
+    }
+
+    /// <summary>偏置框提交：联动开关下大幅改动偏置 → 视为手动接管（偏置阈值 mV 可配）。</summary>
+    private void CalOnOffsetCommitted()
+    {
+        if (_calApplying || _dgLinking) return;
+        var st = _genCh[_genChActive];
+        int ch = _genChActive + 1;
+        double off = D(GenOffsetBox, double.NaN);
+        if (!double.IsFinite(off)) return;
+        if (!AutoCalibPage.LinkEnabled)
+        {
+            st.ShowingDgActual = false;
+            st.NominalVpp = double.NaN;
+            st.ManualOverride = false;
+            st.LinkedVpp = double.NaN;
+            st.LinkedOffset = double.NaN;
+            return;
+        }
+        var (_, offMv) = AutoCalibPage.ManualThresholds();
+        double baseline = st.ShowingDgActual && double.IsFinite(st.LinkedOffset) ? st.LinkedOffset : 0.0;
+        double deltaMv = Math.Abs(off - baseline) * 1000.0;
+        if (deltaMv <= 1e-6) return;
+        if (deltaMv > offMv)
+        {
+            st.ManualOverride = true;
+            st.ShowingDgActual = false;
+            Log(string.Create(CultureInfo.InvariantCulture,
+                $"[校准] 联动：CH{ch} 手动大幅修改偏置 {baseline * 1000:G6} → {off * 1000:G6} mV（偏离 {deltaMv:0.##} mV > 阈值 {offMv:0.##} mV），" +
+                $"本次跳过联动覆盖并保持手动值；之后改频率不再自动套用校准表（重新输入命中校准表的标称或重新校准后恢复）"));
+        }
+    }
+
+    /// <summary>频率框提交：联动开启且非手动接管时，按记住的标称幅度查（通道, 标称, 新频率）自动套用 DG 实际 Vpp/偏置。</summary>
+    private void CalOnFreqCommitted()
+    {
+        if (_calApplying || _dgLinking) return;
+        if (!AutoCalibPage.LinkEnabled) return;
+        var st = _genCh[_genChActive];
+        int ch = _genChActive + 1;
+        double f = D(GenFreqBox, double.NaN);
+        if (!(f > 0)) return;
+        if (st.ManualOverride)
+        {
+            Log(string.Create(CultureInfo.InvariantCulture,
+                $"[校准] 联动：CH{ch} 频率改为 {CalibrationRunner.FreqLabel(f)}Hz，当前为手动接管状态（Vpp {D(GenVppBox, 0):G6} / 偏置 {D(GenOffsetBox, 0):G6} V），未自动套用校准表"));
+            return;
+        }
+        double nominal;
+        if (double.IsFinite(st.NominalVpp) && st.NominalVpp > 0) nominal = st.NominalVpp;
+        else if (!st.ShowingDgActual && D(GenVppBox, 0) > 0) nominal = D(GenVppBox, 0);
+        else return;
+        var (calMode, calScope, armRatio) = CurrentCalSelection();
+        var hit = CalibrationStore.Find(_calTable, ch, nominal, f, armRatio, calMode, calScope);
+        if (hit == null)
+        {
+            st.NominalVpp = nominal;
+            Log(string.Create(CultureInfo.InvariantCulture,
+                $"[校准] 联动：CH{ch} 频率 {CalibrationRunner.FreqLabel(f)}Hz —— {CalNominalText(nominal)} 暂无校准记录，保持当前 Vpp/偏置"));
+            return;
+        }
+        ApplyCalLinked(ch, hit, nominal, f, "改频率");
+    }
+
+    /// <summary>开始自动校准（第二页「开始校准」）：设备闸门内跑 CalibrationRunner，逐点写回校准表，结束后同步卡片。</summary>
+    private async Task RunAutoCalibrationAsync()
+    {
+        if (_calRunning)
+        {
+            AutoCalibPage.SetStatus("校准正在进行中，请等待结束或点「停止」");
+            return;
+        }
+        int ch;
+        double nominal;
+        double armRatio;
+        CalibrationMode calMode;
+        int calScope;
+        List<double> freqs;
+        CalibrationRunOptions options;
+        try
+        {
+            ch = AutoCalibPage.SelectedChannel;
+            nominal = AutoCalibPage.NominalVpp;
+            if (!double.IsFinite(nominal) || nominal <= 0) throw new FormatException("标称幅度必须大于 0");
+            (calMode, calScope, armRatio) = CurrentCalSelection();
+            freqs = AutoCalibPage.ParseFrequencies();
+            if (freqs.Count == 0) throw new FormatException("频率列表为空（示例：10, 100, 1k, 10k, 100k, 1M）");
+            options = AutoCalibPage.ReadRunOptions();
+            options.Mode = calMode;
+            options.TargetScopeChannel = calScope;
+            options.ArmRatio = armRatio;
+            // 时基周期数沿用主界面时基卡「周期数」（自动匹配/跟随源同一公式；默认 5 → 5 周期铺满 10 格）
+            options.Periods = D(PeriodsBox, ScopeRanging.DefaultPeriods);
+        }
+        catch (Exception ex)
+        {
+            AutoCalibPage.SetStatus("参数无效：" + ex.Message);
+            Log("[校准] 参数无效：" + ex.Message);
+            return;
+        }
+        if (_scope?.IsConnected != true)
+        {
+            AutoCalibPage.SetStatus("示波器未连接：请先点顶栏「自动连接」或在设备卡连接示波器");
+            Log("[校准] 示波器未连接，无法开始自动校准");
+            return;
+        }
+        if (_dg?.IsOpen != true)
+        {
+            AutoCalibPage.SetStatus("信号发生器未连接：请先点顶栏「自动连接」或在设备卡连接信号源");
+            Log("[校准] 信号发生器未连接，无法开始自动校准");
+            return;
+        }
+        if (!await _deviceOpGate.WaitAsync(0))
+        {
+            AutoCalibPage.SetStatus("设备操作进行中，请稍候再开始校准");
+            Log("[校准] 设备操作进行中，无法开始自动校准");
+            return;
+        }
+
+        _calRunning = true;
+        int genIndex = _genChActive;
+        _calCts = new CancellationTokenSource();
+        var ct = _calCts.Token;
+        SetGenChannelLocked(true);
+        AutoCalibPage.ClearResults();
+        string calStatusLabel = calMode == CalibrationMode.Single
+            ? string.Create(CultureInfo.InvariantCulture, $"单通道 CH{calScope} 标称 {nominal:G6} Vpp（均值目标 0V）")
+            : string.Create(CultureInfo.InvariantCulture, $"标称差分 {nominal:G6} Vpp × {armRatio:G6}（每臂目标 {CalibrationAdapter.PerArmTarget(nominal, armRatio):G6} Vpp）");
+        AutoCalibPage.SetRunning(true, string.Create(CultureInfo.InvariantCulture,
+            $"校准中（{(calMode == CalibrationMode.Single ? "单通道" : "差分双通道")}）：DG CH{ch} {calStatusLabel}，{freqs.Count} 个频点（每点最多 {options.MaxIterations} 次）…"));
+
+        // 起始种子：校准表里已有的（通道, 模式, 单通道目标通道, 标称, 每臂系数, 频点）最佳 DG 值（快照到字典，后台线程只读）
+        var seeds = new Dictionary<double, (double DgVpp, double DgOffset)>();
+        foreach (var f in freqs)
+        {
+            var old = CalibrationStore.Find(_calTable, ch, nominal, f, armRatio, calMode, calScope);
+            if (old != null && old.DgVpp > 0) seeds[f] = (old.DgVpp, old.DgOffset);
+        }
+
+        try
+        {
+            var scope = _scope!;
+            var dg = _dg!;
+            var results = await Task.Run(() =>
+            {
+                var runner = new CalibrationRunner(scope, dg);
+                return runner.Run(ch, nominal, freqs, options,
+                    seedLookup: f => seeds.TryGetValue(f, out var v) ? v : null,
+                    ct: ct,
+                    log: s => Log("[校准] " + s),
+                    progress: info => OnUiAsync(() => AutoCalibPage.OnIteration(ch, nominal, armRatio, info)).GetAwaiter().GetResult());
+            });
+
+            // 逐点写回校准表 + 结果表；能测出波形的频点都保存（未达标也存，便于查看/编辑/后续用种子）
+            int saved = 0;
+            CalibrationPointResult? lastOk = null;
+            foreach (var r in results)
+            {
+                if (r.Success && r.Entry != null)
+                {
+                    CalibrationStore.Upsert(_calTable, r.Entry);
+                    lastOk = r;
+                    saved++;
+                }
+                AutoCalibPage.OnPointResult(r);
+            }
+            if (saved > 0 && !CalibrationStore.Save(_calTable, _calTablePath))
+                Log("[校准] 校准表保存失败（见上方存储告警）");
+            AutoCalibPage.RefreshTable();
+
+            int passed = results.Count(r => r.Success && r.Entry?.Pass == true);
+            bool canceled = ct.IsCancellationRequested;
+            string summary = results.Count == 0
+                ? string.Create(CultureInfo.InvariantCulture,
+                    $"{(canceled ? "已停止" : "校准完成")}：尚无频点完成（校准表共 {_calTable.Entries.Count} 条）")
+                : string.Create(CultureInfo.InvariantCulture,
+                    $"{(canceled ? "已停止" : "校准完成")}：{saved}/{results.Count} 个频点已保存，{passed} 个达标（校准表共 {_calTable.Entries.Count} 条）");
+            Log("[校准] " + summary);
+            AutoCalibPage.SetStatus(summary);
+
+            if (saved > 0)
+            {
+                // 校准期间 runner 直接改了 DG 频率/幅度/偏置并保持输出 ON：回读使卡片显示 = 仪器真实状态
+                try { await ReadDgStatusCoreAsync(genIndex); }
+                catch (Exception ex) { Log("[校准] 同步信号源回读失败：" + ex.Message); }
+
+                var st = _genCh[genIndex];
+                if (AutoCalibPage.LinkEnabled)
+                {
+                    // 打开联动开关：卡片显示 DG 实际值并记住本次标称幅度（之后改频率/改标称按校准表自动套用）
+                    double shownVpp = D(GenVppBox, lastOk?.Entry?.DgVpp ?? double.NaN);
+                    double shownOff = D(GenOffsetBox, lastOk?.Entry?.DgOffset ?? 0.0);
+                    st.NominalVpp = nominal;
+                    st.ShowingDgActual = true;
+                    st.ManualOverride = false;
+                    st.LinkedVpp = shownVpp;
+                    st.LinkedOffset = shownOff;
+                    if (_genChActive == genIndex)
+                    {
+                        if (calMode == CalibrationMode.Single)
+                            Log(string.Create(CultureInfo.InvariantCulture,
+                                $"[校准] 联动：卡片已切换为 DG 实际值 —— CH{ch} 单通道 CH{calScope} 标称 {nominal:G6} Vpp（该路目标峰峰值，均值目标 0V）@ {CalibrationRunner.FreqLabel(D(GenFreqBox, 0))}Hz → " +
+                                $"DG {shownVpp:G6} Vpp / 偏置 {shownOff:G6} V（取末次成功频点；之后改频率或改标称按校准表自动套用）"));
+                        else
+                            Log(string.Create(CultureInfo.InvariantCulture,
+                                $"[校准] 联动：卡片已切换为 DG 实际值 —— CH{ch} 标称差分 {nominal:G6} Vpp × {armRatio:G6}（每臂目标 {CalibrationAdapter.PerArmTarget(nominal, armRatio):G6} Vpp）@ {CalibrationRunner.FreqLabel(D(GenFreqBox, 0))}Hz → " +
+                                $"DG {shownVpp:G6} Vpp / 偏置 {shownOff:G6} V（取末次成功频点；之后改频率或改标称按校准表自动套用）"));
+                    }
+                }
+                else if (_genChActive == genIndex)
+                {
+                    // 联动关闭：卡片按仪器真实回读显示（DG 实际值），但不做后续自动套用
+                    st.ShowingDgActual = false;
+                    st.NominalVpp = double.NaN;
+                    st.ManualOverride = false;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Log("[校准] 自动校准异常：" + ex.Message);
+            AutoCalibPage.SetStatus("校准失败：" + ex.Message);
+        }
+        finally
+        {
+            _calRunning = false;
+            try { _calCts?.Dispose(); } catch { }
+            _calCts = null;
+            AutoCalibPage.SetRunning(false);
+            SetGenChannelLocked(false);
+            // 校准结束：runner 已把示波器挡位等原设置恢复、CH1/CH2 偏置归 0 —— 回读一次通道表让界面跟上
+            try { await ReadChannelsCoreAsync(); } catch (Exception ex) { Log("[校准] 校准后同步示波器通道界面失败：" + ex.Message); }
+            _deviceOpGate.Release();
+        }
+    }
+
+    private void StopAutoCalibration()
+    {
+        if (!_calRunning)
+        {
+            AutoCalibPage.SetStatus("当前没有正在进行的校准");
+            return;
+        }
+        try { _calCts?.Cancel(); } catch { }
+        AutoCalibPage.SetStatus("正在停止校准（当前采集/等待结束后结束，已完成频点的结果会保存）…");
+        Log("[校准] 用户请求停止校准…");
     }
 
     // ---------------- 方案组 Presets ----------------
@@ -4405,12 +5419,18 @@ public partial class MainWindow : Window
         if (p == null)
         {
             Log($"默认方案「{name}」已不存在，自动应用跳过");
+            _defaultPresetAutoApplied = true;
             return;
         }
+        // 2026-12-16：自动连接后若有设备没连上（如信号源已断线且重连失败），默认方案只自动应用
+        // 还在线的部分，并明确提示缺了谁，避免「方案失败: Unable to write data…」这种误导性报错。
+        if (p.HasDg && _dg?.IsOpen != true)
+            Log($"默认方案「{name}」：信号发生器未连接，本次不自动应用（先确认信号源连接后再点「自动连接」或手动应用）");
         try
         {
             Log($"自动应用默认方案「{name}」…");
             await ApplyPresetCoreAsync(p);
+            _defaultPresetAutoApplied = true;
             Log($"默认方案「{name}」应用完成");
         }
         catch (Exception ex)
@@ -4488,6 +5508,8 @@ public partial class MainWindow : Window
         // 模式变化时设备联动（串联/并联），带输出切换不安全——先关两路输出并提示用户手动开。
         if (p.HasPower && _spd?.IsConnected == true)
         {
+            _powerLastHw = null;   // 方案正在改电源设定：实机同步轮询在完成后安静重建基线，不误报「实机变化」
+            _powerHwEpoch++;
             int track = Math.Clamp(p.PowerTrack, 0, 2);
             bool trackChanged = track != _powerTrack;
             _powerTrack = track;   // 先同步字段，SelectionChanged 事件看到 want==_powerTrack 会直接返回（不走关输出路径）
@@ -4792,6 +5814,77 @@ public partial class MainWindow : Window
         return Path.Combine(SaveDirBox.Text, SavePrefixBox.Text);
     }
 
+    /// <summary>
+    /// [12-16] 用单次采集得到「完整一帧 → 自动 STOP」的干净停止状态。
+    /// 依据 MSO5000 编程手册：:SINGle ≡ :TRIG:SWEep SINGle，「符合触发条件时触发一次，然后停止」；
+    /// 用户手册：Single 触发后运行状态为 STOP（此时帧完整，可平移缩放，波形不会被覆盖）。
+    /// 实测（25M+HRes+0.5 s/div 慢扫描）：对运行中的采集直接 :STOP，若落在采集未完成时刻
+    /// （RUN 预触发填充 / TD 后触发填充 / 慢扫描中途），:WAV:PRE? 正常但 :WAV:DATA? 一直不回；
+    /// 而单次走完到 STOP 后保存稳定 ~1.1s。触发条件不满足（WAIT 持续）时发 :TFORce 强制触发一次。
+    /// 结束时还原 :TRIG:SWEep 原值（:SINGle 会把它改成 SINGle），返回 STOP 或最后的原始状态。
+    /// </summary>
+    private async Task<string> TrySingleCompleteStopAsync(ScopeClient scope, double frameSec)
+    {
+        string sweepBefore = "";
+        try { sweepBefore = (await Task.Run(() => scope.Query(":TRIG:SWEep?"))).Trim(); } catch { }
+        try { await Task.Run(() => scope.Write(":SINGle")); }
+        catch (Exception ex)
+        {
+            App.WriteDiagnostic("single send failed: " + ex.Message, "SaveCsv");
+            return "";
+        }
+        var start = DateTime.UtcNow;
+        // 单次总耗时 ≈ 预触发填充 + 等触发 + 后触发填充；深存储/慢时基按帧伸缩
+        var budget = Math.Max(12.0, 2.0 * frameSec + 8.0);
+        var deadline = start.AddSeconds(budget);
+        bool sawActive = false;
+        DateTime? waitSince = null;
+        bool forced = false;
+        string st = "";
+        while (DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(150);
+            try { st = (await Task.Run(() => scope.Query(":TRIG:STAT?"))).Trim(); }
+            catch (Exception ex)
+            {
+                App.WriteDiagnostic("single wait query failed: " + ex.Message, "SaveCsv");
+                continue;
+            }
+            if (st != "STOP") sawActive = true;
+            if (st == "WAIT")
+            {
+                waitSince ??= DateTime.UtcNow;
+                if (!forced && (DateTime.UtcNow - waitSince.Value).TotalSeconds >= 1.2)
+                {
+                    App.WriteDiagnostic("single WAIT too long -> TFORce", "SaveCsv");
+                    try { await Task.Run(() => scope.Write(":TFORce")); } catch { }
+                    forced = true;
+                }
+            }
+            else
+            {
+                waitSince = null;
+            }
+            if (sawActive && st == "STOP")
+            {
+                App.WriteDiagnostic($"single STOP after {(DateTime.UtcNow - start).TotalSeconds:F1}s forced={forced}", "SaveCsv");
+                await RestoreTriggerSweepAsync(scope, sweepBefore);
+                return "STOP";
+            }
+        }
+        App.WriteDiagnostic($"single wait timeout budget={budget:F1}s last={st}", "SaveCsv");
+        await RestoreTriggerSweepAsync(scope, sweepBefore);
+        try { await Task.Run(() => scope.Write(":STOP")); } catch { }
+        return st;
+    }
+
+    private static async Task RestoreTriggerSweepAsync(ScopeClient scope, string sweepBefore)
+    {
+        if (string.IsNullOrEmpty(sweepBefore) || sweepBefore.StartsWith("SING", StringComparison.OrdinalIgnoreCase))
+            return;
+        try { await Task.Run(() => scope.Write(":TRIG:SWEep " + sweepBefore)); } catch { }
+    }
+
     private async Task SaveToPrefixCoreAsync(string prefix, bool withWaveform, string? directoryOverride = null)
     {
         var scope = RequireScope();
@@ -4827,15 +5920,60 @@ public partial class MainWindow : Window
                 var before = await Task.Run(() => scope.Query(":TRIG:STAT?"));
                 App.WriteDiagnostic($"save begin before={before}", "SaveCsv");
                 wasRunning = before != "STOP";
+                // 帧时间口径与单次布防一致（≈14 格 × s/div），单次等待预算按时基伸缩
+                double frameSec = await OnUiAsync(TimebaseFrameSeconds);
+                string stopState = before;
+                bool stoppedBySingle = false;
                 if (wasRunning)
-                    await Task.Run(() => scope.Write(":STOP"));
-                // 25Mpts+HRes 下 STOP 后波形引擎还要处理几秒，立刻回读 WAV 会撞传输错误
-                //（12-13 实测：STOP 1s 后 :WAV:DATA? 直接断连）→ 轮询等真正停稳，上限 6s。
-                var stopDeadline = DateTime.UtcNow.AddSeconds(6);
-                while (DateTime.UtcNow < stopDeadline)
                 {
-                    await Task.Delay(300);
-                    if (await Task.Run(() => scope.Query(":TRIG:STAT?")) == "STOP") break;
+                    // [12-16 手册+实测] :SINGle ≡ :TRIG:SWEep SINGle：满足触发时采一次完整帧后自动 STOP，
+                    // 此时 STOP 帧完整、:WAV:DATA? 正常（~0.1s/通道）。而对正在运行的采集直接 :STOP，
+                    // 若落在采集未完成的时刻（RUN 预触发填充 / TD 后触发填充 / 慢扫描中途），
+                    // :WAV:PRE? 正常但 :WAV:DATA? 会一直不回（实测等 8s、重试 4 次仍超时）。
+                    // 所以先走单次采集完成路径；超时才退回 :STOP + 按深度等待停稳。
+                    stopState = await TrySingleCompleteStopAsync(scope, frameSec);
+                    stoppedBySingle = stopState == "STOP";
+                    if (!stoppedBySingle)
+                    {
+                        App.WriteDiagnostic($"single path failed ({stopState}), fallback STOP", "SaveCsv");
+                        await Task.Run(() => scope.Write(":STOP"));
+                        var stopDeadline = DateTime.UtcNow.AddSeconds(6);
+                        while (DateTime.UtcNow < stopDeadline)
+                        {
+                            await Task.Delay(300);
+                            stopState = await Task.Run(() => scope.Query(":TRIG:STAT?"));
+                            if (stopState == "STOP") break;
+                        }
+                    }
+                }
+                // 仅兜底路径（直接 :STOP）需要额外等停稳；单次路径到 STOP 时帧已完整，不用再等
+                if (wasRunning && stopState == "STOP" && !stoppedBySingle)
+                {
+                    double settleSec = 0.8;
+                    try
+                    {
+                        var mdep = await Task.Run(() => scope.Query(":ACQ:MDEP?"));
+                        if (double.TryParse(mdep, NumberStyles.Float, CultureInfo.InvariantCulture, out var pts) && pts > 0)
+                            settleSec = Math.Clamp(pts / 1e7, 0.8, 4.0);
+                    }
+                    catch { /* 回读深度失败用兜底等待 */ }
+                    App.WriteDiagnostic($"save settle {settleSec:F1}s after STOP", "SaveCsv");
+                    Log($"保存前已停止采集，等待示波器处理 {settleSec:F1} s 再读取波形");
+                    await Task.Delay(TimeSpan.FromSeconds(settleSec));
+                    try
+                    {
+                        var st2 = await Task.Run(() => scope.Query(":TRIG:STAT?"));
+                        if (st2 != "STOP")
+                        {
+                            App.WriteDiagnostic($"save still not STOP ({st2}), STOP again", "SaveCsv");
+                            await Task.Run(() => scope.Write(":STOP"));
+                            await Task.Delay(TimeSpan.FromSeconds(settleSec));
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        App.WriteDiagnostic("save settle recheck failed: " + ex.Message, "SaveCsv");
+                    }
                 }
 
                 // 光标模式也要恢复：保存截图需要临时关光标，但原来若是 MAN/TRAC 等必须还原。
@@ -4863,18 +6001,46 @@ public partial class MainWindow : Window
                 string? csvFile = null;
                 if (withWaveform)
                 {
-                    // 25Mpts 深度下偶发传输复位（12-13），失败重试一次再放弃
+                    // 25Mpts 深度下偶发传输复位（12-13），失败重试并留余地（12-16：最多 4 次）。
+                    // [12-16 实测] :WAV:DATA? 超时另一种原因是停止帧不完整（STOP 落在采集中途，
+                    // 例如保存前示波器就已被人为停在 TD/自动扫屏中途）：此时单纯重读 WAV 连试多次都超时，
+                    // 必须单次采集重取一帧完整的 STOP 画面，并重拍截图保证 BMP/CSV 同一帧。
                     csvFile = basePath + ".csv";
                     csvPath = csvFile;
-                    try
+                    Exception? csvError = null;
+                    for (int attempt = 0; attempt < 4; attempt++)
                     {
-                        await SaveWaveformCsvAsync(scope, csvFile);
+                        try
+                        {
+                            await SaveWaveformCsvAsync(scope, csvFile);
+                            csvError = null;
+                            break;
+                        }
+                        catch (Exception ex)
+                        {
+                            csvError = ex;
+                            App.WriteDiagnostic($"csv attempt {attempt + 1} failed: {ex.Message}", "SaveCsv");
+                        }
+                        if (attempt == 3) break;
+                        await Task.Delay(500);
+                        var rescueState = await TrySingleCompleteStopAsync(scope, frameSec);
+                        App.WriteDiagnostic($"csv rescue single -> {rescueState}", "SaveCsv");
+                        if (rescueState == "STOP")
+                        {
+                            try
+                            {
+                                var shot2 = await Task.Run(() => scope.QueryBinary(":DISP:DATA?"));
+                                await WriteBytesAtomicAsync(shotFile, shot2);
+                                App.WriteDiagnostic($"rescue shot ok len={shot2.Length}", "SaveCsv");
+                            }
+                            catch (Exception ex2)
+                            {
+                                App.WriteDiagnostic("rescue shot failed: " + ex2.Message, "SaveCsv");
+                            }
+                        }
                     }
-                    catch
-                    {
-                        await Task.Delay(1500);
-                        await SaveWaveformCsvAsync(scope, csvFile);
-                    }
+                    if (csvError != null)
+                        throw csvError;
                 }
 
                 // P1-2：元数据与仪器字段先回 UI 线程取值，再整份原子落盘。
@@ -5074,7 +6240,9 @@ public partial class MainWindow : Window
             win.Left = rect.Left + 40;
             win.Top = rect.Top + 60;
         }
-        ShowModalOwned(win);
+        _genFullWindowOpen = true;
+        try { ShowModalOwned(win); }
+        finally { _genFullWindowOpen = false; }
         // 页面里可能改了设备状态，回来后刷新顶部 chip 与状态文本。
         UpdateHeader();
         Fire(() => ReadDgStatusCoreAsync(), "刷新信号源状态");
@@ -5240,13 +6408,16 @@ public partial class MainWindow : Window
             scope.Write(":WAV:MODE NORM");
             scope.Write(":WAV:FORM BYTE");
             scope.Write(":WAV:POIN 1000");
+            App.WriteDiagnostic($"wav ch{channel} cfg done, query pre", "SaveCsv");
             var pre = scope.Query(":WAV:PRE?");
             var vals = pre.Split(',').Select(x => TryNum(x, out var v) ? v : 0).ToArray();
             if (vals.Length < 10)
                 throw new InvalidOperationException("波形前导信息解析失败: " + pre);
             int points = (int)vals[2];
             double xinc = vals[4], xorig = vals[5], yinc = vals[7], yorig = vals[8], yref = vals[9];
+            App.WriteDiagnostic($"wav ch{channel} pre ok pts={points}, query data", "SaveCsv");
             var raw = scope.QueryBinary(":WAV:DATA?");
+            App.WriteDiagnostic($"wav ch{channel} data ok len={raw.Length}", "SaveCsv");
             int n = Math.Min(points, raw.Length);
             var times = new double[n];
             var volts = new double[n];

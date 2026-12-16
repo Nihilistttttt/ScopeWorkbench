@@ -1,0 +1,563 @@
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Media;
+using ScopeWorkbench.Controls;
+
+namespace ScopeWorkbench;
+
+/// <summary>
+/// 本地测试后门（2026-12-16 用户要求：软件要留方便 AI 测试的后门）。
+/// 只监听 127.0.0.1:TestHookPort（默认 18765）的极简 HTTP/1.1 JSON 接口，不对外网开放：
+/// <list type="bullet">
+/// <item>GET  /health            → {"ok":true}</item>
+/// <item>GET  /state             → 设备连接状态 + 信号源/电源关键字段 + 可视化树全部命名控件的当前值</item>
+/// <item>GET  /logs?since=N      → 编号大于 N 的运行日志行（环形缓冲最近 4000 行）</item>
+/// <item>POST /click  {"target":"PowerOut1Button"} → 按 x:Name / AutomationId / AutomationProperties.Name 找控件并触发（按钮/复选框）</item>
+/// <item>POST /set    {"target":"PowerV1Box","value":15,"unit":"V"} → 给 NumberUnitBox / TextBox / ComboBox / CheckBox 设值</item>
+/// </list>
+/// 全部操作经 Dispatcher 在 UI 线程执行，与用户点击等价（会真实触发事件处理、下发设备）。
+/// </summary>
+public partial class MainWindow
+{
+    private TcpListener? _testHookListener;
+    private readonly object _testLogLock = new();
+    private readonly Queue<(long Seq, string Line)> _testLogRing = new();
+    private long _testLogSeq;
+
+    private void TestLogAppend(string line)
+    {
+        lock (_testLogLock)
+        {
+            _testLogRing.Enqueue((++_testLogSeq, line));
+            while (_testLogRing.Count > 4000) _testLogRing.Dequeue();
+        }
+    }
+
+    private void StartTestHook()
+    {
+        if (_settings == null || !_settings.TestHookEnabled) return;
+        int port = _settings.TestHookPort;
+        if (port < 1024 || port > 65535) port = 18765;
+        try
+        {
+            var listener = new TcpListener(IPAddress.Loopback, port);
+            listener.Start();
+            _testHookListener = listener;
+            var token = _appLifetimeCts.Token;
+            Log($"测试后门已启动: http://127.0.0.1:{port}/ （GET /state /logs /health；POST /click /set；仅本机回环）");
+            _ = Task.Run(() => TestHookAcceptLoopAsync(listener, token));
+            Closing += (_, _) =>
+            {
+                try { listener.Stop(); } catch { }
+                _testHookListener = null;
+            };
+        }
+        catch (Exception ex)
+        {
+            Log($"测试后门启动失败（端口 {port}，可在 settings.json 改 TestHookPort/TestHookEnabled）: {ex.Message}");
+        }
+    }
+
+    private async Task TestHookAcceptLoopAsync(TcpListener listener, CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            TcpClient client;
+            try { client = await listener.AcceptTcpClientAsync(ct); }
+            catch { break; }
+            _ = Task.Run(() => TestHookHandleAsync(client, ct));
+        }
+    }
+
+    private async Task TestHookHandleAsync(TcpClient client, CancellationToken ct)
+    {
+        try
+        {
+            using var c = client;
+            using var ns = c.GetStream();
+            ns.ReadTimeout = 5000;
+            ns.WriteTimeout = 5000;
+
+            // 读到 \r\n\r\n 为止（请求头很小，逐字节读够用）
+            var head = new List<byte>(512);
+            var one = new byte[1];
+            while (head.Count < 65536)
+            {
+                int n = await ns.ReadAsync(one.AsMemory(0, 1), ct).ConfigureAwait(false);
+                if (n <= 0) return;
+                head.Add(one[0]);
+                if (head.Count >= 4 && head[^4] == (byte)'\r' && head[^3] == (byte)'\n' && head[^2] == (byte)'\r' && head[^1] == (byte)'\n')
+                    break;
+            }
+            var lines = Encoding.ASCII.GetString(head.ToArray()).Split("\r\n");
+            var first = lines[0].Split(' ');
+            if (first.Length < 2) return;
+            string method = first[0].ToUpperInvariant();
+            string target = first[1];
+            int contentLength = 0;
+            for (int i = 1; i < lines.Length; i++)
+            {
+                int k = lines[i].IndexOf(':');
+                if (k > 0 && lines[i][..k].Trim().Equals("Content-Length", StringComparison.OrdinalIgnoreCase))
+                    int.TryParse(lines[i][(k + 1)..].Trim(), out contentLength);
+            }
+            contentLength = Math.Clamp(contentLength, 0, 1 << 20);
+            var body = new byte[contentLength];
+            int got = 0;
+            while (got < contentLength)
+            {
+                int n = await ns.ReadAsync(body.AsMemory(got, contentLength - got), ct).ConfigureAwait(false);
+                if (n <= 0) break;
+                got += n;
+            }
+            string bodyText = Encoding.UTF8.GetString(body, 0, got);
+
+            string json = await DispatchTestHookAsync(method, target, bodyText).ConfigureAwait(false);
+            var payload = Encoding.UTF8.GetBytes(json);
+            var header = Encoding.ASCII.GetBytes(
+                "HTTP/1.1 200 OK\r\n" +
+                "Content-Type: application/json; charset=utf-8\r\n" +
+                $"Content-Length: {payload.Length}\r\n" +
+                "Connection: close\r\n\r\n");
+            await ns.WriteAsync(header, ct).ConfigureAwait(false);
+            await ns.WriteAsync(payload, ct).ConfigureAwait(false);
+            await ns.FlushAsync(ct).ConfigureAwait(false);
+        }
+        catch
+        {
+            // 测试后门：任何请求异常都不能影响主程序
+        }
+    }
+
+    private async Task<string> DispatchTestHookAsync(string method, string rawTarget, string bodyText)
+    {
+        try
+        {
+            string path = rawTarget;
+            string query = "";
+            int q = rawTarget.IndexOf('?');
+            if (q >= 0) { path = rawTarget[..q]; query = rawTarget[(q + 1)..]; }
+            path = path.TrimEnd('/').ToLowerInvariant();
+
+            if (method == "GET" && path == "/health")
+                return "{\"ok\":true}";
+
+            if (method == "GET" && path == "/state")
+                return await Dispatcher.InvokeAsync(BuildTestState);
+
+            if (method == "GET" && path == "/logs")
+            {
+                long since = 0;
+                foreach (var kv in query.Split('&', StringSplitOptions.RemoveEmptyEntries))
+                {
+                    var p = kv.Split('=', 2);
+                    if (p.Length == 2 && p[0].Equals("since", StringComparison.OrdinalIgnoreCase))
+                        long.TryParse(p[1], out since);
+                }
+                lock (_testLogLock)
+                {
+                    var list = _testLogRing.Where(x => x.Seq > since).Select(x => new Dictionary<string, object?>
+                    {
+                        ["seq"] = x.Seq,
+                        ["line"] = x.Line,
+                    }).ToList();
+                    return JsonSerializer.Serialize(new Dictionary<string, object?>
+                    {
+                        ["ok"] = true,
+                        ["last"] = _testLogSeq,
+                        ["lines"] = list,
+                    });
+                }
+            }
+
+            if (method == "POST" && (path == "/click" || path == "/set"))
+            {
+                using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(bodyText) ? "{}" : bodyText);
+                var root = doc.RootElement;
+                string target = root.TryGetProperty("target", out var t) && t.ValueKind == JsonValueKind.String
+                    ? t.GetString() ?? "" : "";
+                if (string.IsNullOrWhiteSpace(target))
+                    return "{\"ok\":false,\"error\":\"缺少 target\"}";
+                if (path == "/click")
+                    return await Dispatcher.InvokeAsync(() => TestClick(target));
+                bool hasValue = root.TryGetProperty("value", out var val);
+                string unit = root.TryGetProperty("unit", out var u) && u.ValueKind == JsonValueKind.String ? u.GetString() ?? "" : "";
+                JsonElement valueCopy = hasValue ? val.Clone() : default;
+                return await Dispatcher.InvokeAsync(() => TestSet(target, valueCopy, hasValue, unit));
+            }
+
+            // AI 测试用保存接口（2026-12-16 用户要求：软件自身要给 AI 留好可用接口，
+            // 不要绕「手机服务」远程 API，也不要弹 SaveFileDialog）。与界面「保存」同一条
+            // SaveToPrefixCoreAsync 路径：截图 BMP + 波形 CSV + 元数据 JSON 原子落盘。
+            // body: {"prefix":"可选，空=BuilPrefix","directory":"可选，SaveDirectory 下子目录/绝对路径","waveform":true}
+            if (method == "POST" && path == "/save")
+            {
+                using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(bodyText) ? "{}" : bodyText);
+                var root = doc.RootElement;
+                string prefix = root.TryGetProperty("prefix", out var pEl) && pEl.ValueKind == JsonValueKind.String
+                    ? pEl.GetString() ?? "" : "";
+                string directory = root.TryGetProperty("directory", out var dEl) && dEl.ValueKind == JsonValueKind.String
+                    ? dEl.GetString() ?? "" : "";
+                bool waveform = !root.TryGetProperty("waveform", out var wEl) || wEl.ValueKind != JsonValueKind.False;
+                return await TestSaveAsync(prefix, directory, waveform);
+            }
+
+            // [12-16 晚] 只下发单个 CH 行（供把 CH4 的 UO 读数细调挡位/偏置：先 /set CH4.ScaleBox、CH4.OffsetBox，
+            // 再 POST /applych {"ch":4}；不走 ChannelApplyButton，避免连带重写 MATH 行与弹数学菜单）。
+            if (method == "POST" && path == "/applych")
+            {
+                using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(bodyText) ? "{}" : bodyText);
+                var root = doc.RootElement;
+                int ch = root.TryGetProperty("ch", out var cEl) && cEl.TryGetInt32(out var cInt) ? cInt : 0;
+                var op = Dispatcher.InvokeAsync(async () =>
+                {
+                    var row = _chanRows.FirstOrDefault(r => !r.IsMath && r.Index == ch);
+                    if (row == null)
+                        return JsonSerializer.Serialize(new Dictionary<string, object?> { ["ok"] = false, ["error"] = $"没有 CH{ch} 行" });
+                    try
+                    {
+                        await ApplyChannelCoreAsync(row.Index, row.En.IsChecked == true, ComboText(row.Bw),
+                            row.Scale.Value, row.Offset.Value, ComboText(row.Coup), ComboText(row.Probe), row.Inv.IsChecked == true);
+                        return JsonSerializer.Serialize(new Dictionary<string, object?>
+                        {
+                            ["ok"] = true,
+                            ["ch"] = ch,
+                            ["scale"] = row.Scale.Value,
+                            ["offset"] = row.Offset.Value,
+                        });
+                    }
+                    catch (Exception ex)
+                    {
+                        return JsonSerializer.Serialize(new Dictionary<string, object?> { ["ok"] = false, ["error"] = ex.Message });
+                    }
+                });
+                return await await op;
+            }
+
+            return "{\"ok\":false,\"error\":\"unknown endpoint\"}";
+        }
+        catch (Exception ex)
+        {
+            return JsonSerializer.Serialize(new Dictionary<string, object?> { ["ok"] = false, ["error"] = ex.Message });
+        }
+    }
+
+    /// <summary>测试后门 /save 实现：不弹对话框，复用界面保存核心（含 STOP→截图→逐通道 CSV→恢复 RUN）。</summary>
+    private async Task<string> TestSaveAsync(string prefix, string directory, bool waveform)
+    {
+        try
+        {
+            string dir = string.IsNullOrWhiteSpace(directory)
+                ? await OnUiAsync(() => string.IsNullOrWhiteSpace(SaveDirBox.Text) ? _settings.SaveDirectory : SaveDirBox.Text.Trim())
+                : ResolveRemoteSaveDirectory(directory, _settings.SaveDirectory);
+            if (string.IsNullOrWhiteSpace(prefix))
+                prefix = await OnUiAsync(BuildPrefix);
+            await OnUiAsync(() => SavePrefixBox.Text = Path.GetFileName(prefix));
+            await SaveToPrefixCoreAsync(prefix, waveform, dir);
+            return JsonSerializer.Serialize(new Dictionary<string, object?>
+            {
+                ["ok"] = true,
+                ["prefix"] = Path.GetFileName(prefix),
+                ["directory"] = dir,
+            });
+        }
+        catch (Exception ex)
+        {
+            return JsonSerializer.Serialize(new Dictionary<string, object?> { ["ok"] = false, ["error"] = ex.Message });
+        }
+    }
+
+    // ---------------- /state ----------------
+
+    private string BuildTestState()
+    {
+        var controls = new Dictionary<string, object?>();
+        CollectTestControls(this, controls);
+        var state = new Dictionary<string, object?>
+        {
+            ["ok"] = true,
+            ["ts"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff"),
+            ["devices"] = new Dictionary<string, object?>
+            {
+                ["scopeConnected"] = _scope?.IsConnected == true,
+                ["scopeInfo"] = SafeText(ScopeInfoText),
+                ["dgOpen"] = _dg?.IsOpen == true,
+                ["dgInfo"] = _dg?.Idn,
+                ["dgResource"] = _dg?.Resource,
+                ["powerConnected"] = _spd?.IsConnected == true,
+                ["powerInfo"] = _spd?.Idn,
+                ["powerHost"] = _spd?.Host,
+                ["espOnline"] = _espOnline,
+            },
+            ["gen"] = new Dictionary<string, object?>
+            {
+                ["activeChannel"] = _genChActive,
+                ["freq"] = GenFreqBox.BaseValue(),
+                ["freqDisplay"] = GenFreqBox.Display,
+                ["vpp"] = GenVppBox.BaseValue(),
+                ["offset"] = GenOffsetBox.BaseValue(),
+                ["phase"] = GenPhaseBox.BaseValue(),
+                ["outputOn"] = _dgOutputOn,
+                ["status"] = SafeText(GenStatusText),
+                ["liveSync"] = GenLiveSyncCheck.IsChecked == true,
+                ["hwCh1"] = _dgLastHw[0]?.ToString(),
+                ["hwCh2"] = _dgLastHw[1]?.ToString(),
+            },
+            ["power"] = new Dictionary<string, object?>
+            {
+                ["v1"] = PowerCard.PowerV1Box.BaseValue(),
+                ["i1"] = PowerCard.PowerI1Box.BaseValue(),
+                ["v2"] = PowerCard.PowerV2Box.BaseValue(),
+                ["i2"] = PowerCard.PowerI2Box.BaseValue(),
+                ["track"] = _powerTrack,
+                ["out1"] = _powerOut[0] == true,
+                ["out2"] = _powerOut[1] == true,
+                ["meas"] = SafeText(PowerCard.PowerMeasText),
+                ["liveSync"] = PowerLiveSyncCheck.IsChecked == true,
+                ["hwLast"] = _powerLastHw?.ToString(),
+            },
+            ["scope"] = new Dictionary<string, object?>
+            {
+                ["triggerStatus"] = SafeText(TriggerStatusText),
+            },
+            ["controls"] = controls,
+        };
+        return JsonSerializer.Serialize(state);
+    }
+
+    private static string SafeText(TextBlock? tb) => tb?.Text ?? "";
+
+    /// <summary>把控件值序列化成简单可读结构（NumberUnitBox 给基准值与显示串，其余给文本/选中项/勾选态）。</summary>
+    private static object? TestControlValue(FrameworkElement fe)
+    {
+        switch (fe)
+        {
+            case NumberUnitBox nb:
+                return new Dictionary<string, object?>
+                {
+                    ["type"] = "NumberUnitBox",
+                    ["value"] = nb.BaseValue(),
+                    ["text"] = nb.Text,
+                    ["unit"] = nb.Unit,
+                    ["display"] = nb.Display,
+                    ["enabled"] = nb.IsEnabled,
+                    ["valid"] = nb.IsValid,
+                };
+            case TextBox tb:
+                return new Dictionary<string, object?> { ["type"] = "TextBox", ["text"] = tb.Text, ["enabled"] = tb.IsEnabled };
+            case TextBlock tbk:
+                return new Dictionary<string, object?> { ["type"] = "TextBlock", ["text"] = tbk.Text };
+            case ComboBox cb:
+                string sel = cb.SelectedItem is ComboBoxItem cbi ? (cbi.Content?.ToString() ?? "") : (cb.SelectedItem?.ToString() ?? cb.Text);
+                return new Dictionary<string, object?>
+                {
+                    ["type"] = "ComboBox",
+                    ["selected"] = sel,
+                    ["index"] = cb.SelectedIndex,
+                    ["enabled"] = cb.IsEnabled,
+                };
+            case ToggleButton toggle:
+                return new Dictionary<string, object?>
+                {
+                    ["type"] = toggle is CheckBox ? "CheckBox" : "ToggleButton",
+                    ["checked"] = toggle.IsChecked == true,
+                    ["enabled"] = toggle.IsEnabled,
+                };
+            case ButtonBase btn:
+                return new Dictionary<string, object?> { ["type"] = btn.GetType().Name, ["enabled"] = btn.IsEnabled };
+            default:
+                return null;
+        }
+    }
+
+    private void CollectTestControls(DependencyObject root, Dictionary<string, object?> acc)
+    {
+        int count = VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is FrameworkElement fe)
+            {
+                string name = fe.Name;
+                if (string.IsNullOrEmpty(name))
+                    name = AutomationProperties.GetAutomationId(fe);
+                if (!string.IsNullOrEmpty(name) && !acc.ContainsKey(name))
+                {
+                    var v = TestControlValue(fe);
+                    if (v != null) acc[name] = v;
+                }
+            }
+            CollectTestControls(child, acc);
+        }
+    }
+
+    // ---------------- /click /set 目标查找与操作 ----------------
+
+    private FrameworkElement? FindTestElement(string target)
+    {
+        FrameworkElement? byAutoName = null;
+        var stack = new Stack<DependencyObject>();
+        stack.Push(this);
+        while (stack.Count > 0)
+        {
+            var cur = stack.Pop();
+            if (cur is FrameworkElement fe)
+            {
+                if (string.Equals(fe.Name, target, StringComparison.Ordinal) ||
+                    string.Equals(AutomationProperties.GetAutomationId(fe), target, StringComparison.Ordinal))
+                    return fe;
+                if (byAutoName == null &&
+                    string.Equals(AutomationProperties.GetName(fe), target, StringComparison.Ordinal))
+                    byAutoName = fe;
+            }
+            int n = VisualTreeHelper.GetChildrenCount(cur);
+            for (int i = 0; i < n; i++) stack.Push(VisualTreeHelper.GetChild(cur, i));
+        }
+        return byAutoName;
+    }
+
+    private string TestClick(string target)
+    {
+        var el = FindTestElement(target);
+        if (el == null)
+            return JsonSerializer.Serialize(new Dictionary<string, object?> { ["ok"] = false, ["error"] = $"找不到控件 {target}" });
+        if (el is UIElement ui && !ui.IsEnabled)
+            return JsonSerializer.Serialize(new Dictionary<string, object?> { ["ok"] = false, ["error"] = $"控件 {target} 当前不可用（IsEnabled=false）" });
+        var peer = UIElementAutomationPeer.CreatePeerForElement(el);
+        if (peer?.GetPattern(PatternInterface.Invoke) is IInvokeProvider inv)
+        {
+            inv.Invoke();
+        }
+        else if (peer?.GetPattern(PatternInterface.Toggle) is IToggleProvider tog)
+        {
+            tog.Toggle();
+        }
+        else if (el is ButtonBase bb)
+        {
+            bb.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        }
+        else
+        {
+            return JsonSerializer.Serialize(new Dictionary<string, object?> { ["ok"] = false, ["error"] = $"控件 {target} 不支持点击（{el.GetType().Name}）" });
+        }
+        return JsonSerializer.Serialize(new Dictionary<string, object?>
+        {
+            ["ok"] = true,
+            ["target"] = target,
+            ["type"] = el.GetType().Name,
+        });
+    }
+
+    private string TestSet(string target, JsonElement value, bool hasValue, string unit)
+    {
+        // [12-16 晚] 每行通道的 ScaleBox/OffsetBox 重名（都在 ChannelRow 模板里，FindTestElement 只能命中最先那个）。
+        // 支持 "CHn.ScaleBox" / "CHn.OffsetBox"（n=1..4）按行定位，供后门单独细调某通道的挡位/偏置
+        // （如把 CH4 的 UO 读数放到 20 mV/div + 0.5 V 偏置，LSB 从 8.67 mV 降到 ~1 mV）。
+        FrameworkElement? el = null;
+        var cm = System.Text.RegularExpressions.Regex.Match(target ?? "",
+            @"^CH([1-4])\.(ScaleBox|OffsetBox)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        if (cm.Success)
+        {
+            int cch = cm.Groups[1].Value[0] - '0';
+            var crow = _chanRows.FirstOrDefault(r => !r.IsMath && r.Index == cch);
+            if (crow != null)
+                el = string.Equals(cm.Groups[2].Value, "ScaleBox", StringComparison.OrdinalIgnoreCase) ? crow.Scale : crow.Offset;
+        }
+        if (el == null) el = FindTestElement(target ?? string.Empty);
+        if (el == null)
+            return JsonSerializer.Serialize(new Dictionary<string, object?> { ["ok"] = false, ["error"] = $"找不到控件 {target}" });
+        if (!hasValue)
+            return JsonSerializer.Serialize(new Dictionary<string, object?> { ["ok"] = false, ["error"] = "缺少 value" });
+
+        switch (el)
+        {
+            case NumberUnitBox nb:
+            {
+                double v;
+                if (value.ValueKind == JsonValueKind.Number) v = value.GetDouble();
+                else if (!double.TryParse(value.ToString(), System.Globalization.NumberStyles.Float,
+                             System.Globalization.CultureInfo.InvariantCulture, out v))
+                    return JsonSerializer.Serialize(new Dictionary<string, object?> { ["ok"] = false, ["error"] = "value 不是数字" });
+                nb.SetBaseValue(v, silent: true, preferredUnit: string.IsNullOrEmpty(unit) ? null : unit);
+                // [12-16] 后门设值也要触发提交钩子：信号源卡「校准联动」只挂在 LostFocus / Enter / UnitChanged 上，
+                // SetBaseValue(silent:true) 不触发 → AI 改 GenFreqBox/GenVppBox 时联动不会按校准表换算 DG 实际值。
+                // 这里补发一次 NumberBox 的 Enter KeyDown，与用户输入后按回车等价。
+                try
+                {
+                    var src = PresentationSource.FromVisual(nb);
+                    if (src != null)
+                    {
+                        nb.NumberBox.RaiseEvent(new System.Windows.Input.KeyEventArgs(
+                            System.Windows.Input.Keyboard.PrimaryDevice, src, 0, System.Windows.Input.Key.Enter)
+                        {
+                            RoutedEvent = UIElement.KeyDownEvent
+                        });
+                    }
+                }
+                catch { /* 提交钩子异常不影响设值本身 */ }
+                return JsonSerializer.Serialize(new Dictionary<string, object?>
+                {
+                    ["ok"] = true,
+                    ["target"] = target,
+                    ["value"] = nb.BaseValue(),
+                    ["display"] = nb.Display,
+                });
+            }
+            case TextBox tb:
+            {
+                tb.Text = value.ValueKind == JsonValueKind.String ? value.GetString() ?? "" : value.ToString();
+                return JsonSerializer.Serialize(new Dictionary<string, object?> { ["ok"] = true, ["target"] = target, ["text"] = tb.Text });
+            }
+            case ComboBox cb:
+            {
+                if (value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var idx))
+                {
+                    cb.SelectedIndex = Math.Clamp(idx, -1, cb.Items.Count - 1);
+                }
+                else
+                {
+                    string want = value.ToString();
+                    bool found = false;
+                    for (int i = 0; i < cb.Items.Count; i++)
+                    {
+                        string text = cb.Items[i] is ComboBoxItem cbi ? (cbi.Content?.ToString() ?? "") : (cb.Items[i]?.ToString() ?? "");
+                        if (string.Equals(text, want, StringComparison.OrdinalIgnoreCase) ||
+                            (int.TryParse(want, out var n) && n == i))
+                        {
+                            cb.SelectedIndex = i;
+                            found = true;
+                            break;
+                        }
+                    }
+                    if (!found)
+                        return JsonSerializer.Serialize(new Dictionary<string, object?> { ["ok"] = false, ["error"] = $"下拉框 {target} 没有选项 {want}" });
+                }
+                string sel = cb.SelectedItem is ComboBoxItem cbi2 ? (cbi2.Content?.ToString() ?? "") : (cb.SelectedItem?.ToString() ?? "");
+                return JsonSerializer.Serialize(new Dictionary<string, object?> { ["ok"] = true, ["target"] = target, ["index"] = cb.SelectedIndex, ["selected"] = sel });
+            }
+            case ToggleButton toggle:
+            {
+                bool on = value.ValueKind == JsonValueKind.True ||
+                          (value.ValueKind != JsonValueKind.False && bool.TryParse(value.ToString(), out var b) && b);
+                if (toggle.IsChecked != on)
+                {
+                    var peer = UIElementAutomationPeer.CreatePeerForElement(toggle);
+                    if (peer?.GetPattern(PatternInterface.Toggle) is IToggleProvider tp) tp.Toggle();
+                    else toggle.IsChecked = on;
+                }
+                return JsonSerializer.Serialize(new Dictionary<string, object?> { ["ok"] = true, ["target"] = target, ["checked"] = toggle.IsChecked == true });
+            }
+            default:
+                return JsonSerializer.Serialize(new Dictionary<string, object?> { ["ok"] = false, ["error"] = $"控件 {target} 不支持设值（{el.GetType().Name}）" });
+        }
+    }
+}

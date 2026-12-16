@@ -5,8 +5,8 @@
                 ToolTipService.ShowOnDisabled="True">
     <!--
         B4-3 卡片拆分：信号发生器 DG4102 卡。
-        纯视图：应用/开启输出/读取/完整功能 四个按钮的 Click 特性已删除，由 MainWindow 构造函数挂接
-        （GenApplyButton / GenOutputButton / GenReadButton / GenOpenFullButton）。
+        纯视图：应用/开启输出/读取/自动校准/完整功能 五个按钮的 Click 特性已删除，由 MainWindow 构造函数挂接
+        （GenApplyButton / GenOutputButton / GenReadButton / GenCalibButton / GenOpenFullButton）。
         频率-相位-Vpp-偏置-高-低 的联动（TextChanged/UnitChanged）同样由 MainWindow 构造函数挂接。
 
         ===== 按语义分组重排（本轮） =====
@@ -173,8 +173,17 @@
                         ToolTip="按当前状态切换 :OUTP1:STAT ON/OFF"/>
                 <Button x:Name="GenReadButton" Content="读取" MinWidth="62" Margin="0,0,8,0"
                         ToolTip="回读 :FUNC? 与当前波形相关参数"/>
+                <!-- 2026-12-15 用户要求：读取 与 完整功能… 之间新增「自动校准」按钮，跳到第二页（自动校准页） -->
+                <Button x:Name="GenCalibButton" Content="自动校准" Style="{StaticResource OutlineAccentButton}"
+                        Margin="0,0,8,0"
+                        ToolTip="打开自动校准页：用示波器 CH1/CH2 的 CSV 波形迭代 DG 实际 Vpp/偏置，使单端转差分后的两臂尽量接近标称"/>
                 <Button x:Name="GenOpenFullButton" Content="完整功能…" Margin="0"
                         ToolTip="打开信号发生器完整功能页（扫描/脉冲串/调制/谐波/直通 SCPI）"/>
+                <!-- 2026-12-15 用户要求：实机手动调信号发生器时软件自动跟上读数（+ 跟随源联动）。
+                     每 1.5 s 随状态轮询回读 CH1/CH2；取消勾选退回「只在点读取/应用时回读」。 -->
+                <CheckBox x:Name="GenLiveSyncCheck" Content="实机同步" IsChecked="True"
+                          Margin="16,0,0,0" VerticalAlignment="Center"
+                          ToolTip="每 1.5 秒自动回读信号发生器 CH1/CH2：在实机面板上手动改频率/幅度/偏置/相位/输出/波形时，软件读数自动跟上；开了「跟随源」时同步更新时基/挡位/ESP 频率并重新下发示波器。取消勾选后只在点「读取」/「应用」时回读"/>
             </StackPanel>
         </StackPanel>
     </GroupBox>

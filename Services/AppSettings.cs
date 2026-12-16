@@ -43,6 +43,29 @@ public sealed class AppSettings
     public int RemotePort { get; set; } = 8765;
 
     /// <summary>
+    /// 信号源实机同步（2026-12-15 用户要求：实机上手动调节信号发生器时软件自动跟上读数）：
+    /// 勾选后状态轮询（1.5 s）同时回读 DG CH1/CH2，实机面板改频率/幅度/偏置/输出/波形时卡片读数自动跟上，
+    /// 开了「跟随源」时同步更新时基/挡位/ESP 频率并（必要时）重新下发示波器。默认开启。
+    /// </summary>
+    public bool DgLiveSync { get; set; } = true;
+
+    /// <summary>
+    /// 电源实机同步（2026-12-16 用户要求：电源状态也实时回读实机状态，和信号发生器一样）：
+    /// 勾选后状态轮询（1.5 s）同时回读电源设定/输出/跟踪模式与六项实测值，面板手动改动时卡片自动跟上。默认开启。
+    /// </summary>
+    public bool PowerLiveSync { get; set; } = true;
+
+    /// <summary>
+    /// 本地测试后门（AI/自动化测试用，2026-12-16 用户要求）：在 127.0.0.1:TestHookPort 上开一个
+    /// 只监听本机回环的 HTTP JSON 接口（GET /state /logs /health，POST /click /set），
+    /// 用于代替 UIA 读界面状态/点按钮/写数值。仅回环、不对外网开放，默认开启。
+    /// </summary>
+    public bool TestHookEnabled { get; set; } = true;
+
+    /// <summary>测试后门端口（仅 127.0.0.1 回环，默认 18765）。</summary>
+    public int TestHookPort { get; set; } = 18765;
+
+    /// <summary>
     /// 手机控制的监听接口：hotspot = Windows 热点网卡（192.168.137.x），loopback = 仅本机 127.0.0.1。
     /// 远程服务默认关闭，不会在启动时自动监听；该字段只保存用户显式启动时选择的接口。
     /// </summary>

@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- 自动校准核心的无界面 CLI（实机运行/离线分析/校准表管理），与主程序/自检共用同一批源码文件。
+       用法见 Program.cs 顶部注释与 help 输出。
+       只 include 与校准有关、且不依赖 WPF 的源码（ScopeClient/DgController/JsonFileStore/StorageJson/Analysis）。 -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <AssemblyName>CalibrationCli</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="..\..\Analysis\WaveCsv.cs" Link="Analysis\WaveCsv.cs" />
+    <Compile Include="..\..\Analysis\CalibrationAnalysis.cs" Link="Analysis\CalibrationAnalysis.cs" />
+    <Compile Include="..\..\Analysis\CalibrationPlanner.cs" Link="Analysis\CalibrationPlanner.cs" />
+    <Compile Include="..\..\Analysis\WaveCsvWriter.cs" Link="Analysis\WaveCsvWriter.cs" />
+    <Compile Include="..\..\Services\JsonFileStore.cs" Link="Services\JsonFileStore.cs" />
+    <Compile Include="..\..\Services\StorageJson.cs" Link="Services\StorageJson.cs" />
+    <Compile Include="..\..\Services\CalibrationStore.cs" Link="Services\CalibrationStore.cs" />
+    <Compile Include="..\..\Services\CalibrationAdapter.cs" Link="Services\CalibrationAdapter.cs" />
+    <Compile Include="..\..\Services\DgCommandBuilder.cs" Link="Services\DgCommandBuilder.cs" />
+    <Compile Include="..\..\Services\DgController.cs" Link="Services\DgController.cs" />
+    <Compile Include="..\..\Services\ScopeClient.cs" Link="Services\ScopeClient.cs" />
+    <Compile Include="..\..\Services\CalibrationRunner.cs" Link="Services\CalibrationRunner.cs" />
+    <Compile Include="..\..\Services\ScopeRanging.cs" Link="Services\ScopeRanging.cs" />
+  </ItemGroup>
+
+</Project>

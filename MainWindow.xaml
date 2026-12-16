@@ -25,6 +25,7 @@
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="56"/>
+            <RowDefinition Height="40"/>
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
@@ -104,6 +105,31 @@
             </Grid>
         </Border>
 
+        <!-- ===================== 页签栏（可翻页：主工作台 / 自动校准） =====================
+             2026-12-15 用户要求：整个界面做成可翻页的第二页「自动校准」。
+             独立 40px 细条承载页签（不挤占顶栏 chip/按钮，1280 最小宽度下不溢出）；
+             首页只在信号源卡「读取」「完整功能…」之间加「自动校准」按钮跳到本页。 -->
+        <Border Grid.Row="1" Background="{StaticResource SurfaceCard}"
+                BorderBrush="{StaticResource BorderSubtle}" BorderThickness="0,0,0,1">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="20,0">
+                <ToggleButton x:Name="PageWorkbenchToggle" Content="主工作台" IsChecked="True"
+                              Style="{StaticResource PegboardToggleStyle}"
+                              MinWidth="92" Height="30" Margin="0,0,6,0"
+                              AutomationProperties.Name="主工作台页签"
+                              Checked="PageToggle_Checked" Unchecked="PageToggle_Unchecked"
+                              ToolTip="主工作台：示波器/信号源/电源等卡片工作区"/>
+                <ToggleButton x:Name="PageCalibToggle" Content="自动校准" IsChecked="False"
+                              Style="{StaticResource PegboardToggleStyle}"
+                              MinWidth="92" Height="30" Margin="0,0,12,0"
+                              AutomationProperties.Name="自动校准页签"
+                              Checked="PageToggle_Checked" Unchecked="PageToggle_Unchecked"
+                              ToolTip="自动校准页：示波器 CH1/CH2 CSV 闭环迭代 DG 实际 Vpp/偏置，含校准表与联动开关"/>
+                <TextBlock x:Name="PageHintText" Style="{StaticResource Meta}" VerticalAlignment="Center"
+                           Text="当前页：主工作台（信号源卡「自动校准」或本页签可切到自动校准）"
+                           AutomationProperties.Name="当前页提示" TextTrimming="CharacterEllipsis" MaxWidth="720"/>
+            </StackPanel>
+        </Border>
+
         <!-- ===================== Page ===================== -->
         <!--
             B3：横向滚动改 Auto（窄窗不再直接裁掉），页边距 3U=24 挪到 ScrollViewer.Padding——
@@ -113,7 +139,8 @@
             = 网格边距 4 + 右 Padding 8 + 滚动条 ~13 ≈ 25 DIP，与左侧 24 基本对称。
             旧口径右侧 = 24(Padding) + 24(网格边距) + 滚动条 ≈ 61，就是红框里那条空白。
         -->
-        <ScrollViewer x:Name="MainScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto"
+        <Grid Grid.Row="2">
+        <ScrollViewer x:Name="MainScroll" VerticalScrollBarVisibility="Auto"
                       HorizontalScrollBarVisibility="Auto"
                       Padding="24,24,8,24"
                       SizeChanged="MainScroll_SizeChanged"
@@ -224,6 +251,14 @@
             </Grid>
         </ScrollViewer>
 
+        <!-- 第二页：自动校准（默认折叠；顶栏页签或首页信号源卡「自动校准」按钮切到本页） -->
+        <ScrollViewer x:Name="CalibScroll" Visibility="Collapsed"
+                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                      Padding="24,24,8,24" VerticalContentAlignment="Top"
+                      AutomationProperties.Name="自动校准页">
+            <ctrl:AutoCalibrationPage x:Name="AutoCalibPage" HorizontalAlignment="Left"/>
+        </ScrollViewer>
+        </Grid>
 
     </Grid>
 </Window>

@@ -209,7 +209,7 @@
                         </Grid.ColumnDefinitions>
                         <TextBlock Text="频率" Style="{StaticResource Label}"/>
                         <ctrl:NumberUnitBox x:Name="EspFreqBox" Grid.Column="1" Margin="4,0,10,0"
-                                            Units="Hz,kHz" BaseUnit="Hz" Unit="Hz" Text="10"/>
+                                            Units="Hz,kHz,MHz" BaseUnit="Hz" Unit="Hz" Text="10"/>
 
                         <TextBlock Grid.Column="2" Text="周期数" Style="{StaticResource Label}"/>
                         <TextBox x:Name="EspCycleBox" Grid.Column="3" Text="1"

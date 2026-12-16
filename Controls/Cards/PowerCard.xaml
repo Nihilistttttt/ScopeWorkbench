@@ -127,6 +127,11 @@
                 <Button x:Name="PowerReadButton" Content="读取" MinWidth="62"
                         ToolTip="回读 CH1/CH2 设定电压与电流，填回输入框"
                         AutomationProperties.Name="读取电源设定"/>
+                <!-- 2026-12-16 用户要求：电源状态实时回读实机状态（和信号发生器「实机同步」一样）。
+                     每 1.5 s 随状态轮询回读设定/输出/模式并刷新实测值；取消勾选退回只在点读取/刷新/应用时回读。 -->
+                <CheckBox x:Name="PowerLiveSyncCheck" Content="实机同步" IsChecked="True"
+                          Margin="14,0,0,0" VerticalAlignment="Center"
+                          ToolTip="每 1.5 秒自动回读电源：在面板上手动改电压/电流/输出/模式时软件读数自动跟上，并实时刷新实测电压/电流/功率；取消勾选后只在点「读取」/「刷新」/「应用」时回读"/>
             </StackPanel>
 
             <!-- 行 5：实测回读（MEAS:VOLT/CURR/POWEr?）。刷新时同时回读 SYST:STAT?
