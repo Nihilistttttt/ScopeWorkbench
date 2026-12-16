@@ -106,6 +106,8 @@ public partial class MainWindow : Window
         public double? Duty = 50, PulseWidth = 0.0005, Symmetry = 50, Lead = 1e-9;
         public bool OutputOn;
         public double LastAppliedFreq = double.NaN;   // ESP 跟随源的频率基线（按通道记）
+        public double LastAppliedVpp = double.NaN;    // 方案A 参数变化判定基线（幅度/偏置）
+        public double LastAppliedOffset = double.NaN;
         public string StatusText = "未连接";           // 卡头 chip 文本
 
         // ---- 自动校准联动状态（按通道独立记忆，切通道保留）----
@@ -397,6 +399,7 @@ public partial class MainWindow : Window
         AutoCalibPage.StopRequested += StopAutoCalibration;
         AutoCalibPage.LinkChanged += CalLinkChanged;
         AutoCalibPage.AttachTable(_calTable, _calTablePath);
+        InitAutoTest();
         HookCalLinkCommit(GenVppBox, CalOnVppCommitted);
         HookCalLinkCommit(GenOffsetBox, CalOnOffsetCommitted);
         HookCalLinkCommit(GenFreqBox, CalOnFreqCommitted);
@@ -1066,9 +1069,46 @@ public partial class MainWindow : Window
         // 四件事并行，各自失败不影响其它（电源 2026-12-14 起纳入自动连接）。
         var scopeTask = AutoConnectScopeAsync();
         var dgTask = AutoConnectDgAsync();
+        // 热点未开 → 先拉起用户 Misc 里的热点脚本（不阻塞等待 ps1 联网），再扫描 ESP
+        await EnsureHotspotAsync();
         var espTask = AutoScanEspAsync();
         var powerTask = AutoConnectPowerAsync();
         await Task.WhenAll(scopeTask, dgTask, espTask, powerTask);
+    }
+
+    /// <summary>自动连接时的热点守卫（2026-12-16）：已有 192.168.137.x 热点网卡直接过；
+    /// 否则启动 D:\Libraries\Misc\热点启动\startCheckMobileHotspot.vbs，最多等 20 s 看热点网卡出现
+    /// （ps1 会先等系统联网，离线时等不到只记日志，不阻塞连接流程）。</summary>
+    private async Task EnsureHotspotAsync()
+    {
+        try
+        {
+            if (HotspotLauncher.HotspotPresent)
+            {
+                Log("热点：已检测到 192.168.137.x 网段，无需开启");
+                return;
+            }
+            if (!HotspotLauncher.TryLaunch(Log))
+            {
+                Log("热点：未能启动热点启动脚本（ESP 扫描可能找不到 192.168.137.x 网段）");
+                return;
+            }
+            Log("热点：等待电脑热点网卡出现（最多 20 s；离线时脚本会先等联网）…");
+            for (int i = 0; i < 20; i++)
+            {
+                await Task.Delay(1000);
+                if (HotspotLauncher.HotspotPresent)
+                {
+                    Log("热点：已开启（检测到 192.168.137.x）");
+                    return;
+                }
+            }
+            Log("热点：20 s 内未检测到 192.168.137.x（脚本仍在后台等待联网；继续扫描现有连接）");
+        }
+        catch (Exception ex)
+        {
+            Log("热点检查异常（不影响其它设备）: " + ex.Message);
+        }
     }
 
     /// <summary>心跳/探活异常摘要：超时统一写“超时”，AggregateException 取内层消息。</summary>
@@ -4418,10 +4458,13 @@ public partial class MainWindow : Window
         var shape = GenShapeKey();
         IReadOnlyList<string> cmds;
         double appliedFreq;
+        double appliedVpp, appliedOffset;
         try
         {
             var (freq, phase, vpp, offset, high, low, duty, width, sym, lead) = CollectGenInputs(shape);
             appliedFreq = freq;
+            appliedVpp = vpp;
+            appliedOffset = offset;
             cmds = DgCommandBuilder.BuildApplyCommands(
                 shape, freq, phase, vpp, offset, high, low, duty, width, sym, lead, ch);
         }
@@ -4435,48 +4478,99 @@ public partial class MainWindow : Window
 
         try
         {
-            // ESP 跟随源增强：勾选后每次应用，若频率相对上次成功应用发生了变化
-            //（首次无基线也算），先触发 1 ms 复位脉冲（P 1000 1：翻转-保持-翻回，结束后自动恢复常态），
-            // 并在复位状态下立即并发写 DG——新频率要在复位窗口内就位，
-            // 模拟实际"换频率前先复位"的操作时序（复位开始 → 写频 → 1 ms 后恢复）。
-            // 2026-12-15 双通道：复位捕获的物理连线是 DG CH1 → 示波器触发源，跟随源只对 CH1 生效，
-            // 在 CH2 上应用参数不触发复位脉冲（否则复位的是 CH1 的时序而改的是 CH2 的频率，语义错位）。
-            string? espFireError = null;
+            // 方案A（2026-12-16 用户确认，只做方案A）：ESP 跟随源顺序事务，替代原来的「并发 Fire 1ms 脉冲 + 不等回执」。
+            // 顺序：S 握手（确认在线）→ 1（GPIO0 HIGH 保持复位，等回执）→ 写 DG 命令序列 → 回读 :SOUR1:FREQ?
+            // 确认新频率已在复位窗口内就位 → 2（GPIO0 LOW 释放复位，等回执）。任何一步无回执/不一致：若已保持复位
+            // 先在 finally 里释放，再报失败（不更新基线，下次重试仍走复位事务）；失败不弹框，只进日志 + chip。
+            // 触发条件：CH1（复位捕获的物理连线 DG CH1 → 示波器触发源，跟随源只对 CH1 生效）、
+            // 勾选「ESP 跟随源」、且频率/幅度/偏置相对上次成功应用有变化（首次无基线也算）。
+            // 固件 ESP.ino 无专门 RESET 命令，但 '1'/'2' 带回执（"GPIO0 -> HIGH/LOW"）、'S' 回 "GPIO0 STATE HIGH/LOW"。
             double prevFreq = st.LastAppliedFreq;
-            Task? espFire = null;
-            if (ch == 1 && EspFollowFreqCheck?.IsChecked == true && appliedFreq != prevFreq)
-            {
-                const string resetCmd = "P 1000 1";   // 1 kHz × 1 周期 = 1 ms
-                var esp = new EspClient(EspIpBox.Text.Trim());
-                // 触发即走（Fire 只写不读）：固件收到即进入复位状态；异常暂存，DG 写完后统一报
-                espFire = Task.Run(() =>
-                {
-                    try { esp.Fire(resetCmd); }
-                    catch (Exception ex) { espFireError = ex.Message; }
-                });
-            }
-
+            double prevVpp = st.LastAppliedVpp;
+            double prevOffset = st.LastAppliedOffset;
+            bool espOn = ch == 1 && EspFollowFreqCheck?.IsChecked == true;
+            bool needReset = espOn && (!NearlyEqual(appliedFreq, prevFreq, 1e-9) ||
+                                       !NearlyEqual(appliedVpp, prevVpp, 1e-9) ||
+                                       !NearlyEqual(appliedOffset, prevOffset, 1e-9));
             var dg = RequireDg();
-            await Task.Run(() =>
+            if (needReset)
             {
-                // P1-4：整组命令走会话级序列事务（同一把会话锁内依次写出，不被其它调用者插入）；
-                // 中途失败就抛出、后面的不再发（避免只写了一半的幅度/偏置）。
-                dg.WriteSequence(cmds);
-            });
-            st.LastAppliedFreq = appliedFreq;
-
-            if (espFire != null)
-            {
-                await espFire;   // 异常已在任务内捕获，这里只是等它落地
-                if (espFireError != null)
-                    Log($"跟随源：复位脉冲发送失败（{espFireError}），新频率 {appliedFreq:G6} Hz 已写入 DG CH{ch}");
-                else
+                string espIp = EspIpBox.Text.Trim();
+                string? txError = null;
+                bool ok = await Task.Run(() =>
                 {
-                    MarkEspOnline(EspIpBox.Text.Trim());
-                    Log($"跟随源：频率 {prevFreq:G6} → {appliedFreq:G6} Hz，已先触发 1 ms 复位脉冲（P 1000 1），" +
-                        $"复位状态下写入 DG CH{ch}，脉冲结束自动恢复常态");
+                    var esp = new EspClient(espIp);
+                    bool asserted = false;
+                    try
+                    {
+                        // 1) 握手：S → "GPIO0 STATE HIGH/LOW"
+                        string state = esp.Query("S", 400);
+                        if (!state.Contains("GPIO0 STATE", StringComparison.OrdinalIgnoreCase))
+                        {
+                            txError = $"S 握手无有效回执（{state}）";
+                            return false;
+                        }
+                        // 2) 保持复位：1 → "GPIO0 -> HIGH"
+                        string ack1 = esp.Query("1", 500);
+                        if (!ack1.Contains("GPIO0 -> HIGH", StringComparison.OrdinalIgnoreCase))
+                        {
+                            txError = $"保持复位无回执（{ack1}）";
+                            return false;
+                        }
+                        asserted = true;
+                        // 3) 复位保持期间写 DG 整组命令（会话级序列事务，P1-4）
+                        dg.WriteSequence(cmds);
+                        // 4) 回读频率确认新频率已就位
+                        string fq = dg.Query($":SOUR{ch}:FREQ?").Trim().Trim('"');
+                        if (!double.TryParse(fq, NumberStyles.Float, CultureInfo.InvariantCulture, out double rb) ||
+                            Math.Abs(rb - appliedFreq) > Math.Max(0.05, appliedFreq * 2e-3))
+                        {
+                            txError = $"DG 回读频率 {fq} 与目标 {appliedFreq:G9} Hz 不一致";
+                            return false;
+                        }
+                        // 5) 释放复位：2 → "GPIO0 -> LOW"
+                        string ack2 = esp.Query("2", 500);
+                        if (!ack2.Contains("GPIO0 -> LOW", StringComparison.OrdinalIgnoreCase))
+                        {
+                            txError = $"释放复位无回执（{ack2}），ESP 可能仍保持复位";
+                            return false;   // asserted 仍为 true，finally 再补发一次 2
+                        }
+                        asserted = false;
+                        return true;
+                    }
+                    catch (Exception ex)
+                    {
+                        txError = ex.Message;
+                        return false;
+                    }
+                    finally
+                    {
+                        if (asserted)
+                        {
+                            try { esp.Query("2", 500); }
+                            catch (Exception ex2) { Log($"[跟随源] 补发释放复位失败：{ex2.Message}"); }
+                        }
+                    }
+                });
+                if (!ok)
+                {
+                    Log($"[跟随源] 方案A 顺序事务失败：{txError}（目标 CH{ch} {appliedFreq:G6} Hz / {appliedVpp:G6} Vpp / 偏置 {appliedOffset:G6} V）");
+                    SetGenFailText(genIndex, "失败: ESP " + (txError ?? "无回执"));
+                    return false;
                 }
+                MarkEspOnline(espIp);
+                Log($"[跟随源] 顺序事务完成：S 握手 → 1 保持复位 → 写 DG CH{ch} → 回读 {appliedFreq:G6} Hz 一致 → 2 释放复位" +
+                    $"（频率 {prevFreq:G6}→{appliedFreq:G6} Hz，幅度 {appliedVpp:G6} Vpp，偏置 {appliedOffset:G6} V）");
             }
+            else
+            {
+                await Task.Run(() => dg.WriteSequence(cmds));
+                if (espOn)
+                    Log($"跟随源：参数相对上次未变化（{appliedFreq:G6} Hz / {appliedVpp:G6} Vpp / {appliedOffset:G6} V），本次不重复复位");
+            }
+            st.LastAppliedFreq = appliedFreq;
+            st.LastAppliedVpp = appliedVpp;
+            st.LastAppliedOffset = appliedOffset;
             await ReadDgWaveCoreAsync(genIndex);
             Log($"信号源 CH{ch} 已应用（{shape}）：{string.Join(" | ", cmds)}");
             await ApplyFollowAsync();
@@ -4720,7 +4814,8 @@ public partial class MainWindow : Window
     private void PageToggle_Checked(object sender, RoutedEventArgs e)
     {
         if (_pageSyncing) return;
-        _currentPage = ReferenceEquals(sender, PageCalibToggle) ? 1 : 0;
+        _currentPage = ReferenceEquals(sender, PageCalibToggle) ? 1
+            : ReferenceEquals(sender, PageTestToggle) ? 2 : 0;
         SyncPageUi();
         if (_currentPage == 0) SyncPageWidth();
     }
@@ -4739,7 +4834,7 @@ public partial class MainWindow : Window
 
     private void SwitchPage(int page)
     {
-        _currentPage = page == 1 ? 1 : 0;
+        _currentPage = page == 1 ? 1 : page == 2 ? 2 : 0;
         SyncPageUi();
         if (_currentPage == 0) SyncPageWidth();
     }
@@ -4747,19 +4842,25 @@ public partial class MainWindow : Window
     private void SyncPageUi()
     {
         bool calib = _currentPage == 1;
+        bool test = _currentPage == 2;
         _pageSyncing = true;
         try
         {
-            if (PageWorkbenchToggle != null) PageWorkbenchToggle.IsChecked = !calib;
+            if (PageWorkbenchToggle != null) PageWorkbenchToggle.IsChecked = !calib && !test;
             if (PageCalibToggle != null) PageCalibToggle.IsChecked = calib;
+            if (PageTestToggle != null) PageTestToggle.IsChecked = test;
         }
         finally { _pageSyncing = false; }
-        if (MainScroll != null) MainScroll.Visibility = calib ? Visibility.Collapsed : Visibility.Visible;
+        if (MainScroll != null) MainScroll.Visibility = calib || test ? Visibility.Collapsed : Visibility.Visible;
         if (CalibScroll != null) CalibScroll.Visibility = calib ? Visibility.Visible : Visibility.Collapsed;
+        if (TestScroll != null) TestScroll.Visibility = test ? Visibility.Visible : Visibility.Collapsed;
+        if (test) RefreshAutoTestCalibInfo();
         if (PageHintText != null)
-            PageHintText.Text = calib
-                ? "当前页：自动校准（左侧设参数 → 开始校准；下方逐频点结果与校准表可编辑/删除/导入导出）"
-                : "当前页：主工作台（信号源卡「自动校准」或本页页签可切到自动校准）";
+            PageHintText.Text = test
+                ? "当前页：自动测试（峰值检测板逐点扫频/扫幅；开始前查自校准覆盖，测完导出 xlsx + 误差曲线）"
+                : calib
+                    ? "当前页：自动校准（左侧设参数 → 开始校准；下方逐频点结果与校准表可编辑/删除/导入导出）"
+                    : "当前页：主工作台（页签可切到自动校准/自动测试）";
     }
 
     /// <summary>提交钩子：LostFocus 离开控件 / Enter / 切单位后触发（编辑中间态不查表，避免逐键换值）。</summary>
@@ -5067,9 +5168,15 @@ public partial class MainWindow : Window
         {
             var scope = _scope!;
             var dg = _dg!;
+            bool espFollowOn = EspFollowFreqCheck?.IsChecked == true;
+            string espIpForCal = EspIpBox?.Text.Trim() ?? "";
             var results = await Task.Run(() =>
             {
                 var runner = new CalibrationRunner(scope, dg);
+                // 方案A：自动校准每次改 DG 参数也走顺序事务（握手 S → 1 保持复位 → 写 DG+开输出 → 回读 → 2 释放复位）
+                if (espFollowOn)
+                    runner.DgApplyTransaction = (int c, double f, double v, double o, Action apply, out string? err) =>
+                        EspResetTransaction(espIpForCal, c, f, v, o, apply, out err);
                 return runner.Run(ch, nominal, freqs, options,
                     seedLookup: f => seeds.TryGetValue(f, out var v) ? v : null,
                     ct: ct,
@@ -5157,6 +5264,8 @@ public partial class MainWindow : Window
             // 校准结束：runner 已把示波器挡位等原设置恢复、CH1/CH2 偏置归 0 —— 回读一次通道表让界面跟上
             try { await ReadChannelsCoreAsync(); } catch (Exception ex) { Log("[校准] 校准后同步示波器通道界面失败：" + ex.Message); }
             _deviceOpGate.Release();
+            // 校准表可能已更新：刷新自动测试页的自校准预检提示
+            RefreshAutoTestCalibInfo();
         }
     }
 

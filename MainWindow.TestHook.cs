@@ -195,6 +195,11 @@ public partial class MainWindow
                 return await Dispatcher.InvokeAsync(() => TestSet(target, valueCopy, hasValue, unit));
             }
 
+            // 自动测试（第三页）：GET /autotest → 状态/结果/校准预检；POST {"action":"start|stop|export|calibrate","missingCalib":"stop|continue"}
+            // 实现见 MainWindow.AutoTest.cs：start 后立即返回，进度与结果用 GET /autotest 轮询（或看 run.log / 自动测试页）。
+            if (path == "/autotest")
+                return await HandleAutoTestHookAsync(method, bodyText);
+
             // AI 测试用保存接口（2026-12-16 用户要求：软件自身要给 AI 留好可用接口，
             // 不要绕「手机服务」远程 API，也不要弹 SaveFileDialog）。与界面「保存」同一条
             // SaveToPrefixCoreAsync 路径：截图 BMP + 波形 CSV + 元数据 JSON 原子落盘。
@@ -328,6 +333,16 @@ public partial class MainWindow
             ["scope"] = new Dictionary<string, object?>
             {
                 ["triggerStatus"] = SafeText(TriggerStatusText),
+            },
+            ["autotest"] = new Dictionary<string, object?>
+            {
+                ["running"] = _autoTestRunning,
+                ["status"] = _autoTestStatus,
+                ["dir"] = _autoTestDir,
+                ["pointsDone"] = _autoTestPoints.Count,
+                ["pointsValid"] = _autoTestPoints.Count(p => p.Frames > 0),
+                ["exportXlsx"] = _autoTestExportXlsx,
+                ["exportPng"] = _autoTestExportPng,
             },
             ["controls"] = controls,
         };

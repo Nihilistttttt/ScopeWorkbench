@@ -262,6 +262,26 @@ public partial class AutoCalibrationPage : UserControl
 
     // ---------------- 状态 / 运行 ----------------
 
+    /// <summary>
+    /// 供自动测试页「缺失信号源自校准记录」跳转用：把 DG 通道=CH1、本电路差分模式、标称幅度与
+    /// 缺失频点列表填进校准参数（不自动开始校准，仍由用户点「开始校准」）。
+    /// </summary>
+    public void PrepareForCalibration(double nominalVpp, IEnumerable<double> frequenciesHz)
+    {
+        _loading = true;
+        try
+        {
+            CalChanBox.SelectedIndex = 0;
+            CalNominalBox.SetBaseValue(nominalVpp, silent: true, preferredUnit: "V");
+            SetArmControls(CalibrationAdapter.CircuitPerArmRatio, CalibrationMode.Differential, 1);
+            CalFreqsBox.Text = string.Join(", ", frequenciesHz.Select(f => CalibrationRunner.FreqLabel(f)));
+        }
+        finally { _loading = false; }
+        PersistUiQuietly();
+        SetStatus(string.Create(CultureInfo.InvariantCulture,
+            $"已按自动测试缺失点填入：CH1 标称差分 {nominalVpp:G6} Vpp（每臂 0.5），请点「开始校准」完成信号源自校准"));
+    }
+
     public void SetStatus(string text)
     {
         CalStatusText.Text = text;

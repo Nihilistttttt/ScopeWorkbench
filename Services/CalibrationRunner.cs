@@ -5,6 +5,10 @@ using ScopeWorkbench.Analysis;
 
 namespace ScopeWorkbench.Services;
 
+/// <summary>方案A 顺序事务委托：先保持复位 → apply() 写 DG → 回读 → 释放复位；失败返回 false + error。</summary>
+public delegate bool DgApplyTransactionHandler(int channel, double frequencyHz, double vpp, double offset,
+    Action apply, out string? error);
+
 /// <summary>一次自动校准运行的参数。</summary>
 public sealed class CalibrationRunOptions
 {
@@ -416,14 +420,31 @@ public sealed class CalibrationRunner
 
     // ---------------- DG ----------------
 
+    /// <summary>
+    /// 方案A（ESP 跟随源顺序事务）钩子：由界面注入，自动校准每次改 DG 参数都经过它。
+    /// 参数 (channel, frequencyHz, vpp, offset, apply, out error)：钩子内部完成「握手 → 保持复位 → 调 apply() 写 DG + 开输出
+    /// → 回读校验 → 释放复位」，任一步无回执/失败返回 false 并在 error 写原因；null = 不经 ESP，直接 apply()。
+    /// </summary>
+    public DgApplyTransactionHandler? DgApplyTransaction { get; set; }
+
     private void ApplyDg(int channel, double frequencyHz, double vpp, double offset)
     {
         var cmds = DgCommandBuilder.BuildApplyCommands(
             DgCommandBuilder.ShapeSin, frequencyHz, 0, vpp, offset,
             offset + vpp / 2.0, offset - vpp / 2.0,
             null, null, null, null, channel);
-        _dg.WriteSequence(cmds);
-        _dg.SetOutput(true, channel);
+        void Apply()
+        {
+            _dg.WriteSequence(cmds);
+            _dg.SetOutput(true, channel);
+        }
+        if (DgApplyTransaction != null)
+        {
+            if (!DgApplyTransaction(channel, frequencyHz, vpp, offset, Apply, out string? error))
+                throw new InvalidOperationException("DG 应用（ESP 复位顺序事务）失败：" + (error ?? "无回执"));
+            return;
+        }
+        Apply();
     }
 
     // ---------------- 单次测量 ----------------

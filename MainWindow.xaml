@@ -120,12 +120,18 @@
                               ToolTip="主工作台：示波器/信号源/电源等卡片工作区"/>
                 <ToggleButton x:Name="PageCalibToggle" Content="自动校准" IsChecked="False"
                               Style="{StaticResource PegboardToggleStyle}"
-                              MinWidth="92" Height="30" Margin="0,0,12,0"
+                              MinWidth="92" Height="30" Margin="0,0,6,0"
                               AutomationProperties.Name="自动校准页签"
                               Checked="PageToggle_Checked" Unchecked="PageToggle_Unchecked"
                               ToolTip="自动校准页：示波器 CH1/CH2 CSV 闭环迭代 DG 实际 Vpp/偏置，含校准表与联动开关"/>
+                <ToggleButton x:Name="PageTestToggle" Content="自动测试" IsChecked="False"
+                              Style="{StaticResource PegboardToggleStyle}"
+                              MinWidth="92" Height="30" Margin="0,0,12,0"
+                              AutomationProperties.Name="自动测试页签"
+                              Checked="PageToggle_Checked" Unchecked="PageToggle_Unchecked"
+                              ToolTip="自动测试页：峰值检测板逐点扫频/扫幅、ESP 守卫、误差计算与 xlsx/曲线导出"/>
                 <TextBlock x:Name="PageHintText" Style="{StaticResource Meta}" VerticalAlignment="Center"
-                           Text="当前页：主工作台（信号源卡「自动校准」或本页签可切到自动校准）"
+                           Text="当前页：主工作台（信号源卡「自动校准」或本页签可切到自动校准/自动测试）"
                            AutomationProperties.Name="当前页提示" TextTrimming="CharacterEllipsis" MaxWidth="720"/>
             </StackPanel>
         </Border>
@@ -257,6 +263,14 @@
                       Padding="24,24,8,24" VerticalContentAlignment="Top"
                       AutomationProperties.Name="自动校准页">
             <ctrl:AutoCalibrationPage x:Name="AutoCalibPage" HorizontalAlignment="Left"/>
+        </ScrollViewer>
+
+        <!-- 第三页：自动测试（默认折叠；顶栏「自动测试」页签切到本页；只服务峰值检测板） -->
+        <ScrollViewer x:Name="TestScroll" Visibility="Collapsed"
+                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                      Padding="24,24,8,24" VerticalContentAlignment="Top"
+                      AutomationProperties.Name="自动测试页">
+            <ctrl:AutoTestPage x:Name="AutoTestPage" HorizontalAlignment="Left"/>
         </ScrollViewer>
         </Grid>
 

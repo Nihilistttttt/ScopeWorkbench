@@ -18,7 +18,13 @@
 ## 2. 项目与硬件现场（2026-12-16 实测事实）
 
 - 项目：`D:\Libraries\Projects\ScopeWorkbench`（.NET 8 WPF，`bin\Debug\net8.0-windows\ScopeWorkbench.exe`）。
-- 仪器：示波器 RIGOL MSO5354（169.254.164.194:5555）、信号源 DG4102（USB VISA）、电源 SPD3303X-E（VXI-11，串联 15 V/0.2 A 给峰值检测板 ±15 V，保持 ON）、ESP8266（192.168.137.13:8080，换频复位 1 ms `P 1000 1`）。
+- 仪器：示波器 RIGOL MSO5354（169.254.164.194:5555）、信号源 DG4102（LAN 169.254.102.87:5555 / USB VISA）、电源 SPD3303X-E（VXI-11，169.254.102.100；串联 15 V/0.2 A 给峰值检测板 ±15 V）、ESP8266（192.168.137.13:8080，换频复位；方案A 见 §6）。
+- **仪器地址/端口/源码（用户 12-16 要求必须记录在此，别再问）**：
+  - 示波器 RIGOL MSO5354：`169.254.164.194:5555`（TCP raw SCPI）；数据手册 `docs/datasheets/MSO5000_ProgrammingGuide.md`、`MSO5000_UserGuide.md`。
+  - 信号源 RIGOL DG4102：LAN `169.254.102.87:5555`（资源 `TCPIP::169.254.102.87::5555::SOCKET`）/ USB `USB0::0x1AB1::0x0641::DG4E184350235::INSTR`；峰值检测板用 CH1。
+  - 电源 SIGLENT SPD3303X-E：`169.254.102.100`（VXI-11）；CH1/CH2 串联 15 V/0.2 A（CH2 设 15 V）。
+  - ESP8266：`192.168.137.13:8080`（TCP，STA 静态 IP，连电脑热点 SSID `test` / `234567890`；AP 模式 `ESP8266_CTRL`）。**固件源码：`D:\Libraries\Projects\AndroidStudioProjects\Peak_Detect\ESP\ESP.ino`**。命令协议：`1` → GPIO0 HIGH（回 `GPIO0 -> HIGH`）、`2` → GPIO0 LOW（回 `GPIO0 -> LOW`）、`S` → 回 `GPIO0 STATE HIGH/LOW`、`P <freqHz> <cycles>` → 先回 `GPIO0 PULSE BEGIN …` 再阻塞发脉冲、结束回 `GPIO0 PULSE DONE …`、`MODE ?`/`MODE AP`、`WIFI <ssid> <pass>`、`WIFI CLEAR`。GPIO0 = D3（启动脚，上电不能被外部拉低）；**固件没有专门 RESET 命令，但 `1`/`2` 带回执 → 方案A 顺序事务（保持复位→写 DG→回读→释放复位）不改固件即可实现**。
+  - 热点启动脚本：`D:\Libraries\Misc\热点启动\`（`startCheckMobileHotspot.vbs` 隐藏跑 `checkMobileHotspot.ps1`，脚本先等联网再开热点）；软件 `Services/HotspotLauncher.cs` 只启动该 vbs，自动连接时若无 192.168.137.x 则启动并轮询 ≤20 s。
 - 峰值检测板测试接线：CH1=XI_P，CH2=XI_N，CH3=XI_SE，CH4=UO；DG CH1 → 单端转差分转接板 → XI_P/XI_N；误差 = UO 直流 − XI_SE 实际峰值（≈0.5 V）；当前 C10 = 100 pF。
 - 方案「方案1」默认：CH1–4 0.17 V/div、偏置 0、BW 20M、DC、1X；MATH1 = CH1−CH2；时基 0.5 s/div；**高分辨率 / 25M**；DG CH1 1 Vpp 0° 输出 ON。注意方案里 CH4 触发 0.3658 V 在 UO≈0.49 V 上永远不过阈 → 实测扫频时把触发改为 **CH3 正沿 0 V**（软件界面设置即可，不改方案文件；若改方案预设先问用户）。
 
@@ -77,3 +83,36 @@
 2. `docs/HANDOVER.md`：新坑加进 §4 表格；新功能加进 §9；新脚本/路径加进对应节。
 3. Obsidian：先改主题笔记（02 仪器/04 数据/05 测试/08 源码索引），再改 00 总览 / 09 行动清单；保留 YAML frontmatter 与 wikilink。
 4. 本文件 §4 若出现新「别再踩」结论，补一行。
+
+
+## 6. 12-16 晚续：换线对照实验 / 方案A / 自动测试页 / 存储口径
+
+### 6.1 换线对照实验（`tools/swap_check.py` + `swap_check.bat`）
+- 用户交换 CH1↔CH2、CH3↔CH4 后只需双击 `tools\swap_check.bat`（默认 `--wiring swapped`；换回标准后在命令行加 `--wiring standard`）。脚本用后门 127.0.0.1:18765：触发源切到会过零的通道（对调 CH2、标准 CH3，0 V）→每频点 `/set GenFreqBox`→等 `[校准] 联动`→`GenApplyButton`→等应用/时基→**步1 跟随源截图** `SW_<f>_M_follow`→CH3/CH4 切 20 mV/div、−500 mV 后**步2 截图** `SW_<f>_M_fine`→**步3 每帧** `SW_<f>_S{k}`（BMP+CSV+JSON）→解析拟合（Swapped：diff=CH2−CH1、UO=CH3、XI=CH4 仅 y>0.405；Standard：diff=CH1−CH2、UO=CH4、XI=CH3 全波）→`summary.json/csv/md` + `run.log` 写到 `sweep\swap_check_<ts>\`。
+- 实测（20261216_180238，对调，1k/10k/100k 各 3 帧均值，mV）：UO(CH3) 493.95/494.87/496.04；XI(CH4 截顶窗) 489.1/491.4/499.5；差分峰 485.5/485.6/485.0；系统(UO−差分峰) **+8.4/+9.2/+11.0**（换线前标准 −12.9）；S2 +3.6/+5.8/+14.5（换线前 −13.3）；S1 −20.5/−22.0/−26.9（换线前 −4.7…−1.7）。
+- **结论**：~11 mV 的跨通道「系统误差」随示波器通道走（换线后符号/幅度翻转），不是板子/电路固有；UO 本身换线前后只差 ~0.8 mV。MSO5000 通道 DC 偏移 ±0.1div ±2mV ±1.5%×偏移量、DC 增益 ±3% FS，跨通道读数差在此量级内。**换线时 CH4 顶部截顶窗拟合在 1k/10k 偏低（489/491，应≈495）不可信** → 自动测试改为两种接线都把 XI_SE 切到全波挡位（`PeakDetOptions.ClippedKeepAboveV = −∞` 关闭 keepAbove 过滤）。
+- 注意：旧 48 帧「系统误差」是 UO−XI_SE，与本轮口径 UO−差分峰不是同一个数，不能直接比较。
+
+### 6.2 示波器保存口径（用户问：屏幕波形还是内存波形？哪种更好？）
+- **现保存 = 采集内存当前帧的数值波形**：`SaveToPrefixCoreAsync` 先 `:SINGle` 等一帧完整采集自动 STOP，再逐通道 `:WAV:SOUR CHANn` → `:WAV:MODE NORM` → `:WAV:FORM BYTE` → `:WAV:POIN 1000` → `:WAV:PRE?` → `:WAV:DATA?`，按 `volts=(raw−yorig−yref)×yinc` 换算成 CSV（`time_s,ch1_v,ch2_v,ch3_v,ch4_v`，1000 点/通道 = 屏幕窗口 10 格）。截图另由 `:DISP:DATA?` 取 BMP。**不是把屏幕像素当数据**。
+- 哪种更好：数值（内存波形）>> 像素截图（可拟合、无 OCR 误差）；现用 NORM 1000 点对 3~5 周期窗口足够。要更多点需 STOP 后 `:WAV:MODE RAW` + `:WAV:STARt/STOP` 分段（25M 点逐通道极慢，未采用）。
+
+### 6.3 方案A：ESP 复位顺序事务（已实现，用户明确只做方案A）
+- `MainWindow.xaml.cs` `ApplyGeneratorCoreInnerAsync`：触发条件 `ch==1 && EspFollowFreqCheck==checked && (freq/vpp/offset 相对上次成功应用有变化，NaN=首次也算)`。顺序：`EspClient.Query("S",400)`（须含 `GPIO0 STATE`）→ `Query("1",500)`（须含 `GPIO0 -> HIGH`，保持复位）→ `dg.WriteSequence(cmds)` → `dg.Query(":SOUR1:FREQ?")` 回读与目标差 ≤ `max(0.05 Hz, 0.2%)` → `Query("2",500)`（须含 `GPIO0 -> LOW`，释放）。失败：已保持复位则在 finally 补发 `2`；不更新 `LastAppliedFreq/Vpp/Offset` 基线（下次重试仍走复位）；日志 `[跟随源] 方案A 顺序事务失败：…` + chip，`return false`（不弹框）。
+- `GenChState` 新增 `LastAppliedVpp/LastAppliedOffset`；`Services/CalibrationRunner.cs` 新增 `DgApplyTransactionHandler` 委托与 `DgApplyTransaction` 属性，`ApplyDg` 写 DG+开输出经该委托；界面 `RunAutoCalibrationAsync` 在勾选 ESP 跟随时注入 `EspResetTransaction`（同样 S→1→apply→回读→2，ch≠1 直接 apply）。
+- 旧的并发 `Fire("P 1000 1")` 已删除。
+
+### 6.4 自动测试页（第三页，只服务峰值检测板）
+- 文件：`Controls/AutoTestPage.xaml(.cs)`（UI/配置/结果表/持久化 `%APPDATA%\ScopeWorkbench\autotest-ui.json`）、`MainWindow.AutoTest.cs`（`InitAutoTest/StartAutoTestAsync/RunAutoTestLoopAsync/AutoTestSummarize/WriteAutoTestReportFiles/AutoTestShutdownInstrumentsAsync/HandleAutoTestHookAsync`）、`Analysis/PeakDetAnalysis.cs`（`PeakDetWiring/PeakDetOptions/FitSine/TopQuantileMean/TopThresholdMean/AnalyzeFrame/PeakDetFrameResult`）、`Services/TestReportWriter.cs`（`AutoTestReportPoint/WriteXlsx/WriteErrorChartPng`，手写 OOXML + WPF 图，201 项自测通过）、`Services/HotspotLauncher.cs`、`Services/EspClient.cs`（`Query/TryHandshake`）、`MainWindow.TestHook.cs`（`GET/POST /autotest`、`/state.autotest`）、`MainWindow.xaml.cs`（`PageToggle_Checked/SwitchPage/SyncPageUi` 支持第 3 页、`EnsureHotspotAsync` 自动连接先开热点）。
+- 流程：参数（幅度表、频率表、联合/只第一幅度、每点帧数、帧间隔周期、稳等秒、接线 standard/swapped、子目录）→ 预检：示波器/信号源已连接、电源已连接且有输出、ESP `S` 握手（500 ms，失败拒绝启动）、自校准预检（`CalibrationStore.Find(ch1, amp, f, 0.5, Differential, 0)`；缺失：界面弹窗问「是=切校准页准备 / 否=按标称继续」，后门 `missingCalib=stop|continue|calibrate`；未达标只记警告但仍用校准值）→ 测试期间关闭 `BatchFollow`、勾上 `EspFollowFreqCheck`、编辑通道固定 CH1、触发源 CH2(swapped)/CH3(standard) 0 V → 逐点：校准表取 DG 实际 Vpp/偏置（无记录用标称+0）→ `ApplyGeneratorCoreAsync`（方案A）→ `SetTimebaseCoreAsync(TimebaseForFrequency(f, PeriodsBox))` → 读 `_dgLastHw[0]` 实际 dgVpp/dgOff → CH1/CH2/XI_SE 用 `NiceScaleForVpp(dgVpp)` 偏置 0、UO 通道 20 mV/div（峰值大时自动 50/100/200 mV/div）偏置 `−(dgPeak+0.02)` → 稳等 `max(SettleSeconds, min(10, 3/f))` → 每帧 `SaveToPrefixCoreAsync("AT_F{f}_A{amp}_S{k}", true, dir)`（BMP 截图 + 4 通道 1000 点 CSV + JSON；失败重试 1 次；帧起点间隔 ≥ GapPeriods/f）→ `WaveCsv.Parse` + `AnalyzeFrame` → 每帧写日志 → 每点均值汇总（帧间散差 = UO 均值极差；最小间隔周期 = 实际帧起点间隔×f）→ 填表。
+- 结束：恢复通道/触发/`BatchFollow`/`EspFollowFreqCheck`；有有效点自动导出 `AT_summary.xlsx`（「误差汇总」27 列 + 「说明」）与 `AT_error_curve.png`（1200×560，4 系列：系统/S3/S2/S1）；写 `AT_points.json`、`AT_frames.json`、`run.log`；**逐个关电**：信号源输出按钮 → 等确认 + 实机回读 Output=OFF → 电源 CH1 → 等确认 + 2 s + `SYST:STAT?` 回读 → 电源 CH2（串联/跟踪模式下关 CH1 两路同时 OFF，日志注明跳过原因）→ 每步间留 1.5 s。
+- 后门：`GET /autotest`（状态/结果/校准预检/导出路径）；`POST /autotest {"action":"start","missingCalib":"stop|continue"}`（立即返回，进度轮询）；`stop`；`export`；`calibrate`（切校准页 `AutoCalibPage.PrepareForCalibration` 不自动开始）。
+- **误差口径（用户定义，界面/报表一致）**：`Sys = UO 均值 − 差分拟合正峰`（`SysVsMax = UO均值 − 差分采样最大`）；`S1 = 差分拟合峰 − DG 单端峰(Vpp/2+偏置)`，增益 = 差分幅度/(Vpp/2)；`S2 = XI_SE 拟合峰 − 差分拟合峰`（另拆直流/幅度差），增益 = XI 幅度/差分幅度；`S3 = UO 均值 − XI_SE 拟合峰`（+ vs XI 最大采样）；正峰 = sin/cos/常数最小二乘的 直流+幅度。S1/S2/S3 单列，**不计入系统误差**。
+- 实跑验证（对调，1k/10k/100k，2 帧，`sweep\autotest\AT_20261216_183737\`）：系统 +7.71/+9.42/+11.10 mV（UO 492.63/494.75/495.61；差分峰 484.91/485.33/484.51；XI 峰 490.76/492.00/495.14）；S1 −21.10/−22.30/−27.40；S2 +5.85/+6.66/+10.63；S3 +1.87/+2.75/+0.47；xlsx 27 列 3 行 + 说明 13 行、PNG 4 系列正常；跑完信号源 OFF、电源两路 OFF（meas 0.00 V）已确认。
+
+### 6.5 热点（自动连接时自动开，最安全方式）
+- 脚本在 `D:\Libraries\Misc\热点启动\`：`checkMobileHotspot.ps1`（**先等 `GetInternetConnectionProfile()==InternetAccess` 再 `StartTetheringAsync`**，没联网不会开）、`startCheckMobileHotspot.vbs`（脚本宿主隐藏跑 ps1）、`热点启动（任务计划程序）.xml`。
+- 软件：`Services/HotspotLauncher.cs`（只启动用户 vbs，不改脚本、不阻塞、不杀进程）；`AutoConnectAllAsync` 在 scope/dg 连接任务之后 `await EnsureHotspotAsync()`：已有 192.168.137.x → 直接返回；否则用系统脚本宿主隐藏启动 vbs，最多轮询 20 s 等热点网卡出现，超时只记日志继续扫描 ESP（不阻止后续连接）。
+
+### 6.6 仪器操作纪律再强调
+- 关输出/关电源**要点按钮**（走后门 `/click` 或界面按钮事件同一路径），然后**等状态变化确认**（`_dgOutputOn`/实机回读、`_powerOut`/`SYST:STAT?` 回读、必要时 `meas` 实测 0 V）再动下一路；**不能频繁开关**，每步之间留 1.5~2 s；电源命令发出到实际响应有延迟，不能假定立即生效。

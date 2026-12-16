@@ -290,3 +290,18 @@ python -c "from PIL import ImageGrab; ImageGrab.grab().save(r'C:/Users/hp/AppDat
 | **细挡位复测 + 误差重算**（12-16 17:00） | `scratch\pd_sweep_fine.py`、`pdtest\sweep_fine.log/.json/_summary.json`、`sweep\c100p_fine\`（48 帧）、`summarize_fine.py` | 每频点 3 帧（S1/S2/S3），相邻帧保存起点间隔 ≥10 周期（1 Hz 10.00 s=10.0 周期，2 Hz 14.6 周期，≥50 Hz 由保存耗时自动满足）；CH4 20 mV/div + −500 mV；**48 帧 err_dc = −2.26…+3.38 mV（均值 +0.74，|max| 3.38，预算 5 mV）**；各频点均值 −0.42…+2.02 mV。UO 纹波实测 1.8–6.2 mV p-p（旧粗挡位看似 8.7–17.3 是量化假象）；UO 均值帧散 0.04–3.5 mV 为真实慢变化（≤±1.5 mV）。详见 DEVLOG §11 |
 
 **自动化入口**：项目根 `AGENTS.md`（知识地图+硬规则+回填协议，交接/换 AI 先读它）；本机用户记忆 `C:/Users/hp/.workbuddy/USER.md`。
+
+
+### 9.6 12-16 晚间续：换线对照 / 方案A / 自动测试页 / 热点 / 存储口径
+
+| 主题 | 改动位置 | 要点 |
+|---|---|---|
+| **换线对照实验** | `tools\swap_check.py`、`tools\swap_check.bat` | 用户换线（CH1↔CH2、CH3↔CH4）后双击 .bat（`--wiring swapped` 默认；换回标准加 `--wiring standard`）；后门驱动：步1 跟随源截图、步2 细挡位截图、步3 每频点 3 帧保存+拟合；产物 `sweep\swap_check_<ts>\`（summary.json/csv/md、run.log）。结论：~11 mV 跨通道误差随示波器通道走，非电路固有；截顶窗 1k/10k 偏低不可信 → 自动测试改用 XI_SE 全波挡位 |
+| **方案A：ESP 顺序事务** | `MainWindow.xaml.cs` `ApplyGeneratorCoreInnerAsync`（`EspResetTransaction` 同逻辑）；`Services\CalibrationRunner.cs` `DgApplyTransactionHandler`/`DgApplyTransaction`/`ApplyDg`；`GenChState.LastAppliedVpp/LastAppliedOffset` | `S` 握手(400ms) → `1` 保持复位(回执 GPIO0 -> HIGH) → 写 DG → `:SOUR1:FREQ?` 回读校验 → `2` 释放(回执 GPIO0 -> LOW)；已保持复位时 finally 补发 `2`；失败不更新基线并返回 false；自动校准也经该委托。旧并发 `Fire("P 1000 1")` 删除 |
+| **热点自动拉起** | `Services/HotspotLauncher.cs`；`MainWindow.xaml.cs` `EnsureHotspotAsync`（`AutoConnectAllAsync` 内） | 只隐藏启动用户脚本 `D:\Libraries\Misc\热点启动\startCheckMobileHotspot.vbs`（ps1 先等联网再开热点）；已有 192.168.137.x 跳过；轮询 ≤20 s，超时仅日志 |
+| **自动测试页（第三页）** | `Controls/AutoTestPage.xaml(.cs)`、`MainWindow.AutoTest.cs`、`Analysis/PeakDetAnalysis.cs`、`Services/TestReportWriter.cs`、`Services/EspClient.cs`（`Query/TryHandshake`）、`MainWindow.xaml(.cs)`（第 3 页切换、`InitAutoTest`、`EnsureHotspotAsync`）、`MainWindow.TestHook.cs`（`/autotest`、`/state.autotest`） | 幅度×频率（可联合）扫测；预检 设备/电源输出/ESP 握手/自校准覆盖（缺则弹窗询问去校准页准备）；逐点 校准值→方案A 应用→时基→UO 细挡位+全波→逐帧保存→`AnalyzeFrame`→汇总；导出 `AT_summary.xlsx`（27 列+说明）与 `AT_error_curve.png`；跑完恢复现场并逐个点按钮关信号源/电源输出（回读确认）。后门 `GET /autotest`、`POST /autotest {"action":"start|stop|export|calibrate","missingCalib":"stop|continue"}` |
+| **误差口径** | `PeakDetAnalysis`/`TestReportWriter`/`AutoTestPage`/`MainWindow.AutoTest.cs` | 系统 `Sys = UO 均值 − 差分拟合正峰`（+vsMax）；S1 = 差分峰 − DG 单端峰（增益 差分幅度/(Vpp/2)）；S2 = XI 峰 − 差分峰（拆 dc/amp，增益 XI 幅度/差分幅度）；S3 = UO − XI 峰（+vsMax）；S1/S2/S3 不计入系统 |
+| **示波器存储口径** | `MainWindow.xaml.cs` `SaveToPrefixCoreAsync`/`CaptureWaveformAsync` | 保存 = 采集内存当前帧数值波形（`:SINGle` 后 `:WAV:DATA?` NORM/BYTE/1000 点），BMP 截图另取 `:DISP:DATA?`；非屏幕像素 |
+| **12-16 晚实测（对调接线）** | `sweep\autotest\AT_20261216_183737\` | 1k/10k/100k ×2 帧：系统 +7.71/+9.42/+11.10 mV；S1 −21.10/−22.30/−27.40；S2 +5.85/+6.66/+10.63；S3 +1.87/+2.75/+0.47；xlsx/PNG 正常；结束时信号源与电源均 OFF 确认；编译 0/0；`scratch\pdanalysis_test` 201/201 |
+
+**自动化入口**：项目根 `AGENTS.md`（§6 本轮结论）、`docs/DEVLOG-2026-12-16.md` §12、本文件 §9.6。
