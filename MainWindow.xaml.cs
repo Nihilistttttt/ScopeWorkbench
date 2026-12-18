@@ -228,6 +228,7 @@ public partial class MainWindow : Window
     private System.Windows.Controls.CheckBox EspFollowFreqCheck => TrigCard.EspFollowFreqCheck;
     private System.Windows.Controls.Primitives.ToggleButton EspOutputToggle => TrigCard.EspOutputToggle;
     private System.Windows.Controls.CheckBox AutoSaveResetCheck => TrigCard.AutoSaveResetCheck;
+    private System.Windows.Controls.Primitives.ToggleButton ResetPhaseGateToggle => TrigCard.ResetPhaseGateToggle;
     private System.Windows.Controls.TextBox EspIntervalBox => TrigCard.EspIntervalBox;
     private System.Windows.Controls.TextBlock EspInfoText => TrigCard.EspInfoText;
 
@@ -1417,6 +1418,7 @@ public partial class MainWindow : Window
             if (hot == null)
             {
                 Log("ESP 扫描跳过：未检测到 192.168.137.x 热点网段");
+                await OnUiAsync(MarkEspOffline);
                 return;
             }
             Log("扫描 ESP8266（192.168.137.0/24:8080）…");
@@ -1424,6 +1426,7 @@ public partial class MainWindow : Window
             if (list.Count == 0)
             {
                 Log("未发现 ESP8266（可选设备，不影响主流程）");
+                await OnUiAsync(MarkEspOffline);
                 return;
             }
             _settings.EspHost = list[0];
@@ -2490,6 +2493,16 @@ public partial class MainWindow : Window
     {
         _espOnline = !string.IsNullOrWhiteSpace(host);
         _espHost = host ?? "";
+        UpdateHeader();
+    }
+
+    /// <summary>
+    /// ESP 扫描/重扫确认网段内没有 8080 设备，或自动测试握手全部失败时调用：把顶栏从“ESP 在线”改回“ESP 未连接”。
+    /// 之前只有 MarkEspOnline、没有反向下线，ESP 掉电后顶栏会一直显示“ESP 在线”误导排查（12-17 09:00 掉线即如此）。
+    /// </summary>
+    private void MarkEspOffline()
+    {
+        _espOnline = false;
         UpdateHeader();
     }
 
@@ -3997,13 +4010,26 @@ public partial class MainWindow : Window
         // 快时基下仍退化为 ~10s，行为与原来一致。
         var frame = await OnUiAsync(TimebaseFrameSeconds);
         var end = DateTime.UtcNow.AddSeconds(Math.Max(10, 10 + 2 * frame));
+        DateTime? doneFirstSeen = null;
         while (DateTime.UtcNow < end)
         {
             status = await Task.Run(() => scope.Query(":TRIG:STAT?"));
-            // WAIT=已布防等待触发；TD/STOP=布防后信号立刻满足条件，单次已完成。
-            // 提前返回，避免信号持续存在时白等后被误判为失败。
-            if (status is "WAIT" or "TD" or "STOP")
-                return status;
+            // WAIT=已布防等待触发：立刻返回。
+            if (status == "WAIT") return status;
+            // TD/STOP 可能是“布防后信号立刻过阈、单次瞬间完成”，也可能是刚下发 :SINGle 时还没轮到
+            // 示波器切换状态、查询仍回上一条命令遗留的旧 STOP（12-17 实测快时基 :RUN→:SINGle 后
+            // 第一查就回 STOP，误报“单次布防后立即完成”把复位捕获掐断）。只有该状态持续 ≥300 ms
+            // 才认作真实完成；若中途变成 WAIT 则继续按已布防处理。
+            if (status is "TD" or "STOP")
+            {
+                doneFirstSeen ??= DateTime.UtcNow;
+                if ((DateTime.UtcNow - doneFirstSeen.Value).TotalMilliseconds >= 300)
+                    return status;
+            }
+            else
+            {
+                doneFirstSeen = null;
+            }
             await Task.Delay(150);
         }
         return status;
@@ -4082,41 +4108,106 @@ public partial class MainWindow : Window
             var singleSrc = ComboText(TrigSingleSourceBox);
             var singleEdge = ComboText(TrigSingleEdgeBox);
             var singleLevel = D(TrigSingleLevelBox, 0);
-            await EnsureRechargedAsync(singleSrc);
-            var status = await ArmSingleCoreAsync(singleSrc, singleEdge, singleLevel);
-            if (status != "WAIT")
+            var phaseGate = ResetPhaseGateToggle.IsChecked == true;
+            var freq = D(GenFreqBox, 0);
+            // 12-17 用户要求：直接用「测量方案2」，打开测量项 + 统计显示（顺序不重排、不自定义项）
+            await PrepareResetCaptureMeasureAsync();
+            // 12-17 实测（跟随源 1 kHz → 0.5 ms/div 仍报“CH4 摆幅仅 13.75 mV”的根因）：
+            // 示波器顶栏 D = 水平触发延迟 :TIM:OFFS 残留 500 ms，快时基下屏窗整体落在触发后 500 ms，
+            // 复位瞬态被挪出屏外，NORM 读回 / 截图都是已回充的平线。复位捕获期间把 D 归零，
+            // 让触发点回到屏中央（捕获后保持 0，便于实机看瞬态与放光标；不动 :CURSor）。
+            try
             {
-                // 12-13 用户指正：超时后的提示要分状态说——
-                //   还在 RUN = 布防等待没结束（慢时基要等当前帧扫完，超时已按时基伸缩），不是 CH4 的锅；
-                //   TD/STOP = 布防后信号立刻过阈、单次瞬间完成，复位脉冲没被等住 —— 这才是过阈。
-                if (status is "TD" or "STOP")
-                    throw new InvalidOperationException(
-                        $"单次布防后立即完成（{status}）。触发源 {singleSrc} 上已有信号越过触发电平（{singleEdge} {singleLevel:G3} V），" +
-                        "请把第二行电平调到保持线基线之外后重试。");
-                throw new InvalidOperationException(
-                    $"单次未进入 WAIT（当前 {status}，已按时基等待约 {TimebaseFrameSeconds() * 2 + 10:G3} 秒）。" +
-                    "慢时基下示波器要等当前帧扫完才重新布防；若远超一帧时间仍未 WAIT，" +
-                    "请检查触发源设置或示波器状态。");
+                var offsRaw = (await Task.Run(() => RequireScope().Query(":TIM:OFFS?", 3000))).Trim();
+                if (TryNum(offsRaw, out var offsSec) && Math.Abs(offsSec) > 1e-6)
+                {
+                    await Task.Run(() => RequireScope().Write(":TIM:OFFS 0"));
+                    var offsChk = (await Task.Run(() => RequireScope().Query(":TIM:OFFS?", 3000))).Trim();
+                    Log($"[复位捕获] 触发延迟 D={offsSec * 1e3:G6} ms 非 0 → 归零（回读 {offsChk}）");
+                }
             }
-            SetTriggerNotice("WAIT，开始发送复位脉冲", TimeSpan.FromMinutes(2));
-            var reply = await EspCommandWithRediscoveryAsync(e => e.Command(pulseCmd, waitForPulse: true));
-            _espHigh = reply.TrimEnd().EndsWith("HIGH", StringComparison.OrdinalIgnoreCase);
-            UpdateEspLevelUi();
-            EspInfoText.Text = OneLine(reply);
-            Log($"复位脉冲 {pulseCmd}（{pulseMs:G6} ms）: {reply}");
-            // 触发点到帧尾还有半个屏要扫（触发点默认居中 → ≈0.5~1 帧），0.1Hz/2s/div 下 15 秒不够
-            var stopEnd = DateTime.UtcNow.AddSeconds(Math.Max(15, TimebaseFrameSeconds() + 8));
-            string final = "";
-            while (DateTime.UtcNow < stopEnd)
+            catch (Exception ex)
             {
-                final = await Task.Run(() => RequireScope().Query(":TRIG:STAT?"));
-                if (final == "STOP") break;
-                await Task.Delay(200);
+                Log("[复位捕获] 读取/归零触发延迟失败（不改水平位移）: " + ex.Message);
+            }
+
+            const int maxTry = 12;
+            string reply = "";
+            string final = "";
+            double phaseDeg = double.NaN;
+            bool phaseOk = false;
+            int tries = phaseGate ? maxTry : 1;
+            for (int attempt = 1; attempt <= tries; attempt++)
+            {
+                await EnsureRechargedAsync(singleSrc);
+                var status = await ArmSingleCoreAsync(singleSrc, singleEdge, singleLevel);
+                if (status != "WAIT")
+                {
+                    // 12-13 用户指正：超时后的提示要分状态说——
+                    //   还在 RUN = 布防等待没结束（慢时基要等当前帧扫完，超时已按时基伸缩），不是 CH4 的锅；
+                    //   TD/STOP = 布防后信号立刻过阈、单次瞬间完成，复位脉冲没被等住 —— 这才是过阈。
+                    if (status is "TD" or "STOP")
+                        throw new InvalidOperationException(
+                            $"单次布防后立即完成（{status}）。触发源 {singleSrc} 上已有信号越过触发电平（{singleEdge} {singleLevel:G3} V），" +
+                            "请把第二行电平调到保持线基线之外后重试。");
+                    throw new InvalidOperationException(
+                        $"单次未进入 WAIT（当前 {status}，已按时基等待约 {TimebaseFrameSeconds() * 2 + 10:G3} 秒）。" +
+                        "慢时基下示波器要等当前帧扫完才重新布防；若远超一帧时间仍未 WAIT，" +
+                        "请检查触发源设置或示波器状态。");
+                }
+                SetTriggerNotice(phaseGate
+                    ? $"WAIT，发送复位脉冲（第 {attempt}/{tries} 次）"
+                    : "WAIT，开始发送复位脉冲", TimeSpan.FromMinutes(2));
+                reply = await EspCommandWithRediscoveryAsync(e => e.Command(pulseCmd, waitForPulse: true));
+                _espHigh = reply.TrimEnd().EndsWith("HIGH", StringComparison.OrdinalIgnoreCase);
+                UpdateEspLevelUi();
+                EspInfoText.Text = OneLine(reply);
+                Log($"复位脉冲 {pulseCmd}（{pulseMs:G6} ms）第 {attempt} 次: {reply}");
+                // 触发点到帧尾还有半个屏要扫（触发点默认居中 → ≈0.5~1 帧），0.1Hz/2s/div 下 15 秒不够
+                var stopEnd = DateTime.UtcNow.AddSeconds(Math.Max(15, TimebaseFrameSeconds() + 8));
+                final = "";
+                while (DateTime.UtcNow < stopEnd)
+                {
+                    final = await Task.Run(() => RequireScope().Query(":TRIG:STAT?"));
+                    if (final == "STOP") break;
+                    await Task.Delay(200);
+                }
+                if (!phaseGate)
+                {
+                    phaseOk = true;
+                    break;
+                }
+                // 初相检查：ESP 实际保持时长定释放时刻；读 CH3 输入正弦、CH4 仅用于找复位下降沿
+                var pulseActual = ParseEspPulseActualSeconds(reply) ?? pulseMs / 1000.0;
+                var (ok, deg, info) = await AnalyzeResetPhaseAsync(RequireScope(), pulseActual, freq);
+                phaseOk = ok;
+                phaseDeg = deg;
+                if (!ok)
+                {
+                    Log($"[初相] 无法判断，保留本次：{info}");
+                    break;
+                }
+                if (deg > 0)
+                {
+                    if (attempt < tries)
+                    {
+                        Log($"[初相] {info} → 初相 > 0，自动重抓（第 {attempt}/{tries} 次弃用）");
+                        SetTriggerNotice($"初相 {deg:+0.0}° > 0，自动重抓（第 {attempt + 1}/{tries} 次）", TimeSpan.FromMinutes(1));
+                        continue;
+                    }
+                    Log($"[初相] {info} → 已达 {tries} 次上限，保留本次");
+                    break;
+                }
+                Log($"[初相] {info} → 初相 ≤ 0，通过");
+                break;
             }
             // [12-13 用户要求] 捕获结束恢复第一行"常规触发"配置，不再写死 CH3
             await ApplyTriggerCoreAsync(ComboText(TrigSourceBox), ComboText(TrigEdgeBox), D(TrigLevelBox, 0));
-            SetTriggerNotice($"捕获结束: {final}，已恢复常规触发", TimeSpan.FromMinutes(1));
-            Log($"复位捕获完成: {final}，恢复常规触发");
+            var endNote = phaseGate && phaseOk
+                ? (phaseDeg > 0 ? $"初相 {phaseDeg:+0.0;-0.0}°（超限保留）" : $"初相 {phaseDeg:+0.0;-0.0}°")
+                : "未判断初相";
+            SetTriggerNotice($"捕获结束: {final}，已恢复常规触发（{endNote}）", TimeSpan.FromMinutes(1));
+            Log($"复位捕获完成: {final}，恢复常规触发（{endNote}）");
             if (AutoSaveResetCheck.IsChecked == true)
             {
                 var prefix = BuildPrefix();
@@ -4124,6 +4215,182 @@ public partial class MainWindow : Window
                 await SaveToPrefixCoreAsync(prefix, true);
             }
         });
+    }
+
+    /// <summary>
+    /// 12-17：复位捕获前套用「测量方案2」（含 CH3 峰值项 + CH4 均值/RMS/上升/下降时间）并打开统计显示。
+    /// 方案内容与顺序不重排；找不到方案/下发失败只记日志，不阻止复位捕获。
+    /// </summary>
+    private async Task PrepareResetCaptureMeasureAsync()
+    {
+        try
+        {
+            var set = _measureSets.FirstOrDefault(s => (s.Name ?? "").Replace(" ", "").Contains("方案2"));
+            if (set != null)
+            {
+                var items = (set.Items ?? new List<MeasurePreset>()).Take(10).ToList();
+                LoadMeasureRows(items);
+                RefreshMeasurePresetCombo(set.Name);
+                await SyncMeasureOrderAsync();
+                Log($"[复位捕获] 已套用测量方案「{set.Name}」（{items.Count} 项）");
+            }
+            else
+            {
+                Log("[复位捕获] 未找到名称含「方案2」的测量方案，沿用当前测量项");
+            }
+            var scope = RequireScope();
+            await Task.Run(() => scope.Write(":MEASure:STATistic:DISPlay ON"));
+            await Task.Delay(200);
+            var chk = await Task.Run(() => scope.Query(":MEASure:STATistic:DISPlay?", 4000));
+            var on = StatToBool(chk) ?? true;
+            if (!on)
+            {
+                await Task.Run(() => scope.Write(":MEASure:STATistic:DISPlay ON"));
+                await Task.Delay(200);
+                chk = await Task.Run(() => scope.Query(":MEASure:STATistic:DISPlay?", 4000));
+                on = StatToBool(chk) ?? true;
+            }
+            SyncStatUi(on);
+            Log("[复位捕获] 统计显示已打开（仪器回读 " + (chk ?? "").Trim() + "）");
+        }
+        catch (Exception ex)
+        {
+            Log("[复位捕获] 测量方案准备失败（继续捕获）: " + ex.Message);
+        }
+    }
+
+    /// <summary>解析 ESP 回复「GPIO0 PULSE DONE ... actual <us>us -> ...」里的实际保持时长（秒）。</summary>
+    private static double? ParseEspPulseActualSeconds(string? reply)
+    {
+        if (string.IsNullOrEmpty(reply)) return null;
+        int k = reply.LastIndexOf("actual ", StringComparison.OrdinalIgnoreCase);
+        if (k < 0) return null;
+        var tail = reply.Substring(k + 7).TrimStart();
+        int u = tail.IndexOf('u');
+        if (u <= 0) return null;
+        return double.TryParse(tail[..u], NumberStyles.Float, CultureInfo.InvariantCulture, out var us) && us >= 0
+            ? us * 1e-6 : (double?)null;
+    }
+
+    /// <summary>
+    /// 12-17 初相判断：读 STOP 后 CH4（找复位下降沿/触发点）与 CH3（输入正弦，XI_SE）。
+    /// 以 CH4 下降沿时刻 + ESP 实际保持时长 = 复位释放时刻 t_rel；
+    /// 对释放后 0~20 个周期内的 CH3 采样做「已知频率正弦+直流」最小二乘拟合，
+    /// y(t)=A·sin(ω(t−t_rel)+φ)；φ 归一化到 (−180°,180°]，返回 φ（>0 判不通过）。
+    /// 时间用各自通道帧首做相对基准，不依赖 WAV:PRE 的绝对原点。
+    /// </summary>
+    private async Task<(bool Ok, double PhaseDeg, string Info)> AnalyzeResetPhaseAsync(
+        ScopeClient scope, double pulseSeconds, double freqHz)
+    {
+        if (!(freqHz > 0)) return (false, 0, "信号源频率未知（GenFreqBox=0）");
+        WaveformData w4, w3;
+        try
+        {
+            w4 = await CaptureWaveformAsync(scope, 4);
+            w3 = await CaptureWaveformAsync(scope, 3);
+        }
+        catch (Exception ex)
+        {
+            return (false, 0, "读取 CH3/CH4 波形失败: " + ex.Message);
+        }
+        int n4 = w4.Times.Length, n3 = w3.Times.Length;
+        if (n4 < 20 || n3 < 20)
+            return (false, 0, $"波形点数不足（CH4={n4}, CH3={n3}）");
+
+        // CH4 高/低中值过半判定下降沿（复位使 UO 从保持高电平跌向残压）
+        double hi = double.MinValue, lo = double.MaxValue;
+        foreach (var v in w4.Volts) { if (v > hi) hi = v; if (v < lo) lo = v; }
+        if (hi - lo < 0.05)
+            return (false, 0, $"CH4 摆幅仅 {(hi - lo) * 1000:G4} mV，无法定位复位沿（信号源是否在输出？）");
+        double mid = 0.5 * (hi + lo);
+        int fi = -1;
+        for (int i = 1; i < n4; i++)
+            if (w4.Volts[i - 1] >= mid && w4.Volts[i] < mid) { fi = i; break; }
+        if (fi < 0)
+            return (false, 0, "未找到 CH4 下降沿（复位未发生或采集已错过下降沿）");
+        double v0 = w4.Volts[fi - 1], v1 = w4.Volts[fi];
+        double frac = Math.Abs(v0 - v1) > 1e-12 ? (v0 - mid) / (v0 - v1) : 0;
+        frac = Math.Clamp(frac, 0, 1);
+        // 各自通道帧首作 0：tFallRel 在 CH4 帧内；CH3 与 CH4 同一帧同长度
+        double fallRel = (w4.Times[fi - 1] - w4.Times[0]) + frac * (w4.Times[fi] - w4.Times[fi - 1]);
+        double tRel = fallRel + pulseSeconds;
+        double tLast = w3.Times[n3 - 1] - w3.Times[0];
+        double span = tLast;
+        if (tRel >= tLast)
+            return (false, 0,
+                $"复位释放点超出采集窗（保持 {pulseSeconds * 1e3:G4} ms，窗长 {span * 1e3:G4} ms）：请调小 ESP 间隔（如 0.2–0.3 ms）或调大时基");
+        double period = 1.0 / freqHz;
+        if (tLast - tRel < 0.2 * period)
+            return (false, 0,
+                $"释放后仅剩 {(tLast - tRel) * 1e6:G4} µs（<0.2 周期），无法算初相：请调小时基或缩短保持时间");
+        double tEnd = Math.Min(tLast, tRel + 20.0 * period);
+
+        double w = 2 * Math.PI * freqHz;
+        double S = 0, Ss = 0, Sc = 0, Sss = 0, Scc = 0, Ssc = 0, Sy = 0, Ssy = 0, Scy = 0;
+        int m = 0;
+        double prevT = double.NaN, maxDt = 0, firstT = double.NaN, lastT = double.NaN;
+        for (int i = 0; i < n3; i++)
+        {
+            double tr = w3.Times[i] - w3.Times[0];
+            if (tr < tRel || tr > tEnd) continue;
+            if (double.IsNaN(prevT) && double.IsNaN(firstT)) firstT = tr;
+            double yv = w3.Volts[i];
+            double tau = tr - tRel;
+            double sv = Math.Sin(w * tau), cv = Math.Cos(w * tau);
+            S += 1; Ss += sv; Sc += cv; Sss += sv * sv; Scc += cv * cv; Ssc += sv * cv;
+            Sy += yv; Ssy += sv * yv; Scy += cv * yv;
+            if (!double.IsNaN(prevT) && tr - prevT > maxDt) maxDt = tr - prevT;
+            prevT = tr; lastT = tr; m++;
+        }
+        if (m < 12)
+            return (false, 0, $"释放后有效采样仅 {m} 点，无法算初相（调大时基或缩短保持）");
+        if (maxDt > period / 6.0)
+            return (false, 0,
+                $"释放后采样过稀（约 {period / Math.Max(maxDt, 1e-12):F1} 点/周期 < 6）：请调小时基");
+        double[] sol;
+        if (!Solve3(new[,] { { S, Ss, Sc }, { Ss, Sss, Ssc }, { Sc, Ssc, Scc } },
+                    new[] { Sy, Ssy, Scy }, out sol))
+            return (false, 0, "初相拟合方程奇异（释放后采样不足一个完整周波？）");
+        double p = sol[1], q = sol[2];
+        double amp = Math.Sqrt(p * p + q * q);
+        if (amp < 0.005)
+            return (false, 0, $"CH3 拟合正弦幅度仅 {amp * 1000:F2} mV，输入信号过小，无法算初相");
+        double deg = Math.Atan2(q, p) * 180.0 / Math.PI;
+        double cycles = (lastT - firstT) * freqHz;
+        return (true, deg,
+            $"释放时刻输入初相 {deg:+0.0;-0.0}°（拟合 {m} 点/{cycles:F1} 周期，幅度 {amp * 1000:F1} mV，释放 t={tRel * 1e3:F3} ms）");
+    }
+
+    /// <summary>3×3 线性方程组（部分选主元消元），失败返回 false。</summary>
+    private static bool Solve3(double[,] a, double[] b, out double[] x)
+    {
+        x = new double[3];
+        var m = new double[3, 4];
+        for (int i = 0; i < 3; i++)
+        {
+            for (int j = 0; j < 3; j++) m[i, j] = a[i, j];
+            m[i, 3] = b[i];
+        }
+        for (int col = 0; col < 3; col++)
+        {
+            int piv = col;
+            for (int r = col + 1; r < 3; r++)
+                if (Math.Abs(m[r, col]) > Math.Abs(m[piv, col])) piv = r;
+            if (Math.Abs(m[piv, col]) < 1e-12) return false;
+            if (piv != col)
+                for (int j = col; j < 4; j++) (m[col, j], m[piv, j]) = (m[piv, j], m[col, j]);
+            double d = m[col, col];
+            for (int j = col; j < 4; j++) m[col, j] /= d;
+            for (int r = 0; r < 3; r++)
+            {
+                if (r == col) continue;
+                double f = m[r, col];
+                if (f == 0) continue;
+                for (int j = col; j < 4; j++) m[r, j] -= f * m[col, j];
+            }
+        }
+        for (int i = 0; i < 3; i++) x[i] = m[i, 3];
+        return true;
     }
 
     // ---------------- Generator ----------------
@@ -4187,8 +4454,11 @@ public partial class MainWindow : Window
             Log($"ESP {host} 不可达（{OneLine(ex.Message, 60)}），自动重扫热点网段…");
             var list = await Task.Run(() => DeviceDiscovery.FindEspAsync(null));
             if (list.Count == 0)
+            {
+                await OnUiAsync(MarkEspOffline);
                 throw new InvalidOperationException(
                     $"ESP 重扫失败：热点网段 192.168.137.x 里没有 8080 端口的设备，原地址 {host} 也连不上。请检查 ESP 供电和热点。");
+            }
             _settings.EspHost = list[0];
             _settings.Save();
             await OnUiAsync(() =>
@@ -4428,7 +4698,7 @@ public partial class MainWindow : Window
     /// 没开输出时调好的参数，点「开启输出」要直接按新参数输出——开输出前先走一遍应用）。
     /// 组装失败/下发失败返回 false，错误只进日志 + 状态 chip，不弹模态框（既有口径）。
     /// </summary>
-    private async Task<bool> ApplyGeneratorCoreAsync()
+    private async Task<bool> ApplyGeneratorCoreAsync(bool useEsp = true)
     {
         // P1-9：设备操作统一闸门，防止「应用」/「开启输出」/方案应用等长操作互相穿插。
         if (!await _deviceOpGate.WaitAsync(0))
@@ -4440,7 +4710,7 @@ public partial class MainWindow : Window
         SetGenChannelLocked(true);
         try
         {
-            return await ApplyGeneratorCoreInnerAsync();
+            return await ApplyGeneratorCoreInnerAsync(useEsp);
         }
         finally
         {
@@ -4449,7 +4719,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task<bool> ApplyGeneratorCoreInnerAsync()
+    private async Task<bool> ApplyGeneratorCoreInnerAsync(bool useEsp = true)
     {
         // P1-10：入口即捕获目标通道与快照；后续等待/回读只认这个通道。
         int genIndex = _genChActive;
@@ -4488,77 +4758,48 @@ public partial class MainWindow : Window
             double prevFreq = st.LastAppliedFreq;
             double prevVpp = st.LastAppliedVpp;
             double prevOffset = st.LastAppliedOffset;
-            bool espOn = ch == 1 && EspFollowFreqCheck?.IsChecked == true;
+            bool espOn = useEsp && ch == 1 && EspFollowFreqCheck?.IsChecked == true;
             bool needReset = espOn && (!NearlyEqual(appliedFreq, prevFreq, 1e-9) ||
                                        !NearlyEqual(appliedVpp, prevVpp, 1e-9) ||
                                        !NearlyEqual(appliedOffset, prevOffset, 1e-9));
             var dg = RequireDg();
             if (needReset)
             {
-                string espIp = EspIpBox.Text.Trim();
-                string? txError = null;
-                bool ok = await Task.Run(() =>
+                // 12-17 用户要求：ESP 没回复时多给等待时间（S/1/2 均放宽到 EspAckTimeoutMs=1.5 s，原 400/500 ms）；
+                // 仍无回执/连接超时 → 自动重扫热点网段、更新 IP 后再试一次（EspTxApplyTries），不再一次失败就中止整轮自动测试。
+                string espIp = await OnUiAsync(() => EspIpBox.Text.Trim());
+                (bool Ok, bool EspFault, string? Error) tx = (false, true, "未执行");
+                int txTries = 0;
+                for (int attempt = 1; attempt <= EspTxApplyTries; attempt++)
                 {
-                    var esp = new EspClient(espIp);
-                    bool asserted = false;
-                    try
+                    txTries = attempt;
+                    string host = espIp;
+                    tx = await Task.Run(() => RunEspResetSequence(host, dg, cmds, ch, appliedFreq, EspAckTimeoutMs));
+                    if (tx.Ok) break;
+                    if (!tx.EspFault || attempt >= EspTxApplyTries) break;
+                    Log($"[跟随源] 方案A 顺序事务 ESP 无回执（{tx.Error}）→ 自动重扫热点网段后重试（第 {attempt + 1}/{EspTxApplyTries} 次）");
+                    string? found = await RescanEspHostsAsync(
+                        $"[跟随源] ESP {host}:8080 无回执（{tx.Error}）→ 自动重扫热点网段（探测超时 {EspRescanProbeTimeoutMs} ms）",
+                        EspRescanProbeTimeoutMs);
+                    if (found == null)
                     {
-                        // 1) 握手：S → "GPIO0 STATE HIGH/LOW"
-                        string state = esp.Query("S", 400);
-                        if (!state.Contains("GPIO0 STATE", StringComparison.OrdinalIgnoreCase))
-                        {
-                            txError = $"S 握手无有效回执（{state}）";
-                            return false;
-                        }
-                        // 2) 保持复位：1 → "GPIO0 -> HIGH"
-                        string ack1 = esp.Query("1", 500);
-                        if (!ack1.Contains("GPIO0 -> HIGH", StringComparison.OrdinalIgnoreCase))
-                        {
-                            txError = $"保持复位无回执（{ack1}）";
-                            return false;
-                        }
-                        asserted = true;
-                        // 3) 复位保持期间写 DG 整组命令（会话级序列事务，P1-4）
-                        dg.WriteSequence(cmds);
-                        // 4) 回读频率确认新频率已就位
-                        string fq = dg.Query($":SOUR{ch}:FREQ?").Trim().Trim('"');
-                        if (!double.TryParse(fq, NumberStyles.Float, CultureInfo.InvariantCulture, out double rb) ||
-                            Math.Abs(rb - appliedFreq) > Math.Max(0.05, appliedFreq * 2e-3))
-                        {
-                            txError = $"DG 回读频率 {fq} 与目标 {appliedFreq:G9} Hz 不一致";
-                            return false;
-                        }
-                        // 5) 释放复位：2 → "GPIO0 -> LOW"
-                        string ack2 = esp.Query("2", 500);
-                        if (!ack2.Contains("GPIO0 -> LOW", StringComparison.OrdinalIgnoreCase))
-                        {
-                            txError = $"释放复位无回执（{ack2}），ESP 可能仍保持复位";
-                            return false;   // asserted 仍为 true，finally 再补发一次 2
-                        }
-                        asserted = false;
-                        return true;
+                        Log("[跟随源] 重扫未找到 ESP，无法重试");
+                        break;
                     }
-                    catch (Exception ex)
-                    {
-                        txError = ex.Message;
-                        return false;
-                    }
-                    finally
-                    {
-                        if (asserted)
-                        {
-                            try { esp.Query("2", 500); }
-                            catch (Exception ex2) { Log($"[跟随源] 补发释放复位失败：{ex2.Message}"); }
-                        }
-                    }
-                });
-                if (!ok)
+                    if (!string.Equals(found, host, StringComparison.OrdinalIgnoreCase))
+                        Log($"[跟随源] ESP IP 已自动更新：{host} → {found}");
+                    await AdoptEspHostAsync(found);
+                    espIp = found;
+                    await Task.Delay(EspRescanRetryDelayMs);
+                }
+                if (!tx.Ok)
                 {
-                    Log($"[跟随源] 方案A 顺序事务失败：{txError}（目标 CH{ch} {appliedFreq:G6} Hz / {appliedVpp:G6} Vpp / 偏置 {appliedOffset:G6} V）");
-                    SetGenFailText(genIndex, "失败: ESP " + (txError ?? "无回执"));
+                    if (tx.EspFault) await OnUiAsync(MarkEspOffline);
+                    Log($"[跟随源] 方案A 顺序事务失败：{tx.Error}（目标 CH{ch} {appliedFreq:G6} Hz / {appliedVpp:G6} Vpp / 偏置 {appliedOffset:G6} V；已尝试 {txTries} 次，单次等待 {EspAckTimeoutMs} ms）");
+                    SetGenFailText(genIndex, "失败: ESP " + (tx.Error ?? "无回执"));
                     return false;
                 }
-                MarkEspOnline(espIp);
+                await AdoptEspHostAsync(espIp);
                 Log($"[跟随源] 顺序事务完成：S 握手 → 1 保持复位 → 写 DG CH{ch} → 回读 {appliedFreq:G6} Hz 一致 → 2 释放复位" +
                     $"（频率 {prevFreq:G6}→{appliedFreq:G6} Hz，幅度 {appliedVpp:G6} Vpp，偏置 {appliedOffset:G6} V）");
             }
@@ -4581,6 +4822,55 @@ public partial class MainWindow : Window
             Log($"信号源 CH{ch} 应用失败: " + ex.Message);
             SetGenFailText(genIndex, "失败: " + ex.Message);
             return false;
+        }
+    }
+
+    /// <summary>
+    /// 方案A 顺序事务本体（同步；调用方用 Task.Run 包）：S 握手 → 1 保持复位 → 写 DG 整组命令 → 回读 :SOUR{ch}:FREQ? →
+    /// 2 释放复位。EspFault=true 表示失败在 ESP 连接/回执（可重扫热点网段后重试）；false 表示 DG 回读不一致等非 ESP 故障。
+    /// 任何失败若已保持复位（asserted）都在 finally 里补发 2 释放。
+    /// </summary>
+    private (bool Ok, bool EspFault, string? Error) RunEspResetSequence(string espIp, DgController dg,
+        IReadOnlyList<string> cmds, int ch, double appliedFreq, int ackTimeoutMs)
+    {
+        var esp = new EspClient(espIp);
+        bool asserted = false;
+        try
+        {
+            // 1) 握手：S → "GPIO0 STATE HIGH/LOW"
+            string state = esp.Query("S", ackTimeoutMs);
+            if (!state.Contains("GPIO0 STATE", StringComparison.OrdinalIgnoreCase))
+                return (false, true, $"S 握手无有效回执（{state}；等 {ackTimeoutMs} ms）");
+            // 2) 保持复位：1 → "GPIO0 -> HIGH"
+            string ack1 = esp.Query("1", ackTimeoutMs);
+            if (!ack1.Contains("GPIO0 -> HIGH", StringComparison.OrdinalIgnoreCase))
+                return (false, true, $"保持复位无回执（{ack1}；等 {ackTimeoutMs} ms）");
+            asserted = true;
+            // 3) 复位保持期间写 DG 整组命令（会话级序列事务，P1-4）
+            dg.WriteSequence(cmds);
+            // 4) 回读频率确认新频率已就位
+            string fq = dg.Query($":SOUR{ch}:FREQ?").Trim().Trim('"');
+            if (!double.TryParse(fq, NumberStyles.Float, CultureInfo.InvariantCulture, out double rb) ||
+                Math.Abs(rb - appliedFreq) > Math.Max(0.05, appliedFreq * 2e-3))
+                return (false, false, $"DG 回读频率 {fq} 与目标 {appliedFreq:G9} Hz 不一致");
+            // 5) 释放复位：2 → "GPIO0 -> LOW"
+            string ack2 = esp.Query("2", ackTimeoutMs);
+            if (!ack2.Contains("GPIO0 -> LOW", StringComparison.OrdinalIgnoreCase))
+                return (false, true, $"释放复位无回执（{ack2}），ESP 可能仍保持复位");
+            asserted = false;
+            return (true, false, null);
+        }
+        catch (Exception ex)
+        {
+            return (false, true, ex.Message);
+        }
+        finally
+        {
+            if (asserted)
+            {
+                try { esp.Query("2", ackTimeoutMs); }
+                catch (Exception ex2) { Log($"[跟随源] 补发释放复位失败：{ex2.Message}"); }
+            }
         }
     }
 
@@ -5099,6 +5389,7 @@ public partial class MainWindow : Window
         }
         int ch;
         double nominal;
+        List<double> amps;
         double armRatio;
         CalibrationMode calMode;
         int calScope;
@@ -5112,6 +5403,9 @@ public partial class MainWindow : Window
             (calMode, calScope, armRatio) = CurrentCalSelection();
             freqs = AutoCalibPage.ParseFrequencies();
             if (freqs.Count == 0) throw new FormatException("频率列表为空（示例：10, 100, 1k, 10k, 100k, 1M）");
+            amps = AutoCalibPage.ParseAmplitudes();
+            if (amps.Count == 0) throw new FormatException("幅度列表为空（示例：0.1:0.1:3.8）");
+            if (amps.Count > 1) nominal = amps[^1];   // 多幅度：联动显示/日志用末档标称
             options = AutoCalibPage.ReadRunOptions();
             options.Mode = calMode;
             options.TargetScopeChannel = calScope;
@@ -5154,15 +5448,7 @@ public partial class MainWindow : Window
             ? string.Create(CultureInfo.InvariantCulture, $"单通道 CH{calScope} 标称 {nominal:G6} Vpp（均值目标 0V）")
             : string.Create(CultureInfo.InvariantCulture, $"标称差分 {nominal:G6} Vpp × {armRatio:G6}（每臂目标 {CalibrationAdapter.PerArmTarget(nominal, armRatio):G6} Vpp）");
         AutoCalibPage.SetRunning(true, string.Create(CultureInfo.InvariantCulture,
-            $"校准中（{(calMode == CalibrationMode.Single ? "单通道" : "差分双通道")}）：DG CH{ch} {calStatusLabel}，{freqs.Count} 个频点（每点最多 {options.MaxIterations} 次）…"));
-
-        // 起始种子：校准表里已有的（通道, 模式, 单通道目标通道, 标称, 每臂系数, 频点）最佳 DG 值（快照到字典，后台线程只读）
-        var seeds = new Dictionary<double, (double DgVpp, double DgOffset)>();
-        foreach (var f in freqs)
-        {
-            var old = CalibrationStore.Find(_calTable, ch, nominal, f, armRatio, calMode, calScope);
-            if (old != null && old.DgVpp > 0) seeds[f] = (old.DgVpp, old.DgOffset);
-        }
+            $"校准中（{(calMode == CalibrationMode.Single ? "单通道" : "差分双通道")}）：DG CH{ch} {(amps.Count > 1 ? $"{amps.Count} 档幅度（{amps[0]:G4}~{amps[^1]:G4} Vpp）× {freqs.Count} 个频点" : $"{calStatusLabel}，{freqs.Count} 个频点")}（每点最多 {options.MaxIterations} 次）…"));
 
         try
         {
@@ -5172,16 +5458,39 @@ public partial class MainWindow : Window
             string espIpForCal = EspIpBox?.Text.Trim() ?? "";
             var results = await Task.Run(() =>
             {
+                var all = new List<CalibrationPointResult>();
                 var runner = new CalibrationRunner(scope, dg);
                 // 方案A：自动校准每次改 DG 参数也走顺序事务（握手 S → 1 保持复位 → 写 DG+开输出 → 回读 → 2 释放复位）
                 if (espFollowOn)
                     runner.DgApplyTransaction = (int c, double f, double v, double o, Action apply, out string? err) =>
                         EspResetTransaction(espIpForCal, c, f, v, o, apply, out err);
-                return runner.Run(ch, nominal, freqs, options,
-                    seedLookup: f => seeds.TryGetValue(f, out var v) ? v : null,
-                    ct: ct,
-                    log: s => Log("[校准] " + s),
-                    progress: info => OnUiAsync(() => AutoCalibPage.OnIteration(ch, nominal, armRatio, info)).GetAwaiter().GetResult());
+                for (int ai = 0; ai < amps.Count; ai++)
+                {
+                    if (ct.IsCancellationRequested) break;
+                    double amp = amps[ai];
+                    bool multi = amps.Count > 1;
+                    if (multi)
+                    {
+                        int aiCopy = ai; double ampCopy = amp;
+                        Log(string.Create(CultureInfo.InvariantCulture, $"[校准] 幅度 {ampCopy:G6} Vpp 开始（{aiCopy + 1}/{amps.Count} 档）× {freqs.Count} 个频点"));
+                        OnUiAsync(() => AutoCalibPage.SetStatus(string.Create(CultureInfo.InvariantCulture,
+                            $"校准中：第 {aiCopy + 1}/{amps.Count} 档幅度 {ampCopy:G6} Vpp × {freqs.Count} 个频点…"))).GetAwaiter().GetResult();
+                    }
+                    // 起始种子：校准表里已有的（通道, 模式, 单通道目标通道, 该档标称, 每臂系数, 频点）最佳 DG 值（快照到字典，后台线程只读）
+                    var seeds = new Dictionary<double, (double DgVpp, double DgOffset)>();
+                    foreach (var f in freqs)
+                    {
+                        var old = CalibrationStore.Find(_calTable, ch, amp, f, armRatio, calMode, calScope);
+                        if (old != null && old.DgVpp > 0) seeds[f] = (old.DgVpp, old.DgOffset);
+                    }
+                    var sub = runner.Run(ch, amp, freqs, options,
+                        seedLookup: f => seeds.TryGetValue(f, out var v) ? v : null,
+                        ct: ct,
+                        log: s => Log(multi ? string.Create(CultureInfo.InvariantCulture, $"[校准 {amp:G6}Vpp] ") + s : "[校准] " + s),
+                        progress: info => OnUiAsync(() => AutoCalibPage.OnIteration(ch, amp, armRatio, info)).GetAwaiter().GetResult());
+                    all.AddRange(sub);
+                }
+                return all;
             });
 
             // 逐点写回校准表 + 结果表；能测出波形的频点都保存（未达标也存，便于查看/编辑/后续用种子）
@@ -5205,9 +5514,9 @@ public partial class MainWindow : Window
             bool canceled = ct.IsCancellationRequested;
             string summary = results.Count == 0
                 ? string.Create(CultureInfo.InvariantCulture,
-                    $"{(canceled ? "已停止" : "校准完成")}：尚无频点完成（校准表共 {_calTable.Entries.Count} 条）")
+                    $"{(canceled ? "已停止" : "校准完成")}：尚无点完成（校准表共 {_calTable.Entries.Count} 条）")
                 : string.Create(CultureInfo.InvariantCulture,
-                    $"{(canceled ? "已停止" : "校准完成")}：{saved}/{results.Count} 个频点已保存，{passed} 个达标（校准表共 {_calTable.Entries.Count} 条）");
+                    $"{(canceled ? "已停止" : "校准完成")}：{amps.Count} 档幅度 × {freqs.Count} 频点，{saved}/{results.Count} 个点已保存，{passed} 个达标（校准表共 {_calTable.Entries.Count} 条）");
             Log("[校准] " + summary);
             AutoCalibPage.SetStatus(summary);
 
@@ -5994,7 +6303,10 @@ public partial class MainWindow : Window
         try { await Task.Run(() => scope.Write(":TRIG:SWEep " + sweepBefore)); } catch { }
     }
 
-    private async Task SaveToPrefixCoreAsync(string prefix, bool withWaveform, string? directoryOverride = null)
+    // 返回本次保存的 RAW 内存波形（CH1~CH4，未取波形时 null）：自动测试直接用内存里的完整深度数组分析，
+    // 不再回读 CSV（CSV 是可能抽取过的记录副本）。
+    /// <param name="rawMemory">true = 内存 RAW 完整深度（仔细）；false = 只读屏显 NORM 1000 点（快速）。</param>
+    private async Task<List<WaveformData>?> SaveToPrefixCoreAsync(string prefix, bool withWaveform, string? directoryOverride = null, bool rawMemory = true)
     {
         var scope = RequireScope();
         await _saveGate.WaitAsync();
@@ -6019,6 +6331,7 @@ public partial class MainWindow : Window
 
             string? shotPath = null;
             string? csvPath = null;
+            WaveCsvCapture? csvCap = null;
             string? beforeCursor = null;
             bool wasRunning = false;
             Exception? primaryFailure = null;
@@ -6121,7 +6434,7 @@ public partial class MainWindow : Window
                     {
                         try
                         {
-                            await SaveWaveformCsvAsync(scope, csvFile);
+                            csvCap = await SaveWaveformCsvAsync(scope, csvFile, rawMemory);
                             csvError = null;
                             break;
                         }
@@ -6188,6 +6501,17 @@ public partial class MainWindow : Window
                     ["acquisition"] = metaUi.Acq,
                     ["files"] = new JsonArray(shotFile, csvFile ?? "")
                 };
+                if (csvCap != null)
+                {
+                    // 波形来源 = RAW 内存波形（完整深度）或屏显 NORM 1000 点；CSV 行数超上限时等步长抽取（分析用内存原始数组）
+                    meta["waveform_capture"] = new JsonObject
+                    {
+                        ["mode"] = csvCap.Mode,
+                        ["raw_points"] = csvCap.RawPoints,
+                        ["csv_rows"] = csvCap.CsvRows,
+                        ["csv_stride"] = csvCap.Stride,
+                    };
+                }
                 await WriteTextAtomicAsync(basePath + ".json",
                     meta.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
             }
@@ -6234,6 +6558,7 @@ public partial class MainWindow : Window
             });
             // 只写文件名：长路径行会经无限宽测量撑宽日志卡（同 LogCard.xaml 顶部说明）
             Log("已保存: " + Path.GetFileName(savedShot) + (csvPath != null ? " + " + Path.GetFileName(csvPath) : ""));
+            return csvCap?.Waves;
         }
         finally
         {
@@ -6241,9 +6566,19 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task SaveWaveformCsvAsync(ScopeClient scope, string path)
+    /// <summary>RAW 分段读取的每段点数（BYTE 格式 = 250 kB/段，远低于 ScopeClient 64 MB 块上限）。</summary>
+    private const int RawChunkPoints = 250_000;
+
+    /// <summary>保存 CSV 的行数上限；RAW 点数超过时按等步长抽取（仅 CSV 记录，分析用内存完整 RAW）。</summary>
+    private const int RawCsvMaxRows = 1_000_000;
+
+    /// <summary>一次保存的波形抓取结果：内存波形（CH1~CH4）+ CSV 抽取信息。Mode = "RAW"（内存完整深度）或 "NORM"（屏显 1000 点）。</summary>
+    private sealed record WaveCsvCapture(List<WaveformData> Waves, int RawPoints, int CsvRows, int Stride, string Mode);
+
+    private async Task<WaveCsvCapture> SaveWaveformCsvAsync(ScopeClient scope, string path, bool rawMemory = true)
     {
         var waves = new List<WaveformData>();
+        double[]? sharedTimes = null;
         for (int ch = 1; ch <= 4; ch++)
         {
             // 12-13 实测：关闭显示的通道 :WAV:DATA? 永不响应 → 整个 CSV 传输挂死并拖垮 socket。
@@ -6257,15 +6592,25 @@ public partial class MainWindow : Window
                 waves.Add(new WaveformData(Array.Empty<double>(), Array.Empty<double>()));
                 continue;
             }
-            App.WriteDiagnostic($"csv ch{ch} begin", "SaveCsv");
-            waves.Add(await CaptureWaveformAsync(scope, ch));
-            App.WriteDiagnostic($"csv ch{ch} ok pts={waves[^1].Times.Length}", "SaveCsv");
+            App.WriteDiagnostic($"csv ch{ch} begin ({(rawMemory ? "RAW" : "NORM")})", "SaveCsv");
+            // 采波方式：RAW = 读内存完整深度波形（STOP 状态；保存链在调用前已用 :SINGle/:STOP 停稳）；
+            // NORM = 只读屏显 1000 点（快速）。各通道同一帧、同一时间网格：RAW 时第 2~4 通道复用
+            // 第 1 个通道的时间数组，省 3 份内存。
+            var w = await CaptureWaveformAsync(scope, ch, rawMode: rawMemory, sharedTimes: rawMemory ? sharedTimes : null);
+            if (sharedTimes == null && w.Times.Length > 0) sharedTimes = w.Times;
+            waves.Add(w);
+            App.WriteDiagnostic($"csv ch{ch} ok pts={w.Times.Length}", "SaveCsv");
         }
         int n = waves.Where(w => w.Times.Length > 0).Select(w => w.Times.Length).DefaultIfEmpty(0).Max();
         if (n == 0)
             throw new InvalidOperationException("所有通道均未开启显示，没有可保存的波形数据");
         // 时间列取样本最长的通道，避免第一列样本数少于最长通道时出现空时间。
         var timeRef = waves.Where(w => w.Times.Length > 0).OrderByDescending(w => w.Times.Length).First();
+        // 低频率点 RAW 深度可达 25M 点（CSV 文本 ~1.6 GB）：CSV 是给人看/存档的记录，
+        // 超上限时等步长抽取到 ≤ RawCsvMaxRows 行（时间网格均匀，xinc 变为 stride 倍）；
+        // 自动测试的误差分析直接用内存里的完整 RAW（SaveToPrefixCoreAsync 返回值），不读 CSV。
+        int stride = n > RawCsvMaxRows ? (int)Math.Ceiling(n / (double)RawCsvMaxRows) : 1;
+        int outRows = (n + stride - 1) / stride;
         // P1-2：先写临时文件并校验行数，成功后再原子换入正式名（中断不会留下半截 CSV）。
         var tmp = path + ".tmp-" + Guid.NewGuid().ToString("N");
         int rows = 0;
@@ -6274,7 +6619,7 @@ public partial class MainWindow : Window
             await using (var writer = new StreamWriter(tmp, false, new UTF8Encoding(false)))
             {
                 await writer.WriteLineAsync("time_s,ch1_v,ch2_v,ch3_v,ch4_v");
-                for (int i = 0; i < n; i++)
+                for (int i = 0; i < n; i += stride)
                 {
                     static string Cell(WaveformData w, int idx) =>
                         idx < w.Volts.Length && idx < w.Times.Length
@@ -6288,8 +6633,8 @@ public partial class MainWindow : Window
                     rows++;
                 }
             }
-            if (rows != n)
-                throw new IOException($"CSV 行数校验失败：期望 {n} 行，实际写入 {rows} 行");
+            if (rows != outRows)
+                throw new IOException($"CSV 行数校验失败：期望 {outRows} 行，实际写入 {rows} 行");
             File.Move(tmp, path, overwrite: true);
         }
         catch
@@ -6297,6 +6642,8 @@ public partial class MainWindow : Window
             try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
             throw;
         }
+        App.WriteDiagnostic($"csv saved mode={(rawMemory ? "RAW" : "NORM")} rows={outRows} raw={n} stride={stride}", "SaveCsv");
+        return new WaveCsvCapture(waves, n, outRows, stride, rawMemory ? "RAW" : "NORM");
     }
 
     /// <summary>P1-2：产物（截图/元数据）先写同目录临时文件，成功后再原子换入正式名。</summary>
@@ -6509,10 +6856,13 @@ public partial class MainWindow : Window
         catch { return (null, null); }
     }
 
-    private async Task<WaveformData> CaptureWaveformAsync(ScopeClient scope, int channel)
+    private async Task<WaveformData> CaptureWaveformAsync(ScopeClient scope, int channel, bool rawMode = false, double[]? sharedTimes = null)
     {
         return await Task.Run(() =>
         {
+            if (rawMode)
+                return CaptureRawWaveform(scope, channel, sharedTimes);
+            // 预览/实时刷新用 NORM（屏显 1000 点，可在运行中读；RAW 要求 STOP）。
             scope.Write($":WAV:SOUR CHAN{channel}");
             scope.Write(":WAV:MODE NORM");
             scope.Write(":WAV:FORM BYTE");
@@ -6537,6 +6887,116 @@ public partial class MainWindow : Window
             }
             return new WaveformData(times, volts);
         });
+    }
+
+    /// <summary>
+    /// 读取示波器采集内存的原始采样（<c>:WAV:MODE RAW</c>，BYTE 格式，必须 STOP 状态）：
+    /// 用 <c>:WAV:STARt/:WAV:STOPt</c> 分段（每段 ≤ <see cref="RawChunkPoints"/> 点）逐段 <c>:WAV:DATA?</c>，
+    /// 某段读回点数 &lt; 请求段长（或 :WAV:STOP? 回读被夹紧）即视为到达实际内存末尾。
+    /// <para>RAW 下 XINCrement = 1/SampleRate（与 NORM 的 TimeScale/100 不同），时间 = xorig + 全局序号·xinc；
+    /// 电压仍按 (raw − YORigin − YREFerence)·YINCrement。手册未给 YREFerence 时按 128（固定值）。</para>
+    /// <para>:WAV:POIN 在 RAW 下同样设为当前段长（手册范围 1~最大存储深度）：有的固件按 POIN 决定
+    /// 单次返回点数、有的按 STAR/STOP 区间，两个都设才能同时兼容。</para>
+    /// </summary>
+    private static WaveformData CaptureRawWaveform(ScopeClient scope, int channel, double[]? sharedTimes)
+    {
+        var state = scope.Query(":TRIG:STAT?", 3000).Trim();
+        if (!string.Equals(state, "STOP", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException($"RAW 读取内存波形要求示波器处于 STOP 状态（当前触发状态 {state}）");
+
+        scope.Write($":WAV:SOUR CHAN{channel}");
+        scope.Write(":WAV:MODE RAW");
+        scope.Write(":WAV:FORM BYTE");
+
+        long cap = 25_000_000; // 深度上限：优先用 :ACQ:MDEP? 回读，失败用 25M（当前实机设置）
+        try
+        {
+            var md = scope.Query(":ACQ:MDEP?", 3000).Trim();
+            if (TryNum(md, out var mdv) && mdv >= 1_000)
+                cap = (long)Math.Ceiling(mdv);
+        }
+        catch { /* 回读失败用默认 25M */ }
+        if (cap > 64_000_000) cap = 64_000_000; // 防呆：单通道原始字节 ≤ 64 MB
+
+        using var ms = new MemoryStream();
+        bool haveParams = false;
+        double xinc = 0, xorig = 0, yinc = 0, yorig = 0, yref = 0;
+        int start = 1, blocks = 0;
+        while (start <= cap)
+        {
+            int reqStop = (int)Math.Min(cap, (long)start + RawChunkPoints - 1);
+            scope.Write($":WAV:STAR {start}");
+            scope.Write($":WAV:STOP {reqStop}");
+            // 回读 STOP：请求区间超过实际内存时仪器可能夹紧
+            int aStop = reqStop;
+            try
+            {
+                if (TryNum(scope.Query(":WAV:STOP?", 3000).Trim(), out var sv) && sv >= 1)
+                    aStop = Math.Min(reqStop, (int)Math.Floor(sv));
+            }
+            catch { /* 回读失败按请求段长处理，靠 DATA 实际长度兜底 */ }
+            if (aStop < start) break;
+            int rangeLen = aStop - start + 1;
+            scope.Write($":WAV:POIN {rangeLen}");
+
+            var pre = scope.Query(":WAV:PRE?", 3000);
+            var vals = pre.Split(',').Select(x => TryNum(x, out var v) ? v : 0).ToArray();
+            if (vals.Length < 10)
+                throw new InvalidOperationException("RAW 波形前导信息解析失败: " + pre);
+            int prePts = (int)Math.Max(0, vals[2]);
+            if (!haveParams)
+            {
+                xinc = vals[4]; xorig = vals[5]; yinc = vals[7]; yorig = vals[8]; yref = vals[9];
+                haveParams = true;
+            }
+
+            var raw = scope.QueryBinary(":WAV:DATA?");
+            int n = Math.Min(raw.Length, rangeLen);
+            if (prePts > 0) n = Math.Min(n, prePts);
+            App.WriteDiagnostic(
+                $"raw ch{channel} blk{blocks + 1} [{start},{aStop}] pre={prePts} data={raw.Length} take={n}", "SaveCsv");
+            if (n <= 0) break;
+            ms.Write(raw, 0, n);
+            blocks++;
+            // 读回点数不足请求段长 = 已经读到实际内存末尾（或回读的 STOP 被夹紧）
+            bool reachedEnd = n < rangeLen || (prePts > 0 && prePts < rangeLen);
+            start = aStop + 1;
+            if (reachedEnd) break;
+        }
+
+        int total = (int)ms.Length;
+        App.WriteDiagnostic(
+            $"raw ch{channel} done blocks={blocks} pts={total} xinc={xinc:G6} yinc={yinc:G6} yorig={yorig:G6} yref={yref:G6}",
+            "SaveCsv");
+        if (total == 0)
+            return new WaveformData(Array.Empty<double>(), Array.Empty<double>());
+        if (!double.IsFinite(xinc) || xinc <= 0 || !double.IsFinite(yinc) || yinc == 0)
+            throw new InvalidOperationException($"RAW 波形参数无效（xinc={xinc}, yinc={yinc}）");
+
+        var buf = ms.GetBuffer();
+        var volts = new double[total];
+        for (int i = 0; i < total; i++)
+            volts[i] = (buf[i] - yorig - yref) * yinc;
+
+        double[] times;
+        if (sharedTimes != null && sharedTimes.Length == total && SameTimeGrid(sharedTimes, xorig, xinc, total))
+        {
+            times = sharedTimes;
+        }
+        else
+        {
+            times = new double[total];
+            for (int i = 0; i < total; i++) times[i] = xorig + i * xinc;
+        }
+        return new WaveformData(times, volts);
+    }
+
+    /// <summary>判断已有时间数组是否与 (xorig, xinc, n) 生成的网格一致（首尾点比对，容忍浮点累加误差）。</summary>
+    private static bool SameTimeGrid(double[] t, double xorig, double xinc, int n)
+    {
+        double last = xorig + (n - 1) * xinc;
+        return Math.Abs(t[0] - xorig) <= Math.Abs(xinc) * 0.25 + 1e-15
+            && Math.Abs(t[n - 1] - last) <= Math.Abs(xinc) * 0.25 + Math.Abs(last) * 1e-12 + 1e-15;
     }
 
     private sealed record WaveformData(double[] Times, double[] Volts);

@@ -143,10 +143,9 @@ public static class PeakDetAnalysis
         double omega = 2.0 * Math.PI * frequencyHz;
         double ss = 0, sc = 0, s1 = 0, cc = 0, c1 = 0, cnt = 0;
         double rs = 0, rc = 0, r1 = 0;
-        // 保存参与拟合的点用于残差统计（最多就是 n 个，直接记录索引/值）。
+        // 保存参与拟合的点用于残差统计：不另存副本（RAW 25M 点时常量内存），
+        // 第二遍用同一过滤条件重新遍历原数组即可（条件确定性一致）。
         int used = 0;
-        var usedT = new double[n];
-        var usedY = new double[n];
         for (int i = 0; i < n; i++)
         {
             double ti = t[i];
@@ -167,8 +166,6 @@ public static class PeakDetAnalysis
             rc += cv * yi;
             r1 += yi;
             cnt += 1;
-            usedT[used] = ti;
-            usedY[used] = yi;
             used++;
         }
         if (used < MinFitPoints)
@@ -189,14 +186,18 @@ public static class PeakDetAnalysis
         double offset = c;
         double peak = offset + amp;
 
-        // 残差 RMS 只在参与拟合的点上统计。
+        // 残差 RMS 只在参与拟合的点上统计（第二遍原样重放第一遍的过滤条件）。
         double residSq = 0;
         double w = 2.0 * Math.PI * frequencyHz;
-        for (int i = 0; i < used; i++)
+        for (int i = 0; i < n; i++)
         {
-            double ph = w * usedT[i];
+            double ti = t[i];
+            double yi = y[i];
+            if (!double.IsFinite(ti) || !double.IsFinite(yi)) continue;
+            if (keepAboveV.HasValue && !(yi > keepAboveV.Value)) continue;
+            double ph = w * ti;
             double model = a * Math.Sin(ph) + b * Math.Cos(ph) + c;
-            double d = usedY[i] - model;
+            double d = yi - model;
             residSq += d * d;
         }
         double residRms = Math.Sqrt(residSq / used);

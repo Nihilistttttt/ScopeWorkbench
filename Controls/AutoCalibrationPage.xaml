@@ -70,6 +70,25 @@
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto"/>
                                 <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <CheckBox x:Name="CalMultiAmpCheck" VerticalAlignment="Center"
+                                      Content="多幅度校准（幅度列表 × 频率列表逐档逐点）"
+                                      AutomationProperties.Name="多幅度校准"
+                                      ToolTip="勾选：按右侧幅度列表逐档校准（每个幅度 × 频率列表逐点闭环，结果都写入校准表；运行中顺序为 幅度→频率）；不勾：只校准上面的单个标称幅度"/>
+                            <TextBox x:Name="CalAmpsBox" Grid.Column="1" Width="400" Margin="10,0,0,0"
+                                     FontFamily="Consolas, Microsoft YaHei UI" FontSize="12"
+                                     Text="0.1:0.1:3.8" IsEnabled="False" VerticalAlignment="Center"
+                                     AutomationProperties.Name="幅度列表"
+                                     ToolTip="逗号/空格/分号分隔；每项可为单值（0.1）或区间 起:步:止（含端点，如 0.1:0.1:3.8 = 0.1~3.8 Vpp 步长 0.1）；支持 mV 后缀（100m）；上限 200 档"/>
+                            <TextBlock Grid.Column="2" Style="{StaticResource Meta}" Margin="10,0,0,0" VerticalAlignment="Center" TextWrapping="Wrap"
+                                       Text="Vpp（单位 V；支持 0.1:0.1:3.8 区间 = 0.1~3.8 步长 0.1；上限 200 档）"/>
+                        </Grid>
+
+                        <Grid Margin="0,8,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
                                 <ColumnDefinition Width="Auto"/>
                                 <ColumnDefinition Width="Auto"/>
                                 <ColumnDefinition Width="Auto"/>

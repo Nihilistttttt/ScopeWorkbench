@@ -474,8 +474,11 @@ public sealed class CalibrationRunner
             // 等至少 2 个整屏采集窗口（10 格 × 时基/格）：低频 10Hz 时基 0.05s/格 → 一屏 0.5s、等 1s，
             // 保证读到的是本轮 DG 参数下的新采集而不是上一轮的旧显示；高频由 SettleMs（默认 400ms）兜底。
             double tb = ScopeRanging.TimebaseForFrequency(frequencyHz, options.Periods);
-            int windowMs = (int)Math.Clamp(10.0 * tb * 1000.0, 0, 3000);
-            int settleMs = (int)Math.Clamp(Math.Max(options.SettleMs, 2.0 * windowMs), options.SettleMs, 6000);
+            // 整屏采集窗口（10 格）：1 Hz → 5 s。不能夹到 3 s：否则 6 s 等待只够 1.2 屏，切时基/挡位后第一次读到
+            // 的常是上一档设置的旧屏（12-17 实测 0.2Vpp@1Hz 首帧幅度×2、0.1Vpp@1Hz 首帧 0.44 Hz 乱码）。
+            // 所以等待至少 2 个整屏 + 1 s，且一致性比对两次采集之间至少间隔 1 个整屏，保证来自不同次扫描。
+            int windowMs = (int)Math.Clamp(10.0 * tb * 1000.0, 0, 6000);
+            int settleMs = (int)Math.Clamp(Math.Max(options.SettleMs, 2.0 * windowMs) + 1000, options.SettleMs, 14000);
             ct.WaitHandle.WaitOne(settleMs);
             WaitTriggerReady(ct);
 
@@ -513,7 +516,7 @@ public sealed class CalibrationRunner
                 }
                 prev = m;
                 prevCsv = csv;
-                ct.WaitHandle.WaitOne(220);
+                ct.WaitHandle.WaitOne(Math.Max(220, windowMs));
             }
             if (clipped)
             {

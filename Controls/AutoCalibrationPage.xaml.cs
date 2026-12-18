@@ -92,10 +92,12 @@ public partial class AutoCalibrationPage : UserControl
 
         // 参数改动在失焦时落盘（不打断输入）；联动开关立即落盘
         foreach (var box in new[] { CalTolVppBox, CalTolOffsetBox, CalTolImbalanceBox, CalTolPhaseBox, CalTolFreqBox,
-                                    CalMaxIterBox, CalPointsBox, CalManualVppBox, CalManualOffsetBox, CalFreqsBox })
+                                    CalMaxIterBox, CalPointsBox, CalManualVppBox, CalManualOffsetBox, CalFreqsBox, CalAmpsBox })
             box.LostFocus += (_, _) => PersistUiQuietly();
         CalChanBox.SelectionChanged += (_, _) => { if (!_loading) PersistUiQuietly(); };
         CalNominalBox.LostFocus += (_, _) => PersistUiQuietly();
+        CalMultiAmpCheck.Checked += (_, _) => { UpdateMultiAmpEnabled(); if (!_loading) PersistUiQuietly(); };
+        CalMultiAmpCheck.Unchecked += (_, _) => { UpdateMultiAmpEnabled(); if (!_loading) PersistUiQuietly(); };
         CalArmModeBox.SelectionChanged += (_, _) => OnArmModeChanged();
         CalArmRatioBox.LostFocus += (_, _) => PersistUiQuietly();
         CalScopeChBox.SelectionChanged += (_, _) => { if (!_loading) PersistUiQuietly(); };
@@ -108,6 +110,67 @@ public partial class AutoCalibrationPage : UserControl
     public bool LinkEnabled => CalLinkCheck.IsChecked == true;
     public int SelectedChannel => (CalChanBox.SelectedItem as ComboBoxItem)?.Tag?.ToString() == "2" ? 2 : 1;
     public double NominalVpp => CalNominalBox.BaseValue();
+
+    /// <summary>true = 多幅度校准：按幅度列表逐档 × 频率列表逐点（忽略标称幅度框）；false = 只校准单个标称幅度。</summary>
+    public bool MultiAmplitude => CalMultiAmpCheck.IsChecked == true;
+
+    /// <summary>多幅度时启用幅度列表并禁用单标称框（不勾反之）。</summary>
+    private void UpdateMultiAmpEnabled()
+    {
+        bool multi = CalMultiAmpCheck.IsChecked == true;
+        CalAmpsBox.IsEnabled = multi;
+        CalNominalBox.IsEnabled = !multi;
+    }
+
+    /// <summary>
+    /// 生效的标称幅度列表（Vpp；差分 = 差分输出峰峰值，单通道 = 该路峰峰值）。
+    /// 多幅度：解析幅度列表（逗号/空格分隔，单值或 起:步:止 区间含端点，支持 mV 后缀，上限 200 档）；否则返回 [标称幅度]。
+    /// 非法项抛 FormatException。
+    /// </summary>
+    public List<double> ParseAmplitudes()
+    {
+        if (!MultiAmplitude)
+        {
+            double nom = NominalVpp;
+            if (!double.IsFinite(nom) || nom <= 0 || nom > 5.0) throw new FormatException("标称幅度必须在 0~5 Vpp 内");
+            return new List<double> { nom };
+        }
+        var raw = CalAmpsBox.Text ?? "";
+        var tokens = raw.Split(new[] { ',', ';', '，', '；', ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+        var list = new List<double>();
+        foreach (var token in tokens)
+        {
+            var tk = token.Trim();
+            if (tk.Contains(':') || tk.Contains('：'))
+            {
+                var parts = tk.Replace('：', ':').Split(':', StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length != 3) throw new FormatException($"幅度区间 \"{token}\" 必须为 起:步:止 三段（例 0.1:0.1:3.8）");
+                double a = ParseAmpToken(parts[0], token), step = ParseAmpToken(parts[1], token), c = ParseAmpToken(parts[2], token);
+                if (!(step > 0)) throw new FormatException($"幅度区间 \"{token}\" 步长必须大于 0");
+                if (c < a - 1e-12) throw new FormatException($"幅度区间 \"{token}\" 终止值小于起始值");
+                int n = (int)Math.Floor((c - a) / step + 1e-9) + 1;
+                if (n > 200) throw new FormatException($"幅度区间 \"{token}\" 共 {n} 档，超过上限 200");
+                for (int i = 0; i < n; i++) list.Add(Math.Round(a + i * step, 6));
+            }
+            else list.Add(ParseAmpToken(tk, token));
+            if (list.Count > 200) throw new FormatException("幅度列表超过上限 200 档");
+        }
+        if (list.Count == 0) throw new FormatException("幅度列表为空（示例：0.1:0.1:3.8 或 0.1, 0.5, 1, 2）");
+        foreach (var v in list)
+            if (!(v >= 0.001 && v <= 5.0)) throw new FormatException($"幅度 {v:0.######} Vpp 超出允许范围 0.001~5 Vpp");
+        return list;
+    }
+
+    private static double ParseAmpToken(string raw, string tokenForErr)
+    {
+        var t = raw.Trim();
+        double mul = 1;
+        if (t.EndsWith("mV", StringComparison.OrdinalIgnoreCase)) { mul = 1e-3; t = t[..^2]; }
+        else if (t.EndsWith("V", StringComparison.OrdinalIgnoreCase)) { t = t[..^1]; }
+        if (!double.TryParse(t.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var v) || !double.IsFinite(v))
+            throw new FormatException($"幅度列表里的 \"{tokenForErr}\" 不是有效数字（示例：0.1:0.1:3.8）");
+        return v * mul;
+    }
 
     private string ArmModeTag => (CalArmModeBox.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "";
 
@@ -654,6 +717,8 @@ public partial class AutoCalibrationPage : UserControl
         {
             CalChanBox.SelectedIndex = s.Channel == 2 ? 1 : 0;
             CalNominalBox.SetBaseValue(s.NominalVpp, silent: true, preferredUnit: "V");
+            CalMultiAmpCheck.IsChecked = s.MultiAmplitude;
+            CalAmpsBox.Text = s.AmplitudeList;
             SetArmControls(s.PerArmRatio, s.Mode, s.TargetScopeChannel);
             CalFreqsBox.Text = s.FrequencyList;
             CalMaxIterBox.Text = s.MaxIterations.ToString(CultureInfo.InvariantCulture);
@@ -671,6 +736,7 @@ public partial class AutoCalibrationPage : UserControl
             CalLinkStatusText.Text = s.LinkEnabled ? "联动 开启" : "联动 关闭";
         }
         finally { _loading = false; }
+        UpdateMultiAmpEnabled();
     }
 
     private void OnLinkToggled(bool enabled)
@@ -692,6 +758,8 @@ public partial class AutoCalibrationPage : UserControl
             _ui.Mode = SelectedMode;
             _ui.TargetScopeChannel = TargetScopeChannel;
             _ui.NominalVpp = NominalVpp;
+            _ui.MultiAmplitude = MultiAmplitude;
+            _ui.AmplitudeList = (CalAmpsBox.Text ?? "").Trim();
             _ui.PerArmRatio = PerArmRatio;
             _ui.FrequencyList = (CalFreqsBox.Text ?? "").Trim();
             _ui.MaxIterations = (int)Math.Clamp(ParseDoubleOr(CalMaxIterBox.Text, _ui.MaxIterations), 1, 30);

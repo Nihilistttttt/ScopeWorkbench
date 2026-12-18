@@ -477,6 +477,10 @@ public sealed class CalibrationUiSettings
     /// <summary>单通道模式下被测的示波器通道（1 = CH1，2 = CH2）；差分模式忽略。</summary>
     public int TargetScopeChannel { get; set; } = 1;
     public double NominalVpp { get; set; } = 1.0;
+    /// <summary>true = 多幅度校准：按 AmplitudeList 逐档 × 频率列表逐点；false = 只校准 NominalVpp 单档。</summary>
+    public bool MultiAmplitude { get; set; }
+    /// <summary>多幅度校准的幅度列表文本（Vpp；逗号/空格分隔，或 起:步:止 区间，如 0.1:0.1:3.8；上限 200 档）。</summary>
+    public string AmplitudeList { get; set; } = "0.1:0.1:3.8";
     /// <summary>电路适配每臂系数：每臂目标 = 标称 × 该系数；默认 0.5 = 本电路单端转差分（两臂各减半）；单通道恒 1。</summary>
     public double PerArmRatio { get; set; } = CalibrationAdapter.CircuitPerArmRatio;
     public string FrequencyList { get; set; } = "10, 100, 1k, 10k, 100k, 1M";
@@ -502,6 +506,7 @@ public sealed class CalibrationUiSettings
         s.Tolerances.Normalize();
         s.Channel = s.Channel == 2 ? 2 : 1;
         if (string.IsNullOrWhiteSpace(s.FrequencyList)) s.FrequencyList = "10, 100, 1k, 10k, 100k, 1M";
+        if (string.IsNullOrWhiteSpace(s.AmplitudeList)) s.AmplitudeList = "0.1:0.1:3.8";
         s.MaxIterations = Math.Clamp(s.MaxIterations, 1, 30);
         s.Points = Math.Clamp(s.Points, 100, 1000);
         s.Mode = CalibrationAdapter.NormalizeMode(s.Mode);

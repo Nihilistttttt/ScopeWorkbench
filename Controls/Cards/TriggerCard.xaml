@@ -240,6 +240,19 @@
                         <CheckBox Grid.Column="5" x:Name="AutoSaveResetCheck" Content="捕获后自动保存"
                                   FontSize="12.5" Margin="10,0,0,0"/>
                     </Grid>
+                    <!-- 12-17：初相门（复位捕获后算释放时刻输入正弦初相，>0 自动重抓） -->
+                    <Grid Margin="0,8,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <ToggleButton x:Name="ResetPhaseGateToggle" Content="初相&lt;0 才保留"
+                                      Style="{StaticResource PhoneSwitch}" IsChecked="True"
+                                      ToolTip="开：捕获后读 CH3 输入正弦，按 ESP 实际保持时间定位释放时刻；释放时初相 &gt; 0 则自动重新布防重抓（最多 12 次）；关：抓一次即停"/>
+                        <TextBlock Grid.Column="1" Style="{StaticResource Meta}" Margin="10,0,0,0"
+                                   VerticalAlignment="Center" Text="复位释放时输入初相 &gt;0 自动重抓"
+                                   TextTrimming="CharacterEllipsis"/>
+                    </Grid>
                     <Grid Margin="0,8,0,0">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto"/>

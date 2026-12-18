@@ -110,6 +110,141 @@
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto"/>
                                 <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="采波方式" Style="{StaticResource Label}"/>
+                            <ComboBox x:Name="AutoTestCaptureModeBox" Grid.Column="1" Width="300" Margin="8,0,12,0" SelectedIndex="0"
+                                      AutomationProperties.Name="采波方式"
+                                      ToolTip="内存 RAW：STOP 后分段读采集内存完整深度（每通道最多 25M 点），慢但保留全部采样；屏幕：只读屏显 NORM 1000 点，快">
+                                <ComboBoxItem Content="内存 RAW 完整深度（仔细，慢；1 Hz~10 kHz 约 70 s/帧）" Tag="raw"/>
+                                <ComboBoxItem Content="屏幕内 1000 点（快速，一轮约 2~3 分钟）" Tag="screen"/>
+                            </ComboBox>
+                            <TextBlock Grid.Column="2" Text="RAW = 读采集内存（完整深度，需 STOP）；屏幕 = 只读屏显 1000 点" Style="{StaticResource Meta}" VerticalAlignment="Center"/>
+                        </Grid>
+
+                        <Grid Margin="0,8,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="ESP" Style="{StaticResource Label}"/>
+                            <CheckBox x:Name="AutoTestNoEspCheck" Grid.Column="1" Margin="8,0,12,0" VerticalAlignment="Center"
+                                      Content="不使用 ESP（不含 ESP 也能测）"
+                                      AutomationProperties.Name="不使用 ESP"
+                                      ToolTip="勾选：跳过启动前 ESP 在线检查与每点方案A 复位事务，直接设 DG + 采集（拔掉 ESP 供电时用这个）；不勾：方案A 顺序事务（S 握手→保持复位→写 DG→回读→释放，需 ESP 在线）"/>
+                            <TextBlock Grid.Column="2" Text="勾选 = 跳过 ESP 握手与方案A 复位（拔掉 ESP 供电也能跑）；不勾 = 方案A 顺序事务（需 ESP 在线）" Style="{StaticResource Meta}" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                        </Grid>
+
+                        <Grid Margin="0,8,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="挡位" Style="{StaticResource Label}"/>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="8,0,12,0" VerticalAlignment="Center">
+                                <CheckBox x:Name="AutoTestFixedScaleCheck" VerticalAlignment="Center"
+                                          Content="固定挡位（分通道，不随幅度自动设）"
+                                          AutomationProperties.Name="固定挡位"
+                                          ToolTip="勾选：自动测试每点按下面 CH1~CH4 各自的固定挡位/偏置设置（不随 Vpp 自动设、CH4 不自动细挡）；不勾：自动按源 Vpp 设定（CH3 全波约占 8 格、CH1/CH2 = CH3 的 1/2、CH4 自动细挡 20 mV/div 起）"/>
+                                <CheckBox x:Name="AutoTestHalfCh12Check" Margin="12,0,0,0" VerticalAlignment="Center" IsChecked="True"
+                                          Content="CH1/CH2 = CH3 的 1/2"
+                                          AutomationProperties.Name="CH1CH2 取 CH3 一半挡位"
+                                          ToolTip="勾选（默认）：CH1、CH2 挡位自动取 CH3 的一半（CH1/CH2 各承担差分信号的一半幅度→与 CH3 占同样格数，量化误差最小）；自动/固定模式都生效，此时 CH1/CH2 挡位框只显示推导值不可编辑；不勾：CH1/CH2 用各自框里的值（自动模式则与 CH3 同挡）"/>
+                            </StackPanel>
+                            <TextBlock Grid.Column="2" Text="最佳占屏：Vpp ≈ 8 格（峰值 ±4 格，留 1 格余量）" Style="{StaticResource Meta}" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                        </Grid>
+
+                        <Grid Margin="0,8,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <CheckBox x:Name="AutoTestMeasureModeCheck" Grid.Column="0" VerticalAlignment="Center" FontWeight="SemiBold"
+                                      Content="自动测量模式（按键切换）"
+                                      AutomationProperties.Name="自动测量模式"
+                                      ToolTip="勾选（按键切换）：不扫幅度/频率，用当前信号按「测量方案」逐个测。流程：复位统计 → 等统计次数满 N（默认 10）→ 保存 1 帧（BMP 截图 + CSV + JSON）→ 复位统计 → 下一帧；每个测量方案保存 M 帧（默认 3）。挡位：CH3/CH4 同挡 ≈8 格、CH1/CH2 = CH3/2、偏置全 0（CH4 不再单独细挡/偏置）；不走 ESP、不改信号源参数；结束时关信号源/电源输出"/>
+                            <TextBlock Grid.Column="1" Text="统计次数" Style="{StaticResource Label}" Margin="14,0,0,0"/>
+                            <TextBox x:Name="AutoTestStatCountBox" Grid.Column="2" Width="36" Margin="4,0,0,0" Text="10"
+                                     AutomationProperties.Name="统计次数" ToolTip="每帧要求示波器统计累计的次数（满 N 次才保存该帧，保存后复位统计）"/>
+                            <TextBlock Grid.Column="3" Text="每方案帧数" Style="{StaticResource Label}" Margin="12,0,0,0"/>
+                            <TextBox x:Name="AutoTestSchemeFramesBox" Grid.Column="4" Width="32" Margin="4,0,0,0" Text="3"
+                                     AutomationProperties.Name="每方案帧数" ToolTip="每个测量方案保存的帧数（每帧 = 统计满 N 次后的 1 张 BMP + 1 份 CSV + 1 份 JSON）"/>
+                            <TextBlock Grid.Column="5" Text="方案" Style="{StaticResource Label}" Margin="12,0,0,0"/>
+                            <TextBox x:Name="AutoTestSchemeNamesBox" Grid.Column="6" Width="200" Margin="4,0,0,0" FontFamily="Consolas, Microsoft YaHei UI"
+                                     Text="测量方案1, 测量方案2"
+                                     AutomationProperties.Name="测量方案名单"
+                                     ToolTip="逗号分隔的测量方案名（按顺序逐个测量）；留空 = 全部测量方案；仅勾选「自动测量模式」时生效"/>
+                            <TextBlock Grid.Column="7" Text="逗号分隔，留空=全部方案" Style="{StaticResource Meta}" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                        </Grid>
+
+                        <Grid Margin="56,4,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="34"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition/>
+                                <RowDefinition/>
+                                <RowDefinition/>
+                                <RowDefinition/>
+                            </Grid.RowDefinitions>
+                            <TextBlock Grid.Row="0" Grid.Column="0" Text="CH1" Style="{StaticResource Meta}" VerticalAlignment="Center"/>
+                            <TextBox x:Name="AutoTestFixedScaleCh1Box" Grid.Row="0" Grid.Column="1" Width="58" Text="0.09" VerticalContentAlignment="Center" Margin="0,2,0,2"
+                                     AutomationProperties.Name="CH1 固定挡位" ToolTip="CH1 固定挡位 V/div（CH1=XI_P/差分一端，幅值≈CH3 一半）；勾「CH1/CH2 = CH3 的 1/2」时显示 CH3/2 且不可编辑"/>
+                            <TextBlock Grid.Row="0" Grid.Column="2" Text="V/div" Style="{StaticResource Meta}" Margin="4,0,10,0" VerticalAlignment="Center"/>
+                            <TextBlock Grid.Row="0" Grid.Column="3" Text="偏置" Style="{StaticResource Meta}" Margin="0,0,4,0" VerticalAlignment="Center"/>
+                            <TextBox x:Name="AutoTestFixedOffsetCh1Box" Grid.Row="0" Grid.Column="4" Width="58" Text="0" VerticalContentAlignment="Center" Margin="0,2,0,2"
+                                     AutomationProperties.Name="CH1 固定偏置" ToolTip="CH1 固定偏置 V；短接零点测用 0"/>
+                            <TextBlock Grid.Row="0" Grid.Column="5" Text="V" Style="{StaticResource Meta}" Margin="4,0,0,0" VerticalAlignment="Center"/>
+
+                            <TextBlock Grid.Row="1" Grid.Column="0" Text="CH2" Style="{StaticResource Meta}" VerticalAlignment="Center"/>
+                            <TextBox x:Name="AutoTestFixedScaleCh2Box" Grid.Row="1" Grid.Column="1" Width="58" Text="0.09" VerticalContentAlignment="Center" Margin="0,2,0,2"
+                                     AutomationProperties.Name="CH2 固定挡位" ToolTip="CH2 固定挡位 V/div（CH2=XI_N/差分另一端，幅值≈CH3 一半）；勾「CH1/CH2 = CH3 的 1/2」时显示 CH3/2 且不可编辑"/>
+                            <TextBlock Grid.Row="1" Grid.Column="2" Text="V/div" Style="{StaticResource Meta}" Margin="4,0,10,0" VerticalAlignment="Center"/>
+                            <TextBlock Grid.Row="1" Grid.Column="3" Text="偏置" Style="{StaticResource Meta}" Margin="0,0,4,0" VerticalAlignment="Center"/>
+                            <TextBox x:Name="AutoTestFixedOffsetCh2Box" Grid.Row="1" Grid.Column="4" Width="58" Text="0" VerticalContentAlignment="Center" Margin="0,2,0,2"
+                                     AutomationProperties.Name="CH2 固定偏置" ToolTip="CH2 固定偏置 V；短接零点测用 0"/>
+                            <TextBlock Grid.Row="1" Grid.Column="5" Text="V" Style="{StaticResource Meta}" Margin="4,0,0,0" VerticalAlignment="Center"/>
+
+                            <TextBlock Grid.Row="2" Grid.Column="0" Text="CH3" Style="{StaticResource Meta}" VerticalAlignment="Center"/>
+                            <TextBox x:Name="AutoTestFixedScaleCh3Box" Grid.Row="2" Grid.Column="1" Width="58" Text="0.18" VerticalContentAlignment="Center" Margin="0,2,0,2"
+                                     AutomationProperties.Name="CH3 固定挡位" ToolTip="CH3 固定挡位 V/div（CH3=XI_SE 全波，1.5 Vpp 取 0.18~0.19 约 8 格）；CH1/CH2 = 本值的一半（勾选时自动推导）"/>
+                            <TextBlock Grid.Row="2" Grid.Column="2" Text="V/div" Style="{StaticResource Meta}" Margin="4,0,10,0" VerticalAlignment="Center"/>
+                            <TextBlock Grid.Row="2" Grid.Column="3" Text="偏置" Style="{StaticResource Meta}" Margin="0,0,4,0" VerticalAlignment="Center"/>
+                            <TextBox x:Name="AutoTestFixedOffsetCh3Box" Grid.Row="2" Grid.Column="4" Width="58" Text="0" VerticalContentAlignment="Center" Margin="0,2,0,2"
+                                     AutomationProperties.Name="CH3 固定偏置" ToolTip="CH3 固定偏置 V；短接零点测用 0"/>
+                            <TextBlock Grid.Row="2" Grid.Column="5" Text="V" Style="{StaticResource Meta}" Margin="4,0,0,0" VerticalAlignment="Center"/>
+
+                            <TextBlock Grid.Row="3" Grid.Column="0" Text="CH4" Style="{StaticResource Meta}" VerticalAlignment="Center"/>
+                            <TextBox x:Name="AutoTestFixedScaleCh4Box" Grid.Row="3" Grid.Column="1" Width="58" Text="0.24" VerticalContentAlignment="Center" Margin="0,2,0,2"
+                                     AutomationProperties.Name="CH4 固定挡位" ToolTip="CH4 固定挡位 V/div（CH4=UO；固定模式不再自动细挡，如全波 UO≈1 Vpp 取 0.24，残差细看取 0.02~0.05 + 偏置）"/>
+                            <TextBlock Grid.Row="3" Grid.Column="2" Text="V/div" Style="{StaticResource Meta}" Margin="4,0,10,0" VerticalAlignment="Center"/>
+                            <TextBlock Grid.Row="3" Grid.Column="3" Text="偏置" Style="{StaticResource Meta}" Margin="0,0,4,0" VerticalAlignment="Center"/>
+                            <TextBox x:Name="AutoTestFixedOffsetCh4Box" Grid.Row="3" Grid.Column="4" Width="58" Text="0" VerticalContentAlignment="Center" Margin="0,2,0,2"
+                                     AutomationProperties.Name="CH4 固定偏置" ToolTip="CH4 固定偏置 V；全波 UO 用 0，残差细看用 −(DG 峰值+20 mV)"/>
+                            <TextBlock Grid.Row="3" Grid.Column="5" Text="V" Style="{StaticResource Meta}" Margin="4,0,0,0" VerticalAlignment="Center"/>
+
+                            <TextBlock Grid.Row="0" Grid.RowSpan="4" Grid.Column="6" Style="{StaticResource Meta}" Margin="10,0,0,0" VerticalAlignment="Center" TextWrapping="Wrap"
+                                       Text="V/div + 偏置 V；自动模式：CH3 按源 Vpp 占 ~8 格、CH1/CH2=CH3/2、CH4 细挡 20 mV/div 起。固定模式勾选后按上表逐通道下发（CH4 不再自动细挡）。"/>
+                        </Grid>
+
+                        <Grid Margin="0,8,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
                                 <ColumnDefinition Width="Auto"/>
                                 <ColumnDefinition Width="*"/>
                             </Grid.ColumnDefinitions>
@@ -124,7 +259,7 @@
                         </Grid>
 
                         <TextBlock Style="{StaticResource Meta}" Margin="0,10,0,0" TextWrapping="Wrap" Width="620"
-                                   Text="流程：开始前检查 示波器/信号源/电源输出 已连接 + ESP 在线（未连接不启动）+ 待测点是否都有信号源自校准记录（缺失则询问是否先去自动校准）。逐点：校准表取 DG 实际 Vpp/偏置（无记录用标称）→ 应用（方案A：ESP 'S' 握手 → 1 保持复位 GPIO0 HIGH → 写 DG → 回读频率一致 → 2 GPIO0 LOW 释放）→ 时基按频点设置 → CH1/CH2 与 XI_SE 全波挡位、UO 通道细挡位（20mV/div、偏置 = −(DG 峰值+20mV)，LSB≈0.6mV）→ 按帧保存（STOP→截图→4 通道 1000 点 CSV→恢复 RUN）→ 解析拟合。任一 ESP 握手/复位无回执 → 立即中止并保留已完成点。测完自动导出 xlsx+误差曲线，并把信号源/电源输出逐个关闭并回读确认。"/>
+                                   Text="流程：开始前检查 示波器/信号源/电源输出 已连接 + ESP 在线（未连接不启动；勾「不使用 ESP」则跳过 ESP 检查与每点方案A 复位，直接设 DG 采集）；勾「固定挡位」则每点按 CH1~CH4 各自填写的挡位/偏置下发（不随 Vpp 变、CH4 不再细挡；勾「CH1/CH2 = CH3 的 1/2」时 CH1/CH2 自动取 CH3 一半）+ 待测点是否都有信号源自校准记录（缺失则询问是否先去自动校准）。逐点：校准表取 DG 实际 Vpp/偏置（无记录用标称）→ 应用（方案A：ESP 'S' 握手 → 1 保持复位 GPIO0 HIGH → 写 DG → 回读频率一致 → 2 GPIO0 LOW 释放）→ 时基按频点设置 → 挡位（自动：CH3 XI_SE 全波按 Vpp 占 ~8 格、CH1/CH2 = CH3 的 1/2；CH4 UO 通道细挡位 20mV/div、偏置 = −(DG 峰值+20mV)）→ 按帧保存（STOP→截图→按「采波方式」取 4 通道：内存 RAW 完整深度 或 屏显 NORM 1000 点→恢复 RUN；分析直接用内存数组）→ 解析拟合。任一 ESP 握手/复位无回执 → 立即中止并保留已完成点。测完自动导出 xlsx+误差曲线，并把信号源/电源输出逐个关闭并回读确认。"/>
                     </StackPanel>
                 </GroupBox>
             </ctrl:CardFrame>

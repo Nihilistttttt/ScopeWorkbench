@@ -33,6 +33,13 @@ public partial class MainWindow
     private string _autoTestDir = "";
     private string _autoTestRunStamp = "";
     private string _autoTestWiringText = "";
+    private string _autoTestCaptureText = "";
+    private bool _autoTestRawMemory = true;
+    private bool _autoTestWithoutEsp;
+    private bool _autoTestFixedScaleOn;
+    private bool _autoTestHalfCh12 = true;
+    private double[] _autoTestFixedScaleCh = new double[5];
+    private double[] _autoTestFixedOffsetCh = new double[5];
     private string _autoTestStatus = "空闲";
     private string _autoTestExportXlsx = "";
     private string _autoTestExportPng = "";
@@ -44,6 +51,35 @@ public partial class MainWindow
     /// <summary>单帧原始记录（落盘 AT_frames.json，便于事后离线复核）。</summary>
     private sealed record AutoTestFrameRecord(
         double FrequencyHz, double NominalVpp, int Frame, string Prefix, bool Ok, string Error, PeakDetFrameResult? Result);
+
+    /// <summary>自动测量模式：一帧记录（AM_frames.json）。每帧 = 统计满 StatCount 次后的 1 张 BMP + 1 份 CSV + 1 份 JSON + 示波器自带测量读数。</summary>
+    private sealed class AutoMeasureFrameRecord
+    {
+        public int SchemeIndex { get; set; }
+        public string SchemeName { get; set; } = "";
+        public int Frame { get; set; }
+        public string Prefix { get; set; } = "";
+        public bool Ok { get; set; }
+        public string Error { get; set; } = "";
+        public double FrequencyHz { get; set; }
+        public double DgVpp { get; set; }
+        public double DgOffsetV { get; set; }
+        public int StatTarget { get; set; }
+        public long StatCount { get; set; }
+        public string ScaleSummary { get; set; } = "";
+        public List<Dictionary<string, object?>> ScopeStats { get; set; } = new();
+        public double UoMeanMv { get; set; } = double.NaN;
+        public double UoRippleMv { get; set; } = double.NaN;
+        public double DiffPeakMv { get; set; } = double.NaN;
+        public double XiPeakMv { get; set; } = double.NaN;
+        public double SysMv { get; set; } = double.NaN;
+        public double S1Mv { get; set; } = double.NaN;
+        public double S2Mv { get; set; } = double.NaN;
+        public double S3Mv { get; set; } = double.NaN;
+    }
+
+    private readonly List<AutoMeasureFrameRecord> _amFrames = new();
+    private bool _autoTestMeasureMode;
 
     /// <summary>可预期的中止（信号源应用失败/设备掉线等）：中止整轮但保留已完成点并正常收尾（导出 + 关电）。</summary>
     private sealed class AutoTestAbortException : Exception
@@ -75,6 +111,104 @@ public partial class MainWindow
         if (double.IsNaN(a) || double.IsNaN(b)) return false;
         if (double.IsInfinity(a) || double.IsInfinity(b)) return a.Equals(b);
         return Math.Abs(a - b) <= Math.Max(1e-12, relTol * Math.Max(Math.Abs(a), Math.Abs(b)));
+    }
+
+    // ---------------- ESP 无回执自愈（自动测试：多等 + 自动重扫） ----------------
+
+    // 12-17 用户要求：自动测试里 ESP 没有回复时，多给等待时间；仍不通就自动重扫热点网段、更新 IP 再连。
+    // 适用两处：开始测试前的在线握手（EnsureEspOnlineWithRediscoveryAsync）；每个频点应用时的方案A 事务（ApplyGeneratorCoreInnerAsync）。
+    private const int EspAckTimeoutMs = 1500;          // 单条命令等回执（原 S 400 / 1、2 各 500 ms）
+    private const int EspHandshakeTriesPerIp = 3;      // 同一 IP 连续握手次数（每次 1.5 s）
+    private const int EspHandshakeRetryDelayMs = 600;  // 同一 IP 两次握手之间
+    private const int EspRescanRounds = 3;             // 握手全失败后重扫热点网段的轮数
+    private const int EspRescanProbeTimeoutMs = 800;   // 重扫时每个 IP 的 TCP 探测超时（原 350 ms）
+    private const int EspRescanRetryDelayMs = 1500;    // 两轮重扫之间 / 重扫后重试前
+    private const int EspTxApplyTries = 2;             // 频点应用的方案A 事务最多尝试次数（首次 + ESP 无回执时重扫后再试 1 次）
+
+    private readonly SemaphoreSlim _espScanGate = new(1, 1);
+
+    /// <summary>
+    /// 重扫热点网段找 ESP。返回选中的 IP（原 IP 若仍在列表里优先保留，避免无谓改地址）；没找到返回 null。
+    /// 只扫描不改界面/设置，由调用方握手成功后再 AdoptEspHostAsync。
+    /// </summary>
+    private async Task<string?> RescanEspHostsAsync(string? logWhy, int probeTimeoutMs)
+    {
+        await _espScanGate.WaitAsync();
+        try
+        {
+            if (!string.IsNullOrEmpty(logWhy)) Log(logWhy);
+            int timeout = Math.Clamp(probeTimeoutMs, 150, 5000);
+            var list = await Task.Run(() => DeviceDiscovery.FindEspAsync(
+                new Progress<string>(s => Log("[ESP 重扫] " + s)), default, timeout));
+            if (list.Count == 0)
+            {
+                Log($"[ESP 重扫] 192.168.137.2~254:8080 均无响应（探测超时 {timeout} ms）");
+                return null;
+            }
+            string cur = await OnUiAsync(() => EspIpBox.Text.Trim());
+            string pick = list.FirstOrDefault(ip => string.Equals(ip, cur, StringComparison.OrdinalIgnoreCase)) ?? list[0];
+            Log($"[ESP 重扫] 发现 {list.Count} 个：{string.Join(", ", list)} → 采用 {pick}" + (list.Contains(cur) ? "（原 IP 仍在）" : ""));
+            return pick;
+        }
+        finally { _espScanGate.Release(); }
+    }
+
+    /// <summary>握手成功后把 ESP IP 写回设置、界面输入框和顶栏在线灯（线程安全，可后台调用）。</summary>
+    private async Task AdoptEspHostAsync(string host)
+    {
+        host = host.Trim();
+        if (host.Length == 0) return;
+        if (!string.Equals(_settings.EspHost, host, StringComparison.Ordinal))
+        {
+            _settings.EspHost = host;
+            _settings.Save();
+        }
+        await OnUiAsync(() =>
+        {
+            EspIpBox.Text = host;
+            MarkEspOnline(host);
+        });
+    }
+
+    /// <summary>
+    /// 自动测试启动前的 ESP 在线保证：原 IP 先多次长等待握手；全失败就重扫热点网段、采用新 IP 继续握手；
+    /// 重扫最多 <see cref="EspRescanRounds"/> 轮。成功返回最终 IP（已更新界面/设置），全失败返回 null。
+    /// </summary>
+    private async Task<string?> EnsureEspOnlineWithRediscoveryAsync(string initialIp)
+    {
+        string host = initialIp.Trim();
+        for (int round = 0; round <= EspRescanRounds; round++)
+        {
+            if (round > 0)
+            {
+                await OnUiAsync(() => AutoTestPage.SetStatus($"ESP 无响应，正在自动重扫连接（第 {round}/{EspRescanRounds} 轮）…"));
+                string? found = await RescanEspHostsAsync(
+                    $"[自动测试] ESP {host}:8080 握手无响应 → 自动重扫热点网段（第 {round}/{EspRescanRounds} 轮，探测超时 {EspRescanProbeTimeoutMs} ms）",
+                    EspRescanProbeTimeoutMs);
+                if (found == null)
+                {
+                    if (round < EspRescanRounds) await Task.Delay(EspRescanRetryDelayMs);
+                    continue;
+                }
+                if (!string.Equals(found, host, StringComparison.OrdinalIgnoreCase))
+                    Log($"[自动测试] ESP IP 已自动更新：{host} → {found}（原地址无响应）");
+                host = found;
+            }
+            for (int t = 1; t <= EspHandshakeTriesPerIp; t++)
+            {
+                bool ok = await Task.Run(() => new EspClient(host).TryHandshake(EspAckTimeoutMs));
+                if (ok)
+                {
+                    await AdoptEspHostAsync(host);
+                    Log($"[自动测试] ESP 握手成功（{host}:8080；单次等待 {EspAckTimeoutMs} ms，第 {t}/{EspHandshakeTriesPerIp} 次）");
+                    return host;
+                }
+                Log($"[自动测试] ESP {host}:8080 握手无回执（第 {t}/{EspHandshakeTriesPerIp} 次，单次等待 {EspAckTimeoutMs} ms）");
+                if (t < EspHandshakeTriesPerIp) await Task.Delay(EspHandshakeRetryDelayMs);
+            }
+        }
+        await OnUiAsync(MarkEspOffline);
+        return null;
     }
 
     // ---------------- 方案A：ESP 复位顺序事务（供自动校准等后台调用） ----------------
@@ -271,28 +405,43 @@ public partial class MainWindow
             return false;
         }
 
-        // ESP 在线握手（自动测试每个频点都依赖方案A 复位顺序事务，ESP 必须在线）
-        string espIp = EspIpBox.Text.Trim();
-        if (string.IsNullOrWhiteSpace(espIp))
+        if (cfg.MeasureMode)
         {
-            AutoTestPage.SetStatus("ESP IP 为空：无法进行复位顺序事务，拒绝启动");
-            Log("[自动测试] ESP IP 为空，拒绝启动");
-            return false;
+            // 12-17：自动测量模式只测当前信号，不切换 DG 幅度/频点 → 不需要 ESP 复位事务与自校准预检
+            Log("[自动测量模式] 跳过 ESP 在线检查与自校准预检（不切换信号源，只测当前信号）");
         }
-        bool espOk = await Task.Run(() => new EspClient(espIp).TryHandshake(500));
-        if (!espOk)
+        else if (cfg.WithoutEsp)
         {
-            AutoTestPage.SetStatus($"ESP 无响应（{espIp}:8080）：无法进行方案A 复位顺序事务，拒绝启动");
-            Log($"[自动测试] ESP {espIp}:8080 握手失败（S 无回执），拒绝启动");
-            return false;
+            // 12-17 用户要求：提供「不使用 ESP」选项（拔掉 ESP 供电排查干扰用）。跳过在线检查与每点方案A 复位。
+            Log("[自动测试] 不使用 ESP：跳过 ESP 在线检查，每点直接设 DG + 采集（不做方案A 复位事务）");
         }
-        MarkEspOnline(espIp);
-        Log($"[自动测试] ESP 握手成功（{espIp}:8080）");
+        else
+        {
+            // ESP 在线握手（自动测试每个频点都依赖方案A 复位顺序事务，ESP 必须在线）。
+            // 12-17：单次等 1.5 s × 3 次；仍无回执就自动重扫热点网段（最多 3 轮），更新 IP 后再握手。
+            string espIp = await OnUiAsync(() => EspIpBox.Text.Trim());
+            if (string.IsNullOrWhiteSpace(espIp))
+            {
+                AutoTestPage.SetStatus("ESP IP 为空：无法进行复位顺序事务，拒绝启动（或勾选「不使用 ESP」）");
+                Log("[自动测试] ESP IP 为空，拒绝启动");
+                return false;
+            }
+            AutoTestPage.SetStatus("正在检查 ESP 在线（最长约二十秒，无响应会自动重扫热点网段）…");
+            string? espOkIp = await EnsureEspOnlineWithRediscoveryAsync(espIp);
+            if (espOkIp == null)
+            {
+                AutoTestPage.SetStatus($"ESP 无响应（{espIp}:8080，已长等待并重扫 {EspRescanRounds} 轮）：无法进行方案A 复位顺序事务，拒绝启动（或勾选「不使用 ESP」）");
+                Log($"[自动测试] ESP {espIp}:8080 握手失败（单次等待 {EspAckTimeoutMs} ms×{EspHandshakeTriesPerIp} 次 + 重扫 {EspRescanRounds} 轮均无回执），拒绝启动");
+                return false;
+            }
+        }
 
-        // 自校准预检
-        var (candPoints, missing, unpassed) = AutoTestCalibCheck(cfg);
+        // 自校准预检（自动测量模式不换 DG 幅度/频点，跳过）
+        var (candPoints, missing, unpassed) = cfg.MeasureMode
+            ? (new List<(double Amp, double Freq)>(), new List<string>(), new List<string>())
+            : AutoTestCalibCheck(cfg);
         RefreshAutoTestCalibInfo();
-        if (missing.Count > 0)
+        if (!cfg.MeasureMode && missing.Count > 0)
         {
             string sample = missing.Count <= 10 ? string.Join("、", missing) : string.Join("、", missing.Take(10)) + $" …等 {missing.Count} 点";
             switch ((missingPolicy ?? "stop").ToLowerInvariant())
@@ -339,6 +488,7 @@ public partial class MainWindow
         var ct = _autoTestCts.Token;
         _autoTestPoints.Clear();
         _autoTestFrames.Clear();
+        _amFrames.Clear();
         _autoTestChApplied.Clear();
         _autoTestExportXlsx = "";
         _autoTestExportPng = "";
@@ -348,6 +498,23 @@ public partial class MainWindow
         _autoTestWiringText = cfg.Wiring == PeakDetWiring.Swapped
             ? "对调：CH1=XI_N, CH2=XI_P, CH3=UO, CH4=XI_SE（XI_SE 全波挡位）"
             : "标准：CH1=XI_P, CH2=XI_N, CH3=XI_SE, CH4=UO";
+        _autoTestRawMemory = cfg.RawMemory;
+        _autoTestWithoutEsp = cfg.WithoutEsp;
+        _autoTestFixedScaleOn = cfg.FixedScaleOn;
+        _autoTestHalfCh12 = cfg.HalfCh12;
+        _autoTestFixedScaleCh = (double[])cfg.FixedScaleCh.Clone();
+        _autoTestFixedOffsetCh = (double[])cfg.FixedOffsetCh.Clone();
+        _autoTestMeasureMode = cfg.MeasureMode;
+        _autoTestMathApplied = null;
+        if (cfg.HalfCh12)
+        {
+            double half = Math.Round(cfg.FixedScaleCh[3] / 2.0, 3);
+            _autoTestFixedScaleCh[1] = half;
+            _autoTestFixedScaleCh[2] = half;
+        }
+        _autoTestCaptureText = cfg.RawMemory
+            ? "内存 RAW 完整深度（仔细；每通道最多 25M 点，CSV 超 1M 行时等步长抽取，分析用内存 RAW）"
+            : "屏幕 NORM 1000 点（快速；仅屏显窗口 1000 点/通道，分析用该 1000 点）";
 
         string baseDir;
         try
@@ -383,7 +550,13 @@ public partial class MainWindow
         AutoTestPage.ClearResults();
         AutoTestPage.SetExportInfo("");
         AutoTestPage.SetRunning(true, "准备开始…");
-        AtLog($"自动测试开始：{cfg.AmplitudesVpp.Count} 幅度 × {cfg.FrequenciesHz.Count} 频率（联合={cfg.JointSweep}），每点 {cfg.FramesPerPoint} 帧，间隔 {cfg.GapPeriods:0.###} 周期，稳等 {cfg.SettleSeconds:0.###} s；接线：{_autoTestWiringText}；目录：{_autoTestDir}");
+        if (cfg.MeasureMode)
+        {
+            string schemeText = cfg.MeasureSchemes.Count > 0 ? string.Join("、", cfg.MeasureSchemes) : "全部测量方案";
+            AtLog($"自动测量模式开始：测当前信号（不换幅度/频点、不走 ESP）；测量方案：{schemeText}；每方案 {cfg.FramesPerScheme} 帧；每帧统计满 {cfg.StatCount} 次后保存（保存后复位统计）；采波：{_autoTestCaptureText}；挡位：CH3/CH4 同挡 ≈8 格、CH1/CH2 = CH3/2、偏置 0（CH4 不再单独细挡/偏置）；目录：{_autoTestDir}");
+        }
+        else
+            AtLog($"自动测试开始：{cfg.AmplitudesVpp.Count} 幅度 × {cfg.FrequenciesHz.Count} 频率（联合={cfg.JointSweep}），每点 {cfg.FramesPerPoint} 帧，间隔 {cfg.GapPeriods:0.###} 周期，稳等 {cfg.SettleSeconds:0.###} s；接线：{_autoTestWiringText}；采波：{_autoTestCaptureText}；ESP：{(_autoTestWithoutEsp ? "不使用（跳过握手与复位，直接设 DG）" : "方案A 顺序事务")}；挡位：{AutoTestScaleSummary()}；目录：{_autoTestDir}");
 
         await RunAutoTestLoopAsync(cfg, ct);
         return true;
@@ -429,6 +602,7 @@ public partial class MainWindow
         string prevTrigSource = "", prevTrigEdge = "";
         double prevTrigLevel = 0;
         var chanSnapshot = new Dictionary<int, (double Scale, double Offset)>();
+        var mathSnapshot = new Dictionary<int, (double Scale, double Offset, bool En)>();
         await OnUiAsync(() =>
         {
             prevBatchFollow = BatchFollow.IsChecked == true;
@@ -438,6 +612,7 @@ public partial class MainWindow
             prevTrigLevel = D(TrigLevelBox, 0);
             foreach (var r in _chanRows)
                 if (!r.IsMath) chanSnapshot[r.Index] = (r.Scale.Value, r.Offset.Value);
+                else mathSnapshot[r.Index] = (r.Scale.Value, r.Offset.Value, r.En.IsChecked == true);
         });
 
         string stopReason = "";
@@ -454,11 +629,15 @@ public partial class MainWindow
             {
                 if (_genChActive != 0) GenChannelCombo.SelectedIndex = 0;
                 if (BatchFollow.IsChecked == true) BatchFollow.IsChecked = false;
-                if (EspFollowFreqCheck is { IsChecked: false } espCheck) espCheck.IsChecked = true;
+                if (!cfg.MeasureMode && !cfg.WithoutEsp && EspFollowFreqCheck is { IsChecked: false } espCheck) espCheck.IsChecked = true;
                 SetComboText(TrigSourceBox, trigSrc);
                 SetBase(TrigLevelBox, 0);
             });
-            Log($"[自动测试] 测试期间：批量跟随源=关、ESP 跟随源=开（方案A 顺序事务）、信号源通道=CH1、触发源={trigSrc} 0V");
+            Log(cfg.MeasureMode
+                ? $"[自动测量模式] 测试期间：批量跟随源=关、ESP 不参与（不切信号源）、信号源通道=CH1、触发源={trigSrc} 0V"
+                : cfg.WithoutEsp
+                ? $"[自动测试] 测试期间：批量跟随源=关、不使用 ESP（ESP 跟随源不勾、不做方案A 复位）、信号源通道=CH1、触发源={trigSrc} 0V"
+                : $"[自动测试] 测试期间：批量跟随源=关、ESP 跟随源=开（方案A 顺序事务）、信号源通道=CH1、触发源={trigSrc} 0V");
             await ApplyTriggerCoreAsync(ComboText(TrigSourceBox), ComboText(TrigEdgeBox), D(TrigLevelBox, 0));
             await AutoTestDelayAsync(TimeSpan.FromMilliseconds(400), ct);
 
@@ -477,6 +656,13 @@ public partial class MainWindow
             // 对调接线时 XI_SE 也切到全波挡位（不用顶部截顶窗口），故关闭 keepAbove 过滤（-∞ = 全部点参与拟合）
             opt.ClippedKeepAboveV = cfg.Wiring == PeakDetWiring.Swapped ? double.NegativeInfinity : 0.405;
 
+            if (cfg.MeasureMode)
+            {
+                await RunAutoMeasureBodyAsync(cfg, scope, periods, opt, ct);
+                stopReason = "完成";
+            }
+            else
+            {
             int total = cfg.AmplitudesVpp.Count * cfg.FrequenciesHz.Count;
             int index = 0;
 
@@ -522,9 +708,11 @@ public partial class MainWindow
                         AtLog($"  {pointLabel}：使用校准 DG 实际 {hit.DgVpp:G6} Vpp / 偏置 {hit.DgOffset * 1000:0.##} mV（{(hit.Pass ? "达标" : "未达标")}）");
 
                     // 2) 应用（方案A：S 握手 → 保持复位 → 写 DG → 回读 → 释放复位；含时基跟随）
-                    bool applied = await ApplyGeneratorCoreAsync();
+                    bool applied = await ApplyGeneratorCoreAsync(useEsp: !cfg.WithoutEsp);
                     if (!applied)
-                        throw new AutoTestAbortException($"信号源 CH1 应用失败（{pointLabel}；ESP 无回执或 DG 写入失败，见日志）");
+                        throw new AutoTestAbortException(cfg.WithoutEsp
+                            ? $"信号源 CH1 应用失败（{pointLabel}；DG 写入/回读失败，见日志）"
+                            : $"信号源 CH1 应用失败（{pointLabel}；ESP 无回执或 DG 写入失败，见日志）");
                     if (_scope?.IsConnected != true) throw new AutoTestAbortException("示波器连接丢失");
                     if (_dg is not { IsOpen: true }) throw new AutoTestAbortException("信号源连接丢失");
 
@@ -549,15 +737,31 @@ public partial class MainWindow
                         throw new AutoTestAbortException($"DG 实际参数无效（Vpp={dgVpp}, 偏置={dgOff}），无法分析");
                     double dgPeak = dgVpp / 2 + dgOff;
 
-                    // 4) 挡位/偏置：CH1/CH2 与 XI_SE 全波挡位（随源 Vpp）；UO 通道细挡位（20 mV/div，偏置 −(峰值+20 mV)）
+                    // 4) 挡位/偏置：
+                    //    固定挡位 → 按 CH1~CH4 各自配置下发（不随 Vpp 变、CH4 不细挡；HalfCh12 时 CH1/CH2 = CH3/2）；
+                    //    自动 → CH3(XI_SE) 按源 Vpp 占 ≈8 格；CH1/CH2 各承担差分一半幅度 → 取 CH3 的 1/2（HalfCh12，默认）；
+                    //           CH4(UO) 细挡位（20 mV/div 起，偏置 −(峰值+20 mV)）
                     int uoCh = cfg.Wiring == PeakDetWiring.Swapped ? 3 : 4;
                     int xiCh = cfg.Wiring == PeakDetWiring.Swapped ? 4 : 3;
-                    double fullScale = NiceScaleForVpp(dgVpp);
-                    var (uoScale, uoOffset) = AutoTestUoRange(dgPeak);
-                    await AutoTestApplyChannelAsync(1, fullScale, 0);
-                    await AutoTestApplyChannelAsync(2, fullScale, 0);
-                    await AutoTestApplyChannelAsync(xiCh, fullScale, 0);
-                    await AutoTestApplyChannelAsync(uoCh, uoScale, uoOffset);
+                    if (cfg.FixedScaleOn)
+                    {
+                        for (int ch = 1; ch <= 4; ch++)
+                            await AutoTestApplyChannelAsync(ch, cfg.FixedScaleFor(ch), cfg.FixedOffsetFor(ch));
+                        // MATH1 随通道一起设竖直挡位（默认与 CH3 同挡、偏置 0）
+                        await AutoTestApplyMathAsync(1, cfg.FixedScaleFor(3), 0);
+                    }
+                    else
+                    {
+                        double fullScale = AutoTestFullScaleForVpp(dgVpp);
+                        double halfScale = cfg.HalfCh12 ? Math.Round(fullScale / 2.0, 3) : fullScale;
+                        var (uoScale, uoOffset) = AutoTestUoRange(dgPeak);
+                        await AutoTestApplyChannelAsync(1, halfScale, 0);
+                        await AutoTestApplyChannelAsync(2, halfScale, 0);
+                        await AutoTestApplyChannelAsync(xiCh, fullScale, 0);
+                        await AutoTestApplyChannelAsync(uoCh, uoScale, uoOffset);
+                        // MATH1 随通道一起设竖直挡位：差分幅值 ≈ 源 Vpp（CH1/CH2 各占一半）→ 与 CH3/CH4 同挡 ≈8 格、偏置 0
+                        await AutoTestApplyMathAsync(1, fullScale, 0);
+                    }
 
                     // 5) 稳定等待（低频至少 3 个周期，且不少于配置秒数）
                     double settle = Math.Max(cfg.SettleSeconds, Math.Min(10.0, 3.0 / f));
@@ -588,11 +792,12 @@ public partial class MainWindow
                         lastStart = frameStart;
 
                         Exception? saveErr = null;
+                        List<WaveformData>? savedWaves = null;
                         for (int attempt = 0; attempt < 2; attempt++)
                         {
                             try
                             {
-                                await SaveToPrefixCoreAsync(prefix, true, _autoTestDir);
+                                savedWaves = await SaveToPrefixCoreAsync(prefix, true, _autoTestDir, rawMemory: cfg.RawMemory);
                                 saveErr = null;
                                 break;
                             }
@@ -611,38 +816,54 @@ public partial class MainWindow
                             continue;
                         }
 
-                        var data = WaveCsv.Parse(csvPath);
-                        if (data == null)
+                        // 分析输入 = 保存时抓到的内存 RAW 完整深度波形（不回读 CSV：CSV 超 1M 行时是抽取副本）。
+                        // 仅在未拿到完整四通道内存波形时退回旧的 CSV 解析路径。
+                        double[]? times = null, c1 = null, c2 = null, c3 = null, c4 = null;
+                        if (savedWaves is { Count: >= 4 }
+                            && savedWaves[0].Times.Length >= 5
+                            && savedWaves.All(w => w.Volts.Length == savedWaves[0].Times.Length && w.Times.Length == savedWaves[0].Times.Length))
                         {
-                            frameFail++;
-                            lastErr = "CSV 解析失败: " + Path.GetFileName(csvPath);
-                            AtLog($"  {prefix} 分析失败：{lastErr}");
-                            _autoTestFrames.Add(new AutoTestFrameRecord(f, amp, k + 1, prefix, false, lastErr, null));
-                            continue;
+                            times = savedWaves[0].Times;
+                            c1 = savedWaves[0].Volts;
+                            c2 = savedWaves[1].Volts;
+                            c3 = savedWaves[2].Volts;
+                            c4 = savedWaves[3].Volts;
                         }
-                        double[]? c1 = null, c2 = null, c3 = null, c4 = null;
-                        foreach (var (name, volts) in data.Channels)
+                        else
                         {
-                            if (string.Equals(name, "CH1", StringComparison.OrdinalIgnoreCase)) c1 = volts;
-                            else if (string.Equals(name, "CH2", StringComparison.OrdinalIgnoreCase)) c2 = volts;
-                            else if (string.Equals(name, "CH3", StringComparison.OrdinalIgnoreCase)) c3 = volts;
-                            else if (string.Equals(name, "CH4", StringComparison.OrdinalIgnoreCase)) c4 = volts;
-                        }
-                        if (c1 == null || c2 == null || c3 == null || c4 == null
-                            || c1.Length != data.Times.Length || c2.Length != data.Times.Length
-                            || c3.Length != data.Times.Length || c4.Length != data.Times.Length)
-                        {
-                            frameFail++;
-                            lastErr = "CSV 缺少通道数据（需 CH1~CH4 且与时间列等长）";
-                            AtLog($"  {prefix} 分析失败：{lastErr}");
-                            _autoTestFrames.Add(new AutoTestFrameRecord(f, amp, k + 1, prefix, false, lastErr, null));
-                            continue;
+                            var data = WaveCsv.Parse(csvPath);
+                            if (data == null)
+                            {
+                                frameFail++;
+                                lastErr = "CSV 解析失败: " + Path.GetFileName(csvPath);
+                                AtLog($"  {prefix} 分析失败：{lastErr}");
+                                _autoTestFrames.Add(new AutoTestFrameRecord(f, amp, k + 1, prefix, false, lastErr, null));
+                                continue;
+                            }
+                            foreach (var (name, volts) in data.Channels)
+                            {
+                                if (string.Equals(name, "CH1", StringComparison.OrdinalIgnoreCase)) c1 = volts;
+                                else if (string.Equals(name, "CH2", StringComparison.OrdinalIgnoreCase)) c2 = volts;
+                                else if (string.Equals(name, "CH3", StringComparison.OrdinalIgnoreCase)) c3 = volts;
+                                else if (string.Equals(name, "CH4", StringComparison.OrdinalIgnoreCase)) c4 = volts;
+                            }
+                            if (c1 == null || c2 == null || c3 == null || c4 == null
+                                || c1.Length != data.Times.Length || c2.Length != data.Times.Length
+                                || c3.Length != data.Times.Length || c4.Length != data.Times.Length)
+                            {
+                                frameFail++;
+                                lastErr = "CSV 缺少通道数据（需 CH1~CH4 且与时间列等长）";
+                                AtLog($"  {prefix} 分析失败：{lastErr}");
+                                _autoTestFrames.Add(new AutoTestFrameRecord(f, amp, k + 1, prefix, false, lastErr, null));
+                                continue;
+                            }
+                            times = data.Times;
                         }
 
                         PeakDetFrameResult fr;
                         try
                         {
-                            fr = PeakDetAnalysis.AnalyzeFrame(data.Times, c1, c2, c3, c4, f, dgVpp, dgOff, opt);
+                            fr = PeakDetAnalysis.AnalyzeFrame(times!, c1!, c2!, c3!, c4!, f, dgVpp, dgOff, opt);
                         }
                         catch (Exception ex)
                         {
@@ -656,7 +877,7 @@ public partial class MainWindow
                         frameStarts.Add(frameStart);
                         _autoTestFrames.Add(new AutoTestFrameRecord(f, amp, k + 1, prefix, true, "", fr));
                         AtLog(string.Create(CultureInfo.InvariantCulture,
-                            $"  {prefix} 帧 {k + 1}/{cfg.FramesPerPoint}：dg {dgVpp:G6} Vpp/{dgOff * 1000:0.##} mV → UO {fr.UoMeanV * 1000:0.00} mV（纹波 {fr.UoRippleV * 1000:0.00}）| 差分峰 {fr.DiffPeakV * 1000:0.00} | XI 峰 {fr.XiPeakV * 1000:0.00}（n={fr.XiFitPoints}，rms {fr.XiFitResidRmsV * 1000:0.00}）| 系统 {fr.SysMv:+0.00;-0.00} | S1 {fr.S1Mv:+0.00;-0.00} | S2 {fr.S2Mv:+0.00;-0.00} | S3 {fr.S3Mv:+0.00;-0.00}"));
+                            $"  {prefix} 帧 {k + 1}/{cfg.FramesPerPoint}：dg {dgVpp:G6} Vpp/{dgOff * 1000:0.##} mV → UO {fr.UoMeanV * 1000:0.00} mV（纹波 {fr.UoRippleV * 1000:0.00}）| 差分峰 {fr.DiffPeakV * 1000:0.00} | XI 峰 {fr.XiPeakV * 1000:0.00}（n={fr.XiFitPoints}，rms {fr.XiFitResidRmsV * 1000:0.00}，{(cfg.RawMemory ? "RAW" : "屏显")} {c1!.Length} 点；XI max {fr.XiMaxV * 1000:0.00} / top1% {fr.XiTop1V * 1000:0.00}）| 系统 {fr.SysMv:+0.00;-0.00} | S1 {fr.S1Mv:+0.00;-0.00} | S2 {fr.S2Mv:+0.00;-0.00} | S3 {fr.S3Mv:+0.00;-0.00} | S3_vsMax {fr.S3VsMaxMv:+0.00;-0.00}"));
                     }
 
                     // 7) 汇总该点
@@ -676,6 +897,7 @@ public partial class MainWindow
                 }
             }
             stopReason = "完成";
+            }
         }
         catch (OperationCanceledException)
         {
@@ -701,7 +923,7 @@ public partial class MainWindow
             try
             {
                 // 恢复现场：通道挡位/偏置 → 触发 → 批量跟随源 → ESP 跟随源
-                await AutoTestRestoreWorkspaceAsync(chanSnapshot, prevTrigSource, prevTrigEdge, prevTrigLevel, prevBatchFollow, prevEspFollow);
+                await AutoTestRestoreWorkspaceAsync(chanSnapshot, prevTrigSource, prevTrigEdge, prevTrigLevel, prevBatchFollow, prevEspFollow, mathSnapshot);
             }
             catch (Exception ex) { AtLog("恢复现场异常：" + ex.Message); }
 
@@ -716,6 +938,11 @@ public partial class MainWindow
                     AutoTestPage.EnableExport(true);
                     AutoTestPage.SetExportInfo($"已自动导出：{Path.GetFileName(xlsx)}（误差汇总） / {Path.GetFileName(png)}（误差曲线）→ {_autoTestDir}");
                     AtLog($"已导出报告：{xlsx}；{png}");
+                }
+                else if (cfg.MeasureMode && _amFrames.Count > 0)
+                {
+                    AutoTestPage.EnableExport(false);
+                    AutoTestPage.SetExportInfo($"自动测量模式：已保存 {_amFrames.Count(f => f.Ok)}/{_amFrames.Count} 帧（AM_frames.json + 每帧 BMP/CSV/JSON）→ {_autoTestDir}");
                 }
                 else
                 {
@@ -737,8 +964,16 @@ public partial class MainWindow
             _autoTestRunning = false;
             try { _autoTestCts?.Dispose(); } catch { }
             _autoTestCts = null;
-            AutoTestPage.SetRunning(false, $"自动测试{stopReason}：共 {_autoTestPoints.Count} 点（有效 {_autoTestPoints.Count(p => p.Frames > 0)}），耗时 {(_autoTestFinishedAt - _autoTestStartedAt).TotalSeconds:F0} s");
-            AtLog($"自动测试结束：{stopReason}；共 {_autoTestPoints.Count} 点，有效 {_autoTestPoints.Count(p => p.Frames > 0)} 点，总耗时 {(_autoTestFinishedAt - _autoTestStartedAt).TotalSeconds:F0} s");
+            if (cfg.MeasureMode)
+            {
+                AutoTestPage.SetRunning(false, $"自动测量{stopReason}：{_amFrames.Count} 帧（有效 {_amFrames.Count(f => f.Ok)}），耗时 {(_autoTestFinishedAt - _autoTestStartedAt).TotalSeconds:F0} s");
+                AtLog($"自动测量结束：{stopReason}；共 {_amFrames.Count} 帧，有效 {_amFrames.Count(f => f.Ok)} 帧，总耗时 {(_autoTestFinishedAt - _autoTestStartedAt).TotalSeconds:F0} s");
+            }
+            else
+            {
+                AutoTestPage.SetRunning(false, $"自动测试{stopReason}：共 {_autoTestPoints.Count} 点（有效 {_autoTestPoints.Count(p => p.Frames > 0)}），耗时 {(_autoTestFinishedAt - _autoTestStartedAt).TotalSeconds:F0} s");
+                AtLog($"自动测试结束：{stopReason}；共 {_autoTestPoints.Count} 点，有效 {_autoTestPoints.Count(p => p.Frames > 0)} 点，总耗时 {(_autoTestFinishedAt - _autoTestStartedAt).TotalSeconds:F0} s");
+            }
         }
 
         // 写 points/frames JSON（best-effort）
@@ -753,9 +988,304 @@ public partial class MainWindow
                 JsonSerializer.Serialize(_autoTestPoints, opts), new UTF8Encoding(false));
             File.WriteAllText(Path.Combine(_autoTestDir, "AT_frames.json"),
                 JsonSerializer.Serialize(_autoTestFrames, opts), new UTF8Encoding(false));
+            if (cfg.MeasureMode)
+                File.WriteAllText(Path.Combine(_autoTestDir, "AM_frames.json"),
+                    JsonSerializer.Serialize(_amFrames, opts), new UTF8Encoding(false));
         }
         catch (Exception ex) { AtLog("写 JSON 失败：" + ex.Message); }
         _ = aborted;
+    }
+
+    // ---------------- 自动测量模式主体（12-17 用户要求） ----------------
+    // 不扫幅度/频率，用当前信号按「测量方案」逐个测：应用方案 → 统计显示 ON → 复位统计 → 等统计计数满 StatCount 次 →
+    // 保存 1 帧（BMP 截图 + CSV + JSON，走 SaveToPrefixCoreAsync）→ 立即复位统计 → 下一帧；每方案保存 FramesPerScheme 帧。
+    // 挡位：CH3/CH4 同挡（按当前 DG 实际 Vpp 占 ≈8 格）、CH1/CH2 = CH3/2、偏置全 0 —— CH4 不再单独细挡/偏置。
+
+    private static string AutoMeasureStatSource(string? src)
+    {
+        var s = (src ?? "").Trim();
+        if (s.StartsWith("MATH", StringComparison.OrdinalIgnoreCase)) return "MATH1";
+        foreach (var c in s) if (c >= '1' && c <= '4') return "CHANnel" + c;
+        return "CHANnel1";
+    }
+
+    private static async Task<string> AutoMeasureTryQueryAsync(ScopeClient scope, string scpi, int timeoutMs = 3000)
+    {
+        try { return await Task.Run(() => scope.Query(scpi, timeoutMs)); }
+        catch (Exception ex) { return "ERR:" + ex.Message; }
+    }
+
+    private static bool TryParseStatNum(string? raw, out double v)
+    {
+        v = double.NaN;
+        if (string.IsNullOrWhiteSpace(raw)) return false;
+        var t = raw.Trim().Split(new[] { ' ', ',', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
+        return double.TryParse(t, NumberStyles.Float, CultureInfo.InvariantCulture, out v);
+    }
+
+    /// <summary>挑一个能正常回读 CNT 的已开测量项作统计计数探针（按方案项顺序试）。</summary>
+    private static async Task<(string Item, string Source, string Label)> AutoMeasurePickProbeAsync(ScopeClient scope, IReadOnlyList<MeasurePreset> items)
+    {
+        foreach (var m in items.Take(10))
+        {
+            string item = m.Item, src = AutoMeasureStatSource(m.Source);
+            string raw = await AutoMeasureTryQueryAsync(scope, $":MEASure:STATistic:ITEM? CNT,{item},{src}", 3000);
+            if (TryParseStatNum(raw, out _)) return (item, src, $"{item}/{src}");
+        }
+        var f = items.FirstOrDefault();
+        string fi = f?.Item ?? "VPP";
+        string fs = AutoMeasureStatSource(f?.Source);
+        return (fi, fs, $"{fi}/{fs}");
+    }
+
+    /// <summary>逐项回读示波器自带统计值（CNT / 当前值 / 均值 / 最大 / 最小），失败记 ERR 文本不打断流程。</summary>
+    private static async Task<List<Dictionary<string, object?>>> AutoMeasureReadStatsAsync(ScopeClient scope, IReadOnlyList<MeasurePreset> items)
+    {
+        var list = new List<Dictionary<string, object?>>();
+        foreach (var m in items.Take(10))
+        {
+            string item = m.Item, src = AutoMeasureStatSource(m.Source);
+            var row = new Dictionary<string, object?> { ["item"] = item, ["source"] = src };
+            foreach (var (type, key) in new (string Type, string Key)[]
+            {
+                ("CNT", "cnt"), ("CURRent", "current"), ("AVERages", "average"), ("MAXimum", "max"), ("MINimum", "min"),
+            })
+            {
+                var raw = await AutoMeasureTryQueryAsync(scope, $":MEASure:STATistic:ITEM? {type},{item},{src}", 3000);
+                row[key] = raw.Trim();
+            }
+            list.Add(row);
+        }
+        return list;
+    }
+
+    private void WriteAutoMeasureFramesJsonBestEffort()
+    {
+        if (string.IsNullOrEmpty(_autoTestDir)) return;
+        try
+        {
+            var opts = new JsonSerializerOptions
+            {
+                WriteIndented = true,
+                NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals,
+            };
+            File.WriteAllText(Path.Combine(_autoTestDir, "AM_frames.json"), JsonSerializer.Serialize(_amFrames, opts), new UTF8Encoding(false));
+        }
+        catch (Exception ex) { AtLog("写 AM_frames.json 失败：" + ex.Message); }
+    }
+
+    private async Task RunAutoMeasureBodyAsync(AutoTestConfig cfg, ScopeClient scope, double periods, PeakDetOptions opt, CancellationToken ct)
+    {
+        int statTarget = Math.Max(1, cfg.StatCount);
+        int framesPerScheme = Math.Max(1, cfg.FramesPerScheme);
+
+        List<MeasureSet> sets = await OnUiAsync(() =>
+        {
+            var names = (cfg.MeasureSchemes ?? new List<string>()).Where(n => !string.IsNullOrWhiteSpace(n)).Select(n => n.Trim()).ToList();
+            var list = new List<MeasureSet>();
+            if (names.Count == 0) { list.AddRange(_measureSets); return list; }
+            foreach (var n in names)
+            {
+                var hit = _measureSets.FirstOrDefault(s => string.Equals(s.Name, n, StringComparison.OrdinalIgnoreCase));
+                if (hit == null) throw new AutoTestAbortException($"测量方案不存在：{n}");
+                list.Add(hit);
+            }
+            return list;
+        });
+        if (sets.Count == 0) throw new AutoTestAbortException("没有可用的测量方案（请先在测量卡保存/新建方案）");
+
+        // 当前信号参数：优先取信号源实机回读（不扫幅度/频率，不动 DG 设置）
+        double dgVpp = double.NaN, dgOff = double.NaN, freq = double.NaN;
+        var hw0 = _dgLastHw[0];
+        if (hw0 is { } hwR && hwR.Vpp > 0 && hwR.Freq > 0)
+        {
+            dgVpp = hwR.Vpp; dgOff = hwR.Offset; freq = hwR.Freq;
+        }
+        if (!(dgVpp > 0) || !(freq > 0))
+        {
+            var ui = await OnUiAsync(() => (Vpp: D(GenVppBox, double.NaN), Off: D(GenOffsetBox, 0), F: D(GenFreqBox, double.NaN)));
+            if (!(ui.Vpp > 0) || !(ui.F > 0)) throw new AutoTestAbortException("信号源当前 Vpp/频率无效（无实机回读，请确认信号源已连接且输出开启）");
+            dgVpp = ui.Vpp; dgOff = ui.Off; freq = ui.F;
+        }
+        if (!double.IsFinite(dgOff)) dgOff = 0;
+
+        // 最佳挡位（保持当前类似）：CH3/CH4 同挡 ≈8 格、CH1/CH2 = CH3/2、偏置全 0（CH4 不再单独细挡/偏置）
+        double fullScale = AutoTestFullScaleForVpp(dgVpp);
+        double halfScale = cfg.HalfCh12 ? Math.Round(fullScale / 2.0, 3) : fullScale;
+        string scaleText = string.Create(CultureInfo.InvariantCulture,
+            $"CH1/CH2 {halfScale:G5} V/div、CH3/CH4/MATH1 {fullScale:G5} V/div、偏置全 0（当前 {dgVpp:G6} Vpp @ {freq:G6} Hz，每挡 ≈8 格）");
+        double tbSec = ScopeRanging.TimebaseForFrequency(freq, periods);
+        await SetTimebaseCoreAsync(tbSec);
+        await AutoTestApplyChannelAsync(1, halfScale, 0);
+        await AutoTestApplyChannelAsync(2, halfScale, 0);
+        await AutoTestApplyChannelAsync(3, fullScale, 0);
+        await AutoTestApplyChannelAsync(4, fullScale, 0);
+        // MATH1（CH1−CH2）也带着改竖直挡位：差分 ≈ 源 Vpp，与 CH3/CH4 同挡（≈8 格）、偏置 0
+        await AutoTestApplyMathAsync(1, fullScale, 0);
+        AtLog($"自动测量：当前信号 {dgVpp:G6} Vpp / 偏置 {dgOff * 1000:0.##} mV @ {freq:G6} Hz；时基 {tbSec:G4} s/div；挡位：{scaleText}");
+
+        double settle = Math.Max(cfg.SettleSeconds, Math.Min(10.0, 3.0 / freq));
+        double frameWindow = Math.Max(1.0 / freq, tbSec * 14.0);
+        double pollTimeout = Math.Max(20.0, statTarget * frameWindow * 2.5 + 20.0);
+
+        for (int si = 0; si < sets.Count; si++)
+        {
+            ct.ThrowIfCancellationRequested();
+            var set = sets[si];
+            string schemeLabel = string.Create(CultureInfo.InvariantCulture, $"{set.Name}（{si + 1}/{sets.Count}）");
+            AutoTestPage.SetStatus($"自动测量：{schemeLabel} 应用测量方案…");
+            await OnUiAsync(() =>
+            {
+                SetComboText(MeasurePresetSelectBox, set.Name);
+                LoadMeasureRows(set.Items);
+            });
+            await SyncMeasureOrderAsync();
+            // 统计显示 ON（统计覆盖全部已开测量项；CLEAR ALL 后重新确保打开并对齐 UI 状态）
+            await Task.Run(() => scope.Write(":MEASure:STATistic:DISPlay ON"));
+            await OnUiAsync(() => SyncStatUi(true));
+            await AutoTestDelayAsync(TimeSpan.FromMilliseconds(300), ct);
+            var items = (set.Items ?? new List<MeasurePreset>()).Take(10).ToList();
+            if (items.Count == 0) throw new AutoTestAbortException($"测量方案「{set.Name}」没有测量项");
+            var (probeItem, probeSrc, probeLabel) = await AutoMeasurePickProbeAsync(scope, items);
+            AtLog($"自动测量：方案「{set.Name}」已应用 {items.Count} 项：{string.Join("、", items.Select(m => $"{m.Item}/{m.Source}"))}；统计计数探针 {probeLabel}，目标 {statTarget} 次/帧，共 {framesPerScheme} 帧");
+
+            await AutoTestDelayAsync(TimeSpan.FromSeconds(settle), ct);
+
+            for (int k = 1; k <= framesPerScheme; k++)
+            {
+                ct.ThrowIfCancellationRequested();
+                string prefix = string.Create(CultureInfo.InvariantCulture, $"AM_M{si + 1}_S{k}");
+                AutoTestPage.SetStatus($"自动测量：{schemeLabel} 第 {k}/{framesPerScheme} 帧 复位统计并等待 {statTarget} 次…");
+                await Task.Run(() => scope.Write(":MEASure:STATistic:RESet"));
+                await AutoTestDelayAsync(TimeSpan.FromMilliseconds(300), ct);
+
+                var waitSw = Stopwatch.StartNew();
+                long cnt = -1;
+                int badReads = 0;
+                string lastBad = "";
+                while (waitSw.Elapsed.TotalSeconds < pollTimeout)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    string raw = await AutoMeasureTryQueryAsync(scope, $":MEASure:STATistic:ITEM? CNT,{probeItem},{probeSrc}", 4000);
+                    if (TryParseStatNum(raw, out var d) && d >= 0)
+                    {
+                        badReads = 0;
+                        cnt = (long)Math.Round(d);
+                        if (cnt >= statTarget) break;
+                    }
+                    else
+                    {
+                        lastBad = (raw ?? "").Trim();
+                        if (++badReads >= 5)
+                            throw new AutoTestAbortException($"统计计数查询无有效回读（探针 {probeLabel}，回读 \"{lastBad}\"）");
+                    }
+                    AutoTestPage.SetStatus($"自动测量：{schemeLabel} 第 {k}/{framesPerScheme} 帧 统计 {Math.Max(0, cnt)}/{statTarget}（{waitSw.Elapsed.TotalSeconds:0} s）");
+                    await AutoTestDelayAsync(TimeSpan.FromMilliseconds(350), ct);
+                }
+                if (cnt < statTarget)
+                    AtLog($"自动测量：{schemeLabel} 第 {k} 帧统计未满（{cnt}/{statTarget}，已等 {waitSw.Elapsed.TotalSeconds:F1} s，超时 {pollTimeout:F0} s）→ 仍保存本帧（StatCount 如实记录）");
+                else
+                    AtLog($"自动测量：{schemeLabel} 第 {k} 帧统计满 {cnt}/{statTarget}（等待 {waitSw.Elapsed.TotalSeconds:F1} s）");
+
+                var stats = await AutoMeasureReadStatsAsync(scope, items);
+                var rec = new AutoMeasureFrameRecord
+                {
+                    SchemeIndex = si + 1,
+                    SchemeName = set.Name,
+                    Frame = k,
+                    Prefix = prefix,
+                    FrequencyHz = freq,
+                    DgVpp = dgVpp,
+                    DgOffsetV = dgOff,
+                    StatTarget = statTarget,
+                    StatCount = cnt,
+                    ScaleSummary = scaleText,
+                    ScopeStats = stats,
+                };
+
+                Exception? saveErr = null;
+                List<WaveformData>? savedWaves = null;
+                for (int attempt = 0; attempt < 2; attempt++)
+                {
+                    try
+                    {
+                        savedWaves = await SaveToPrefixCoreAsync(prefix, true, _autoTestDir, rawMemory: cfg.RawMemory);
+                        saveErr = null;
+                        break;
+                    }
+                    catch (Exception ex)
+                    {
+                        saveErr = ex;
+                        AtLog($"  {prefix} 保存失败（第 {attempt + 1}/2 次）：{ex.Message}");
+                        if (attempt == 0) await AutoTestDelayAsync(TimeSpan.FromSeconds(1.0), ct);
+                    }
+                }
+                // 保存后立即复位统计：下一帧重新从 0 计满 statTarget 次
+                try { await Task.Run(() => scope.Write(":MEASure:STATistic:RESet")); } catch { /* 复位失败不影响下一帧等待（CNT 只会更大） */ }
+
+                if (saveErr != null)
+                {
+                    rec.Ok = false;
+                    rec.Error = "保存失败: " + saveErr.Message;
+                    _amFrames.Add(rec);
+                    WriteAutoMeasureFramesJsonBestEffort();
+                    continue;
+                }
+
+                rec.Ok = true;
+                try
+                {
+                    string csvPath = Path.Combine(_autoTestDir, prefix + ".csv");
+                    double[]? times = null, c1 = null, c2 = null, c3 = null, c4 = null;
+                    if (savedWaves is { Count: >= 4 }
+                        && savedWaves[0].Times.Length >= 5
+                        && savedWaves.All(w => w.Volts.Length == savedWaves[0].Times.Length && w.Times.Length == savedWaves[0].Times.Length))
+                    {
+                        times = savedWaves[0].Times;
+                        c1 = savedWaves[0].Volts; c2 = savedWaves[1].Volts; c3 = savedWaves[2].Volts; c4 = savedWaves[3].Volts;
+                    }
+                    else
+                    {
+                        var data = WaveCsv.Parse(csvPath);
+                        if (data != null)
+                        {
+                            foreach (var (name, volts) in data.Channels)
+                            {
+                                if (string.Equals(name, "CH1", StringComparison.OrdinalIgnoreCase)) c1 = volts;
+                                else if (string.Equals(name, "CH2", StringComparison.OrdinalIgnoreCase)) c2 = volts;
+                                else if (string.Equals(name, "CH3", StringComparison.OrdinalIgnoreCase)) c3 = volts;
+                                else if (string.Equals(name, "CH4", StringComparison.OrdinalIgnoreCase)) c4 = volts;
+                            }
+                            if (c1 != null && c2 != null && c3 != null && c4 != null
+                                && c1.Length == data.Times.Length && c2.Length == data.Times.Length
+                                && c3.Length == data.Times.Length && c4.Length == data.Times.Length)
+                                times = data.Times;
+                        }
+                    }
+                    if (times == null || c1 == null || c2 == null || c3 == null || c4 == null)
+                        throw new InvalidOperationException("未取到完整四通道波形（CSV 解析失败/通道缺失）");
+                    var fr = PeakDetAnalysis.AnalyzeFrame(times, c1, c2, c3, c4, freq, dgVpp, dgOff, opt);
+                    rec.UoMeanMv = fr.UoMeanV * 1000;
+                    rec.UoRippleMv = fr.UoRippleV * 1000;
+                    rec.DiffPeakMv = fr.DiffPeakV * 1000;
+                    rec.XiPeakMv = fr.XiPeakV * 1000;
+                    rec.SysMv = fr.SysMv;
+                    rec.S1Mv = fr.S1Mv;
+                    rec.S2Mv = fr.S2Mv;
+                    rec.S3Mv = fr.S3Mv;
+                    AtLog(string.Create(CultureInfo.InvariantCulture,
+                        $"自动测量帧 {prefix}（{set.Name} 第 {k}/{framesPerScheme} 帧，统计 {cnt}/{statTarget}）：UO {rec.UoMeanMv:0.00} mV（纹波 {rec.UoRippleMv:0.00}）| 差分峰 {rec.DiffPeakMv:0.00} | XI 峰 {rec.XiPeakMv:0.00} | 系统 {rec.SysMv:+0.00;-0.00} mV | S1 {rec.S1Mv:+0.00;-0.00} | S2 {rec.S2Mv:+0.00;-0.00} | S3 {rec.S3Mv:+0.00;-0.00}"));
+                }
+                catch (Exception ex)
+                {
+                    rec.Ok = false;
+                    rec.Error = "分析失败: " + ex.Message;
+                    AtLog($"自动测量帧 {prefix} 分析失败：{ex.Message}");
+                }
+                _amFrames.Add(rec);
+                WriteAutoMeasureFramesJsonBestEffort();
+            }
+        }
     }
 
     // ---------------- 辅助：延迟 / 等待 / 点击 ----------------
@@ -801,6 +1331,72 @@ public partial class MainWindow
         double a = Math.Abs(dgPeak);
         double scale = a <= 0.55 ? 0.02 : a <= 1.0 ? 0.05 : a <= 2.0 ? 0.1 : 0.2;
         return (scale, -(dgPeak + 0.02));
+    }
+
+    /// <summary>自动测试全波挡位：按 Vpp 约占 8 格（峰值 ±4 格，留 1 格余量防毛刺削顶）取整数 mV 挡位。</summary>
+    private static double AutoTestFullScaleForVpp(double vpp)
+    {
+        double desiredMv = Math.Max(1e-6, vpp) / 8.0 * 1000.0;
+        double step = desiredMv < 10 ? 1.0 : desiredMv < 100 ? 5.0 : 10.0;
+        double roundedMv = Math.Ceiling(desiredMv / step - 1e-9) * step;
+        if (roundedMv < 1) roundedMv = 1;
+        return Math.Clamp(Math.Round(roundedMv / 1000.0, 9), 0.001, 10.0);
+    }
+
+    private (double Scale, double Offset)? _autoTestMathApplied;
+
+    /// <summary>
+    /// 12-17 用户要求：通道改竖直挡位时，MATH（数学/数字）通道也一起改——MATH1 与 CH3/CH4 同挡、偏置 0（差分幅值 ≈ 源 Vpp，占 ≈8 格）。
+    /// 走 ApplyMathCoreAsync 的收敛循环：写 OPER/SOUR 后示波器会异步把 MATH 的 SCAL/OFFS 重设回默认，不是一次写就完。
+    /// 与通道挡位同样做缓存：目标（挡位, 偏置）未变就跳过（避免每个频点都花收敛等待）。
+    /// </summary>
+    private async Task AutoTestApplyMathAsync(int n, double scale, double offset = 0)
+    {
+        if (_autoTestMathApplied is { } prev && NearlyEqual(prev.Scale, scale, 1e-4) && Math.Abs(prev.Offset - offset) <= 1e-3)
+            return;
+        string op = "SUBT", a = "CHAN1", b = "CHAN2";
+        bool en = true, inv = false, hasRow = false;
+        await OnUiAsync(() =>
+        {
+            var mrow = _chanRows.FirstOrDefault(r => r.IsMath && r.Index == n);
+            if (mrow == null) return;
+            hasRow = true;
+            // 测量项 MATH1 要出数，必须显示；MATH1 = CH1−CH2（方案里 MATH1 VAVG/VMAX/VMIN/VTOP 都依赖它）
+            if (mrow.En.IsChecked != true) mrow.En.IsChecked = true;
+            mrow.Scale.SetBaseValue(scale, silent: true);
+            mrow.Offset.SetBaseValue(offset, silent: true);
+            op = MathOp(ComboText(mrow.Oper));
+            a = MathSourceChan(ComboText(mrow.SrcA));
+            b = MathSourceChan(ComboText(mrow.SrcB));
+            inv = mrow.Inv.IsChecked == true;
+        });
+        if (!hasRow) AtLog($"MATH{n} 行不存在：直接按默认 CH1−CH2 下发挡位 {scale:G6} V/div、偏置 {offset:G6} V");
+        bool ok = await ApplyMathCoreAsync(n, en, op, a, b, scale, offset, inv);
+        _autoTestMathApplied = (scale, offset);
+        string rb;
+        try
+        {
+            var scope = _scope;
+            rb = scope is { IsConnected: true }
+                ? $"设备回读 SCAL {await Task.Run(() => scope.Query($":MATH{n}:SCAL?").Trim())} V/div, OFFS {await Task.Run(() => scope.Query($":MATH{n}:OFFS?").Trim())} V"
+                : "无示波器连接，未回读";
+        }
+        catch (Exception ex) { rb = "回读失败: " + ex.Message; }
+        AtLog($"MATH{n} 挡位/偏置：{scale:G6} V/div, {offset:G6} V（{(ok ? "已收敛" : "未收敛（被示波器异步重设覆盖）")}；{rb}）");
+    }
+
+    /// <summary>当前生效挡位说明（固定=分通道；自动=CH3 ≈8 格、CH1/CH2=CH3/2、CH4 细挡）。</summary>
+    private string AutoTestScaleSummary()
+    {
+        if (!_autoTestFixedScaleOn)
+            return _autoTestHalfCh12
+                ? "自动：CH3(XI_SE) 按源 Vpp 占 ≈8 格、CH1/CH2 = CH3/2（各占 ≈8 格）、CH4(UO) 细挡 20 mV/div 起（偏置 −(DG 峰值+20 mV)）、MATH1 = CH3 同挡偏置 0"
+                : "自动：CH1/CH2/CH3 按源 Vpp 占 ≈8 格（同挡）、CH4(UO) 细挡 20 mV/div 起（偏置 −(DG 峰值+20 mV)）、MATH1 = CH3 同挡偏置 0";
+        var parts = new string[4];
+        for (int ch = 1; ch <= 4; ch++)
+            parts[ch - 1] = $"CH{ch} {_autoTestFixedScaleCh[ch]:G5} V/div 偏置 {_autoTestFixedOffsetCh[ch]:G5} V";
+        return "固定分通道：" + string.Join("；", parts) + (_autoTestHalfCh12 ? "（CH1/CH2 = CH3/2）" : "")
+            + string.Create(CultureInfo.InvariantCulture, $"；MATH1 {_autoTestFixedScaleCh[3]:G5} V/div 偏置 0");
     }
 
     /// <summary>把某通道设到指定挡位/偏置并下发（与界面通道行同一路径）；与已下发值一致则跳过。</summary>
@@ -939,11 +1535,22 @@ public partial class MainWindow
             ["系统误差口径"] = "Sys = UO 均值 − 差分拟合正峰值（正峰值 = 直流 + 幅度）；S1/S2 单列，不计入系统误差",
             ["S1 转接板 单端→差分（不计入系统）"] = "差分拟合正峰值 − DG 单端峰值(Vpp/2+偏置)；增益 = 差分拟合幅度 / (Vpp/2)",
             ["S2 差分→单端（不计入系统）"] = "XI_SE 拟合正峰值 − 差分拟合正峰值；增益 = XI_SE 拟合幅度 / 差分拟合幅度",
-            ["S3 峰值检测 XI_SE→UO"] = "UO 均值 − XI_SE 拟合正峰值；另附对 XI_SE 采样最大值口径",
-            ["对照口径 vsMax"] = "系统_vsMax = UO 均值 − 差分采样最大值；S3_vsMax = UO 均值 − XI_SE 采样最大值（保守上界）",
+            ["S3 峰值检测 XI_SE→UO"] = "UO 均值 − XI_SE 拟合正峰值（拟合与采样统计基于" + (_autoTestRawMemory ? "示波器内存 RAW 完整深度波形" : "示波器屏显 NORM 1000 点波形（快速模式）") + "）；另附对 XI_SE 采样最大值口径",
+            ["对照口径 vsMax"] = (_autoTestRawMemory
+                ? "系统_vsMax = UO 均值 − 差分 RAW 采样最大值；S3_vsMax = UO 均值 − XI_SE RAW 采样最大值（保守上界：含真实毛刺与噪声极值，N 点白噪声最大期望≈√(2lnN)·σ）"
+                : "系统_vsMax = UO 均值 − 差分屏显 1000 点采样最大值；S3_vsMax = UO 均值 − XI_SE 屏显 1000 点采样最大值（快速模式下仅 1000 点，受采样与量化限制，只作参考）"),
+            ["波形来源"] = (_autoTestRawMemory
+                ? "示波器内存 RAW（:WAV:MODE RAW + :WAV:STAR/STOP 分段读取，完整深度）；CSV 记录超 1M 行时等步长抽取，分析不读 CSV（见同名 .json 的 waveform_capture）"
+                : "示波器屏显 NORM（:WAV:MODE NORM，1000 点/通道，快速）；分析直接用保存时抓到的 1000 点内存数组（见同名 .json 的 waveform_capture.mode=NORM）"),
             ["DG 值来源"] = "各点优先取校准表中的 DG 实际 Vpp/偏置；缺校准点用标称值（状态/日志已注明）",
+            ["ESP 方式"] = _autoTestWithoutEsp
+                ? "不使用 ESP（跳过启动前 ESP 在线检查与每点方案A 复位事务，直接设 DG + 采集）"
+                : "方案A 顺序事务（S 握手 → 保持复位 → 写 DG → 回读频率 → 释放复位；每点执行）",
             ["正峰值定义"] = "正弦最小二乘拟合 y = a·sin(2πft) + b·cos(2πft) + c，Peak = 直流 c + 幅度 √(a²+b²)",
-            ["UO 挡位"] = "UO 通道 20 mV/div（偏置 = −(DG 峰值+20 mV)）；CH1/CH2 与 XI_SE 为全波挡位（随源 Vpp）",
+            ["UO 挡位"] = _autoTestFixedScaleOn
+                ? "固定挡位模式：CH1~CH4 各自按配置的挡位/偏置下发（CH4 不再自动细挡）"
+                : "UO 通道 20 mV/div 起（偏置 = −(DG 峰值+20 mV)）；CH3(XI_SE) 按源 Vpp 占 ≈8 格；CH1/CH2 = CH3 的 1/2",
+            ["通道挡位"] = AutoTestScaleSummary(),
             ["测试点"] = $"{_autoTestPoints.Count(p => p.Frames > 0)}/{points.Count} 有效",
         };
         string xlsx = Path.Combine(dir, "AT_summary.xlsx");
@@ -989,7 +1596,8 @@ public partial class MainWindow
     private async Task AutoTestRestoreWorkspaceAsync(
         Dictionary<int, (double Scale, double Offset)> chanSnapshot,
         string prevTrigSource, string prevTrigEdge, double prevTrigLevel,
-        bool prevBatchFollow, bool prevEspFollow)
+        bool prevBatchFollow, bool prevEspFollow,
+        Dictionary<int, (double Scale, double Offset, bool En)>? mathSnapshot = null)
     {
         try
         {
@@ -1013,6 +1621,36 @@ public partial class MainWindow
                 }
             }
             _autoTestChApplied.Clear();
+
+            // 1b) MATH 挡位/偏置恢复（快照；走收敛方法，仅在变化时下发）
+            if (mathSnapshot != null)
+            {
+                foreach (var kv in mathSnapshot)
+                {
+                    string mop = "SUBT", ma = "CHAN1", mb = "CHAN2";
+                    bool men = true, minv = false, need = false;
+                    await OnUiAsync(() =>
+                    {
+                        var mr = _chanRows.FirstOrDefault(r => r.IsMath && r.Index == kv.Key);
+                        if (mr == null) return;
+                        need = !(NearlyEqual(mr.Scale.Value, kv.Value.Scale, 1e-4) && Math.Abs(mr.Offset.Value - kv.Value.Offset) <= 1e-3)
+                               || (mr.En.IsChecked == true) != kv.Value.En;
+                        if (!need) return;
+                        mop = MathOp(ComboText(mr.Oper));
+                        ma = MathSourceChan(ComboText(mr.SrcA));
+                        mb = MathSourceChan(ComboText(mr.SrcB));
+                        men = kv.Value.En;
+                        minv = mr.Inv.IsChecked == true;
+                        mr.En.IsChecked = men;
+                        mr.Scale.SetBaseValue(kv.Value.Scale, silent: true);
+                        mr.Offset.SetBaseValue(kv.Value.Offset, silent: true);
+                    });
+                    if (!need) continue;
+                    await ApplyMathCoreAsync(kv.Key, men, mop, ma, mb, kv.Value.Scale, kv.Value.Offset, minv);
+                    AtLog($"恢复 MATH{kv.Key} 挡位/偏置：{kv.Value.Scale:G6} V/div, {kv.Value.Offset:G6} V（DISP={(kv.Value.En ? "ON" : "OFF")}）");
+                }
+            }
+            _autoTestMathApplied = null;
 
             // 2) 触发恢复
             if (!string.IsNullOrEmpty(prevTrigSource) && _scope?.IsConnected == true)
@@ -1211,6 +1849,11 @@ public partial class MainWindow
         string wiring = AutoTestPage?.SelectedWiring == PeakDetWiring.Swapped ? "swapped" : "standard";
         List<string> missing = new(), unpassed = new();
         int candidates = 0;
+        bool withoutEsp = _autoTestWithoutEsp;
+        bool fixedScaleOn = _autoTestFixedScaleOn;
+        bool halfCh12 = _autoTestHalfCh12;
+        bool measureMode = _autoTestMeasureMode;
+        double[] fixedScales = (double[])_autoTestFixedScaleCh.Clone(), fixedOffsets = (double[])_autoTestFixedOffsetCh.Clone();
         try
         {
             var cfg = AutoTestPage!.ReadConfig();
@@ -1218,6 +1861,21 @@ public partial class MainWindow
             candidates = pts.Count;
             missing = m;
             unpassed = u;
+            if (!_autoTestRunning)
+            {
+                withoutEsp = cfg.WithoutEsp;
+                fixedScaleOn = cfg.FixedScaleOn;
+                halfCh12 = cfg.HalfCh12;
+                fixedScales = (double[])cfg.FixedScaleCh.Clone();
+                fixedOffsets = (double[])cfg.FixedOffsetCh.Clone();
+                measureMode = cfg.MeasureMode;
+                if (cfg.FixedScaleOn && cfg.HalfCh12)
+                {
+                    double half = Math.Round(cfg.FixedScaleCh[3] / 2.0, 3);
+                    fixedScales[1] = half;
+                    fixedScales[2] = half;
+                }
+            }
         }
         catch { /* 配置无效时仍返回运行状态 */ }
         var state = new Dictionary<string, object?>
@@ -1226,6 +1884,11 @@ public partial class MainWindow
             ["running"] = _autoTestRunning,
             ["status"] = _autoTestStatus,
             ["wiring"] = wiring,
+            ["withoutEsp"] = withoutEsp,
+            ["fixedScaleOn"] = fixedScaleOn,
+            ["halfCh12"] = halfCh12,
+            ["fixedScales"] = new[] { fixedScales[1], fixedScales[2], fixedScales[3], fixedScales[4] },
+            ["fixedOffsets"] = new[] { fixedOffsets[1], fixedOffsets[2], fixedOffsets[3], fixedOffsets[4] },
             ["dir"] = _autoTestDir,
             ["stamp"] = _autoTestRunStamp,
             ["startedAt"] = _autoTestStartedAt == default ? "" : _autoTestStartedAt.ToString("yyyy-MM-dd HH:mm:ss"),
@@ -1240,6 +1903,12 @@ public partial class MainWindow
             ["exportError"] = _autoTestExportError,
             ["points"] = _autoTestPoints,
             ["framesDone"] = _autoTestFrames.Count,
+            ["measureMode"] = measureMode,
+            ["amFrames"] = _amFrames.Count,
+            ["amFramesOk"] = _amFrames.Count(f => f.Ok),
+            ["statTarget"] = AutoTestPage?.AutoTestStatCountBox != null && int.TryParse(AutoTestPage.AutoTestStatCountBox.Text.Trim(), out var stc) ? stc : 10,
+            ["framesPerScheme"] = AutoTestPage?.AutoTestSchemeFramesBox != null && int.TryParse(AutoTestPage.AutoTestSchemeFramesBox.Text.Trim(), out var fsc) ? fsc : 3,
+            ["schemeNames"] = AutoTestPage?.AutoTestSchemeNamesBox?.Text ?? "",
         };
         return JsonSerializer.Serialize(state);
     }

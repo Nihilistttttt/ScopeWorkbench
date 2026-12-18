@@ -112,9 +112,14 @@ public static class DeviceDiscovery
         return result;
     }
 
+    /// <summary>
+    /// 扫描热点网段 192.168.137.2~254 的 ESP（8080 端口）。probeTimeoutMs 为每个 IP 的 TCP 探测超时
+    /// （默认 350 ms；ESP 忙/回执慢时调用方可放宽，12-17 自动测试自愈用 800 ms）。
+    /// </summary>
     public static async Task<IReadOnlyList<string>> FindEspAsync(
-        IProgress<string>? progress = null, CancellationToken ct = default)
+        IProgress<string>? progress = null, CancellationToken ct = default, int probeTimeoutMs = 350)
     {
+        int probeMs = Math.Clamp(probeTimeoutMs, 100, 5000);
         var hosts = Enumerable.Range(2, 253).Select(i => "192.168.137." + i).ToList();
         var found = new List<string>();
         var gate = new SemaphoreSlim(96);
@@ -123,7 +128,7 @@ public static class DeviceDiscovery
             await gate.WaitAsync(ct);
             try
             {
-                if (await ProbeAsync(ip, 8080, 350, ct))
+                if (await ProbeAsync(ip, 8080, probeMs, ct))
                     lock (found) found.Add(ip);
             }
             finally { gate.Release(); }
