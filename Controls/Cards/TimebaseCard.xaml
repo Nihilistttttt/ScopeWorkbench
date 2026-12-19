@@ -25,7 +25,7 @@
             </Grid>
         </GroupBox.Header>
         <StackPanel>
-            <!-- [12-19] 与采样卡并排一行（GenBandTop），宽度自适应 -->
+            <!-- [12-19] MinWidth=424（原始口径）：与采样卡并排一行（424+间隙+428≈856，右缘对齐测量卡 864） -->
             <!-- 行1：频率（数字框按 TextMetrics 实测定宽） -->
             <Grid>
                 <Grid.ColumnDefinitions>

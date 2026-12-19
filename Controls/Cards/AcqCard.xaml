@@ -10,7 +10,7 @@
         [12-19 用户定稿] 恢复旧版 2 行结构（高度对齐时基卡）并精确化为 2 行 × 3 组网格：
           行 0：模式 · 深度 · 显示方式
           行 1：平均 · 读取 · 应用采样   ← 读取/应用采样在第三组（第三列）
-        MinWidth=780：右缘与发生器卡对齐（= 测量卡 822 口径）；列 7/8 拉伸让第三组铺满行尾。
+        MinWidth=428：与时基卡并排一行（424+间隙+428≈856，右缘对齐测量卡 864）；列 7 拉伸铺满行尾。
         高度 = 2 行字段 ≈ 时基卡 2 行 → 高度对齐。
     -->
     <GroupBox VerticalAlignment="Top">
@@ -29,7 +29,7 @@
                 </Border>
             </Grid>
         </GroupBox.Header>
-        <StackPanel MinWidth="780">
+        <StackPanel>
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>   <!-- 0 标签 组 1 -->

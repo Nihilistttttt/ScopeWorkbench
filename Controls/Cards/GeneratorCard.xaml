@@ -47,9 +47,9 @@
                 </Border>
             </Grid>
         </GroupBox.Header>
-        <StackPanel MinWidth="780">
+        <StackPanel>
             <!--
-                [12-19] 内容 MinWidth=736（外框 768）：右列四卡（时基/采样/发生器/测量）右缘全对齐；
+                [12-19] 内容 MinWidth=822（外框 864=测量卡）：与采样卡并排行/测量卡右缘全对齐；
                 行 A/B/C 第 5 组（耦合三差值）+ 按钮行三耦合开关铺满宽度。
             -->
             <Grid>
