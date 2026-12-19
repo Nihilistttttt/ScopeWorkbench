@@ -71,15 +71,18 @@
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>   <!-- 0 标签 A/B/C 组 1 -->
                     <ColumnDefinition Width="Auto"/>   <!-- 1 字段 -->
-                    <ColumnDefinition Width="12"/>     <!-- 2 空隙 -->
+                    <ColumnDefinition Width="8"/>      <!-- 2 空隙 -->
                     <ColumnDefinition Width="Auto"/>   <!-- 3 标签 组 2 -->
                     <ColumnDefinition Width="Auto"/>   <!-- 4 字段 -->
-                    <ColumnDefinition Width="12"/>     <!-- 5 空隙 -->
+                    <ColumnDefinition Width="8"/>      <!-- 5 空隙 -->
                     <ColumnDefinition Width="Auto"/>   <!-- 6 标签 组 3 -->
                     <ColumnDefinition Width="Auto"/>   <!-- 7 字段 -->
-                    <ColumnDefinition Width="12"/>     <!-- 8 空隙 -->
+                    <ColumnDefinition Width="8"/>      <!-- 8 空隙 -->
                     <ColumnDefinition Width="Auto"/>   <!-- 9 标签 组 4 -->
                     <ColumnDefinition Width="Auto"/>   <!-- 10 字段 -->
+                    <ColumnDefinition Width="8"/>      <!-- 11 空隙（12-19 加耦合组） -->
+                    <ColumnDefinition Width="Auto"/>   <!-- 12 标签 耦合 -->
+                    <ColumnDefinition Width="Auto"/>   <!-- 13 字段（频率/相位耦合勾选） -->
                 </Grid.ColumnDefinitions>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>     <!-- 0 行 A：波形 / 频率 / 相位 -->
@@ -122,6 +125,16 @@
                 <TextBlock Grid.Column="9" Text="相位" Style="{StaticResource Label}" HorizontalAlignment="Right"/>
                 <ctrl:NumberUnitBox x:Name="GenPhaseBox" Grid.Column="10"
                                     Units="deg,rad" BaseUnit="deg" Unit="deg" Text="0"/>
+
+                <!-- [12-19] 行 A 尾部：通道耦合勾选（随「应用」统一下发 :COUPling 组；相位差默认 180°，
+                     校准器迭代时经 :COUP:PHAS:DEV 自动矫正，完整功能页可手动改）。高度同其他行，只加宽度。 -->
+                <TextBlock Grid.Column="12" Text="耦合" Style="{StaticResource Label}" HorizontalAlignment="Right"/>
+                <StackPanel Grid.Column="13" Orientation="Horizontal" VerticalAlignment="Center">
+                    <CheckBox x:Name="GenCoupleFreqCheck" Content="频率" IsChecked="False" VerticalAlignment="Center" Margin="0,0,8,0"
+                              ToolTip=":COUPling:FREQuency[:STATe] — CH2 频率跟随基准通道（频率差 :COUP:FREQ:DEV 默认 0）"/>
+                    <CheckBox x:Name="GenCouplePhaseCheck" Content="相位" IsChecked="False" VerticalAlignment="Center"
+                              ToolTip=":COUPling:PHASe[:STATe] — CH2 相位跟随基准通道；差值默认 180°（反相构成差分对），校准器按实际自动矫正差值"/>
+                </StackPanel>
 
                 <!-- ===== 行 B：电平 = Vpp · 偏置 · 高 · 低 ===== -->
                 <TextBlock Grid.Row="2" Text="Vpp" Style="{StaticResource Label}" HorizontalAlignment="Right"/>

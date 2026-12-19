@@ -189,6 +189,9 @@ public partial class MainWindow : Window
     private Controls.NumberUnitBox GenOffsetBox => GeneratorCard.GenOffsetBox;
     private Controls.NumberUnitBox GenHighBox => GeneratorCard.GenHighBox;
     private Controls.NumberUnitBox GenLowBox => GeneratorCard.GenLowBox;
+    // [12-19] 通道耦合勾选（发生器卡行 A 尾部）：随「应用」统一下发 :COUPling 组。
+    private System.Windows.Controls.CheckBox GenCoupleFreqCheck => GeneratorCard.GenCoupleFreqCheck;
+    private System.Windows.Controls.CheckBox GenCouplePhaseCheck => GeneratorCard.GenCouplePhaseCheck;
     private Controls.NumberUnitBox GenDutyBox => GeneratorCard.GenDutyBox;
     private Controls.NumberUnitBox GenPulseWidthBox => GeneratorCard.GenPulseWidthBox;
     private Controls.NumberUnitBox GenSymmetryBox => GeneratorCard.GenSymmetryBox;
@@ -4906,7 +4909,27 @@ public partial class MainWindow : Window
     }
 
     private async void ApplyGenerator_Click(object sender, RoutedEventArgs e)
-        => await ApplyGeneratorCoreAsync();
+    {
+        // [12-19] 通道耦合随「应用」统一下发：波形参数下发成功后才发，避免失败时耦合状态残留。
+        // 频率/相位耦合按卡上勾选；相位差默认 180°（反相构成差分对）；幅度耦合强制 OFF（幅度靠实际矫正）。
+        if (await ApplyGeneratorCoreAsync())
+        {
+            try
+            {
+                var dg = _dg;
+                if (dg?.IsOpen == true)
+                {
+                    bool f = GenCoupleFreqCheck.IsChecked == true, p = GenCouplePhaseCheck.IsChecked == true;
+                    await Task.Run(() => dg.SetCoupling(f, p, 180.0));
+                    Log($"通道耦合已下发: 频率={f} 相位={p}（差值 180°）");
+                }
+            }
+            catch (Exception ex)
+            {
+                Log("通道耦合下发失败: " + ex.Message);
+            }
+        }
+    }
 
     /// <summary>「读取」：回读波形 + 该波形下有效的参数，并回填界面（离线只报错不崩）。</summary>
     private async void ReadDgWave_Click(object sender, RoutedEventArgs e)
@@ -5686,6 +5709,8 @@ public partial class MainWindow : Window
         p.TrigSingleEdge = ComboText(TrigSingleEdgeBox);
         p.TrigSingleLevel = D(TrigSingleLevelBox, 0);
         p.TrigSingleFollow = TrigSingleFollowCheck.IsChecked == true;
+        // [12-19] 时基跟随源勾选也进方案组（应用时勾 FollowDgFreqCheck，时基按周期数/频率自动对齐）。
+        p.TimebaseFollow = FollowDgFreqCheck.IsChecked == true;
         // 数学通道（MATH1–MATH4）也是方案的一部分：之前漏了，导致「存了方案却恢复不出 CH1−CH2」。
         foreach (var r in _chanRows)
         {
@@ -5935,6 +5960,9 @@ public partial class MainWindow : Window
         SetComboText(TrigSingleEdgeBox, p.TrigSingleEdge);
         TrigSingleFollowCheck.IsChecked = p.TrigSingleFollow;
         if (!p.TrigSingleFollow) TrigSingleLevelBox.SetBaseValue(p.TrigSingleLevel);
+        // [12-19] 时基跟随源：勾选事件会 SyncFollowFreq + 异步对齐时基（同单次源跟随源的模式）；
+        // 不勾选则不动，时基用方案里的 Timebase 值（已由触发卡流程下发）。
+        FollowDgFreqCheck.IsChecked = p.TimebaseFollow;
         // 信号发生器（仅设波形，不改输出开关，守住安全）
         if (p.HasDg && _dg?.IsOpen == true)
         {

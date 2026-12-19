@@ -249,6 +249,24 @@ public sealed class DgController : IDisposable
     }
 
     /// <summary>
+    /// [12-19] 通道耦合（DG4000 编程手册 COUPling 子系统）：频率耦合 + 相位耦合开关与相位差。
+    /// 幅度耦合显式 OFF（用户口径：幅度靠实际不断矫正，不靠耦合）；基准通道不碰
+    /// （:COUPling:CHannel:BASE 仅在耦合全关时可改）。phaseDeviationDeg：相位耦合差值 0–360°
+    /// （180° = CH2 相对基准通道反相，构成差分对；校准器按实际迭代改 :COUP:PHAS:DEV）。
+    /// </summary>
+    public void SetCoupling(bool freqCoupled, bool phaseCoupled, double phaseDeviationDeg)
+    {
+        var dev = Math.Clamp(double.IsFinite(phaseDeviationDeg) ? phaseDeviationDeg : 180.0, 0, 360);
+        WriteSequence(new[]
+        {
+            $":COUP:FREQ {(freqCoupled ? "ON" : "OFF")}",
+            $":COUP:PHAS {(phaseCoupled ? "ON" : "OFF")}",
+            $":COUP:PHAS:DEV {DgCommandBuilder.Inv(dev)}",
+            ":COUP:AMPL OFF",
+        });
+    }
+
+    /// <summary>
     /// P1-4：会话级序列事务——整组命令在同一把会话锁内依次写出，不会被其它调用者（信号源窗口 /
     /// 主窗口读取 / 状态采样 / 远程命令）插进中间。中途失败即抛出，后面的命令不再下发。
     /// </summary>

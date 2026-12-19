@@ -55,6 +55,9 @@ public sealed class PresetProfile
     public string TrigSingleEdge { get; set; } = "NEG";    // POS / NEG
     public double TrigSingleLevel { get; set; } = 0.25;    // V
     public bool TrigSingleFollow { get; set; } = false;     // 跟随源：电平 = 信号源 Vpp/4
+    /// <summary>[12-19] 时基跟随源：应用方案时勾选 FollowDgFreqCheck（时基按周期数/频率自动对齐）。
+    /// 旧 presets.json 无此字段 → false，行为不变。</summary>
+    public bool TimebaseFollow { get; set; } = false;
     public bool HasDg { get; set; } = true;          // 是否包含信号发生器参数
     public double DgFreq { get; set; } = 10;         // Hz
     public double DgPhase { get; set; } = 0;         // deg

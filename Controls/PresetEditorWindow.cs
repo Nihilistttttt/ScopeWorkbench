@@ -48,6 +48,12 @@ public sealed class PresetEditorWindow : Window
     private readonly ComboBox _powerTrack = new() { Height = 30 };
     private readonly TextBox _pv1 = new(), _pi1 = new(), _pv2 = new(), _pi2 = new();
     private readonly TextBox _timebase = new();
+    private readonly CheckBox _tbFollow = new()
+    {
+        Content = "时基跟随源（时基 = 周期数 / 频率）",
+        VerticalAlignment = VerticalAlignment.Center,
+        Margin = new Thickness(14, 0, 0, 0)
+    };
     private readonly ComboBox _trigSrc = new(), _trigEdge = new();
     private readonly TextBox _trigLevel = new();
     // [12-19 M4] 单次触发源行（SINGLE / 自动捕获复位专用）——方案组「两种触发源」的编辑入口。
@@ -190,6 +196,7 @@ public sealed class PresetEditorWindow : Window
         var tbCard = SectionCard.Create("时基与触发", Blue);
         var tb1 = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 6) };
         tb1.Children.Add(Lbl("时基 (s/div)", 0, 4)); tb1.Children.Add(Bx(_timebase));
+        tb1.Children.Add(_tbFollow);
         tbCard.Body.Children.Add(tb1);
         _trigSrc.ItemsSource = new List<string> { "CH1", "CH2", "CH3", "CH4" };
         _trigSrc.Height = 30;
@@ -355,6 +362,7 @@ public sealed class PresetEditorWindow : Window
         _pi2.Text = Num(_p.PowerI2);
 
         _timebase.Text = Num(_p.Timebase);
+        _tbFollow.IsChecked = _p.TimebaseFollow;
         _trigLevel.Text = Num(_p.TrigLevel);
         SelectCombo(_trigSrc, _p.TrigSource);
         SelectCombo(_trigEdge, _p.TrigEdge);
@@ -434,6 +442,7 @@ public sealed class PresetEditorWindow : Window
             Timebase = D(_timebase, _p.Timebase),
             AcqMode = _p.AcqMode,
             MemoryDepth = _p.MemoryDepth,
+            TimebaseFollow = _tbFollow.IsChecked == true,
             TrigSource = ComboStr(_trigSrc, _p.TrigSource),
             TrigEdge = ComboStr(_trigEdge, _p.TrigEdge),
             TrigLevel = D(_trigLevel, _p.TrigLevel),

@@ -249,10 +249,10 @@
                 <!-- ===== 原 6 张卡（顺序不变，改为流式） ===== -->
                 <!-- 用户第 18 条：保存卡已挪到左列触发卡下方，运行日志已挪到右列测量卡下方 -->
 
-                    <!-- Preset 方案组（B4-3 拆分为 Controls/Cards/PresetCard.xaml） -->
-                    <cards:PresetCard x:Name="PresetCard"/>
-
                 <!-- 用户第 20 条：设备连接已进左列、自校正/手机控制已进右列（列内无空白） -->
+
+                <!-- [12-19 用户要求] 方案组卡挪到所有卡片下面（腾出信号发生器卡加宽空间，不影响其他卡片布局） -->
+                <cards:PresetCard x:Name="PresetCard"/>
             </WrapPanel>
             </Grid>
         </ScrollViewer>
