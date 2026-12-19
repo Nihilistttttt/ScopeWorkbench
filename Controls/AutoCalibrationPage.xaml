@@ -3,277 +3,380 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ctrl="clr-namespace:ScopeWorkbench.Controls"
              FontFamily="Segoe UI, Microsoft YaHei UI"
-             FontSize="13.5">
+             FontSize="13.5"
+             ToolTipService.ShowOnDisabled="True">
     <!--
         自动校准页（第二页，主窗顶栏「自动校准」页签切换；首页信号源卡「自动校准」按钮也跳到本页）。
         纯视图 + 页面自有逻辑（校准表查看/编辑/删除/导入导出、结果表更新），设备操作与联动在 MainWindow。
-        与主工作台使用同一套 CardFrame / GroupBox / DesignTokens，灰色口径一致。
+
+        [12-19 美化] 按主工作台口径重排（CardFrame + GroupBox 卡片头「标题 + HeaderChip/Meta」、双列 616/864、整行 1480）：
+          · 页头卡：标题「自动校准」+ 状态 chip（CalStatusText）+ 左说明 / 右运行按钮；
+          · 双列：左列 616 =「校准参数」；右列 864 =「容差与阈值」+「联动（标称 ⇄ DG 实际）」；
+          · 整行 1480 =「逐频点结果」「校准表」（结果表列宽合计 1408，行内留白 26，不出现横向滚动条）。
+        宽度算术（CardFrame 外框 = ceil8(内容 + 24 padding + 2 border) + 16 gutter）：
+          内容 574 → 600 → 外框 616；内容 822 → 848 → 864；内容 1438 → 1464 → 1480 = 616 + 864。
+        所有 x:Name 与原来一致（后门 /state 与代码后置按名取控件）；事件全部由代码后置挂接，XAML 不写事件。
+        长文本一律 MaxWidth/TextTrimming 封顶，避免无限宽测量把卡片撑宽（同保存卡/电源卡冻结口径）。
     -->
     <StackPanel Orientation="Vertical" HorizontalAlignment="Left">
-        <!-- ===== 标题与运行控制 ===== -->
-        <Border Background="{StaticResource SurfaceCard}" BorderBrush="{StaticResource BorderSubtle}"
-                BorderThickness="1" CornerRadius="10" Padding="16,12" Margin="0,0,0,16" HorizontalAlignment="Left">
-            <StackPanel Orientation="Horizontal">
-                <StackPanel VerticalAlignment="Center">
-                    <TextBlock Text="自动校准（差分双通道 / 单通道 · 标称 = 目标峰峰值）" FontSize="16" FontWeight="SemiBold"
-                               Foreground="{StaticResource TextPrimary}"/>
-                    <TextBlock Text="差分双通道（默认，本电路）：DG 输出单端 → 单端转差分 → 示波器 CH1=XI_P / CH2=XI_N 采 CSV，迭代 DG 实际 Vpp/偏置使每臂≈标称×每臂系数（本电路 0.5）、差模直流≈0、反相 180°；单通道：只采/分析示波器一路（CH1 或 CH2），使该路 Vpp≈标称、均值≈0 V"
-                               Style="{StaticResource Meta}" Margin="0,2,0,0" TextWrapping="Wrap" MaxWidth="620"/>
-                </StackPanel>
-                <Button x:Name="CalRunButton" Content="开始校准" Style="{StaticResource PrimaryButton}"
-                        MinWidth="96" Margin="24,0,8,0" VerticalAlignment="Center"
-                        AutomationProperties.Name="开始校准"
-                        ToolTip="按上方通道/标称幅度/频率列表逐点闭环校准；示波器档位/时基自动设置，结束后恢复"/>
-                <Button x:Name="CalStopButton" Content="停止" Style="{StaticResource DangerOutlineButton}"
-                        MinWidth="72" Margin="0,0,12,0" VerticalAlignment="Center" IsEnabled="False"
-                        AutomationProperties.Name="停止校准"
-                        ToolTip="在当前采集/等待结束后停止（已完成频点的结果会保存）"/>
-                <TextBlock x:Name="CalStatusText" Text="就绪" Style="{StaticResource StatusLine}"
-                           VerticalAlignment="Center" MaxWidth="440" TextTrimming="CharacterEllipsis"
-                           AutomationProperties.Name="校准状态"/>
-            </StackPanel>
-        </Border>
 
-        <WrapPanel Orientation="Horizontal">
-            <!-- ===== 校准参数 ===== -->
-            <ctrl:CardFrame>
-                <GroupBox>
-                    <GroupBox.Header>
-                        <TextBlock Text="校准参数" Style="{StaticResource CardHeaderTitle}"/>
-                    </GroupBox.Header>
-                    <StackPanel Width="620">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Text="DG 通道" Style="{StaticResource Label}"
-                                       ToolTip="信号发生器（DG）的输出通道 CH1/CH2，不是示波器通道；示波器固定用 CH1=XI_P / CH2=XI_N 两臂采集"/>
-                            <ComboBox x:Name="CalChanBox" Grid.Column="1" SelectedIndex="0" Margin="8,0,28,0"
-                                      AutomationProperties.Name="DG 通道"
-                                      AutomationProperties.HelpText="信号发生器的输出通道 CH1/CH2（不是示波器通道）"
-                                      ToolTip="信号发生器（DG）的输出通道 CH1/CH2；示波器固定用 CH1/CH2 采两路差分信号">
-                                <ComboBoxItem Content="CH1" Tag="1"/>
-                                <ComboBoxItem Content="CH2" Tag="2"/>
-                            </ComboBox>
-                            <TextBlock x:Name="CalNominalLabel" Grid.Column="2" Text="标称幅度（差分 Vpp）" Style="{StaticResource Label}"
-                                       ToolTip="差分模式：希望差分输出 XI_P−XI_N 得到的峰峰值（= 单端输入信号幅度），每臂目标 = 标称 × 每臂系数；单通道模式：希望该示波器通道测得的峰峰值"/>
-                            <ctrl:NumberUnitBox x:Name="CalNominalBox" Grid.Column="3" Margin="8,0,0,0"
-                                                Units="V,mV" BaseUnit="V" Unit="V" Text="1.0"
-                                                AutomationProperties.Name="标称幅度"
-                                                ToolTip="希望差分输出得到的峰峰值（= 单端输入信号幅度）。本电路适配每臂=标称×0.5：输入 1 Vpp → CH1=XI_P / CH2=XI_N 各 0.5 Vpp；DG 实际 Vpp 自动按链路损耗/系数抬高"/>
-                        </Grid>
+        <!-- ===== 页头卡：标题 + 状态 chip + 说明 + 运行控制（整行 1480） ===== -->
+        <ctrl:CardFrame>
+            <GroupBox>
+                <GroupBox.Header>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="自动校准" FontSize="16" FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center"/>
+                        <Border Grid.Column="1" Style="{StaticResource HeaderChip}" ToolTip="校准运行状态">
+                            <StackPanel Orientation="Horizontal">
+                                <Ellipse Style="{StaticResource ChipDot}"/>
+                                <TextBlock x:Name="CalStatusText" Text="就绪" Style="{StaticResource ChipText}"
+                                           MaxWidth="720" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
+                                           AutomationProperties.Name="校准状态"/>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+                </GroupBox.Header>
+                <Grid MinWidth="1438">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Style="{StaticResource Meta}" VerticalAlignment="Center" MaxWidth="1220"
+                               TextWrapping="Wrap"
+                               Text="差分双通道：DG 单端 → 单端转差分 → 示波器 CH1=XI_P / CH2=XI_N 采 CSV，迭代 DG 实际 Vpp/偏置使每臂≈标称×每臂系数、差模直流≈0、反相 180°；单通道只校准一路（Vpp≈标称、均值≈0 V）。"
+                               ToolTip="差分双通道（默认，本电路）：DG 输出单端 → 单端转差分 → 示波器 CH1=XI_P / CH2=XI_N 采 CSV，迭代 DG 实际 Vpp/偏置使每臂≈标称×每臂系数（本电路 0.5）、差模直流≈0、反相 180°；单通道：只采/分析示波器一路（CH1 或 CH2），使该路 Vpp≈标称、均值≈0 V。详细标称口径与测量链见下方「校准参数」卡底部说明。"/>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button x:Name="CalRunButton" Content="开始校准" Style="{StaticResource PrimaryButton}"
+                                MinWidth="96" Margin="0,0,8,0"
+                                AutomationProperties.Name="开始校准"
+                                ToolTip="按上方通道/标称幅度/频率列表逐点闭环校准；示波器档位/时基自动设置，结束后恢复"/>
+                        <Button x:Name="CalStopButton" Content="停止" Style="{StaticResource DangerOutlineButton}"
+                                MinWidth="72" Margin="0" IsEnabled="False"
+                                AutomationProperties.Name="停止校准"
+                                ToolTip="在当前采集/等待结束后停止（已完成频点的结果会保存）"/>
+                    </StackPanel>
+                </Grid>
+            </GroupBox>
+        </ctrl:CardFrame>
 
-                        <Grid Margin="0,8,0,0">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-                            <CheckBox x:Name="CalMultiAmpCheck" VerticalAlignment="Center"
+        <!-- ===== 双列：左 616（校准参数）/ 右 864（容差与阈值 + 联动） ===== -->
+        <WrapPanel Orientation="Horizontal" HorizontalAlignment="Left">
+            <StackPanel Width="616">
+                <!-- ===== 校准参数 ===== -->
+                <ctrl:CardFrame>
+                    <GroupBox>
+                        <GroupBox.Header>
+                            <TextBlock Text="校准参数" Style="{StaticResource CardHeaderTitle}"/>
+                        </GroupBox.Header>
+                        <StackPanel MinWidth="574">
+                            <!-- 行 1：DG 通道 · 标称幅度 -->
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="DG 通道" Style="{StaticResource Label}"
+                                           ToolTip="信号发生器（DG）的输出通道 CH1/CH2，不是示波器通道；示波器固定用 CH1=XI_P / CH2=XI_N 两臂采集"/>
+                                <ComboBox x:Name="CalChanBox" Grid.Column="1" SelectedIndex="0" Margin="0,0,16,0"
+                                          AutomationProperties.Name="DG 通道"
+                                          AutomationProperties.HelpText="信号发生器的输出通道 CH1/CH2（不是示波器通道）"
+                                          ToolTip="信号发生器（DG）的输出通道 CH1/CH2；示波器固定用 CH1/CH2 采两路差分信号">
+                                    <ComboBoxItem Content="CH1" Tag="1"/>
+                                    <ComboBoxItem Content="CH2" Tag="2"/>
+                                </ComboBox>
+                                <TextBlock x:Name="CalNominalLabel" Grid.Column="2" Text="标称幅度（差分 Vpp）" Style="{StaticResource Label}"
+                                           ToolTip="差分模式：希望差分输出 XI_P−XI_N 得到的峰峰值（= 单端输入信号幅度），每臂目标 = 标称 × 每臂系数；单通道模式：希望该示波器通道测得的峰峰值"/>
+                                <ctrl:NumberUnitBox x:Name="CalNominalBox" Grid.Column="3"
+                                                    Units="V,mV" BaseUnit="V" Unit="V" Text="1.0"
+                                                    AutomationProperties.Name="标称幅度"
+                                                    ToolTip="希望差分输出得到的峰峰值（= 单端输入信号幅度）。本电路适配每臂=标称×0.5：输入 1 Vpp → CH1=XI_P / CH2=XI_N 各 0.5 Vpp；DG 实际 Vpp 自动按链路损耗/系数抬高"/>
+                            </Grid>
+
+                            <!-- 行 2：多幅度校准开关 -->
+                            <CheckBox x:Name="CalMultiAmpCheck" Margin="0,8,0,0" VerticalAlignment="Center"
                                       Content="多幅度校准（幅度列表 × 频率列表逐档逐点）"
                                       AutomationProperties.Name="多幅度校准"
                                       ToolTip="勾选：按右侧幅度列表逐档校准（每个幅度 × 频率列表逐点闭环，结果都写入校准表；运行中顺序为 幅度→频率）；不勾：只校准上面的单个标称幅度"/>
-                            <TextBox x:Name="CalAmpsBox" Grid.Column="1" Width="400" Margin="10,0,0,0"
-                                     FontFamily="Consolas, Microsoft YaHei UI" FontSize="12"
-                                     Text="0.1:0.1:3.8" IsEnabled="False" VerticalAlignment="Center"
-                                     AutomationProperties.Name="幅度列表"
-                                     ToolTip="逗号/空格/分号分隔；每项可为单值（0.1）或区间 起:步:止（含端点，如 0.1:0.1:3.8 = 0.1~3.8 Vpp 步长 0.1）；支持 mV 后缀（100m）；上限 200 档"/>
-                            <TextBlock Grid.Column="2" Style="{StaticResource Meta}" Margin="10,0,0,0" VerticalAlignment="Center" TextWrapping="Wrap"
-                                       Text="Vpp（单位 V；支持 0.1:0.1:3.8 区间 = 0.1~3.8 步长 0.1；上限 200 档）"/>
-                        </Grid>
 
-                        <Grid Margin="0,8,0,0">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Text="电路适配" Style="{StaticResource Label}"
-                                       ToolTip="每臂目标 = 标称 × 每臂系数；用于适配不同电路拓扑；也可选单通道只校准一路信号"/>
-                            <ComboBox x:Name="CalArmModeBox" Grid.Column="1" Margin="8,0,0,0" MinWidth="250"
-                                      AutomationProperties.Name="电路适配"
-                                      ToolTip="本电路（单端转差分）：每臂=标称×0.5（1 Vpp 标称 → 两臂各 0.5 Vpp）；通用：每臂=标称；自定义：手动填每臂系数；单通道：只校准示波器一路（目标 = 该路 Vpp 等于标称，均值 0V，系数 1.0）">
-                                <ComboBoxItem Content="本电路 单端→差分（每臂 = 标称 × 0.5）" Tag="0.5"/>
-                                <ComboBoxItem Content="通用（每臂 = 标称 × 1.0）" Tag="1.0"/>
-                                <ComboBoxItem Content="自定义每臂系数" Tag="custom"/>
-                                <ComboBoxItem Content="单通道（只校准一路信号，目标 = 该路 Vpp）" Tag="single"/>
-                                <!-- [12-19] 双通道耦合：DG CH1/CH2 直通示波器 CH1/CH2，耦合产生差分激励 -->
-                                <ComboBoxItem Content="双通道耦合（DG CH1/CH2 直通，每臂 = 标称 × 0.5）" Tag="couple"/>
-                            </ComboBox>
-                            <TextBlock Grid.Column="2" Text="每臂系数" Style="{StaticResource Meta}" Margin="16,0,4,0"/>
-                            <TextBox x:Name="CalArmRatioBox" Grid.Column="3" Width="56" Text="0.5"
-                                     AutomationProperties.Name="每臂系数"
-                                     ToolTip="每臂目标 Vpp = 标称 × 该系数（0.5 = 本电路单端转差分减半；1.0 = 每臂=标称；单通道恒 1.0 不可改）"/>
-                            <TextBlock Grid.Column="4" Text="（每臂目标 = 标称 × 系数）" Style="{StaticResource Meta}" Margin="8,0,0,0"/>
-                        </Grid>
+                            <!-- 行 3：幅度列表 -->
+                            <Grid Margin="0,8,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="幅度列表" Style="{StaticResource Label}"/>
+                                <TextBox x:Name="CalAmpsBox" Grid.Column="1" Margin="0,0,8,0"
+                                         FontFamily="Consolas, Microsoft YaHei UI" FontSize="12"
+                                         Text="0.1:0.1:3.8" IsEnabled="False" VerticalAlignment="Center"
+                                         ctrl:UiHelpers.AutoWidth="Off"
+                                         AutomationProperties.Name="幅度列表"
+                                         ToolTip="逗号/空格/分号分隔；每项可为单值（0.1）或区间 起:步:止（含端点，如 0.1:0.1:3.8 = 0.1~3.8 Vpp 步长 0.1）；支持 mV 后缀（100m）；上限 200 档"/>
+                                <TextBlock Grid.Column="2" Text="Vpp" Style="{StaticResource Meta}"
+                                           ToolTip="支持单值或 起:步:止 区间（如 0.1:0.1:3.8），上限 200 档"/>
+                            </Grid>
 
-                        <Grid Margin="0,8,0,0">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Text="单通道示波器通道" Style="{StaticResource Label}"
-                                       ToolTip="仅「电路适配 = 单通道」生效：只采集/分析该示波器通道（另一路不参与，不评估不平衡/相位）；触发源同用该通道"/>
-                            <ComboBox x:Name="CalScopeChBox" Grid.Column="1" Margin="8,0,0,0" MinWidth="80" SelectedIndex="0"
-                                      IsEnabled="False" AutomationProperties.Name="单通道示波器通道"
-                                      ToolTip="单通道模式被测的示波器通道 CH1/CH2（差分双通道模式固定同时用 CH1/CH2，此项禁用）">
-                                <ComboBoxItem Content="CH1" Tag="1"/>
-                                <ComboBoxItem Content="CH2" Tag="2"/>
-                            </ComboBox>
-                            <TextBlock Grid.Column="2" Text="（单通道：目标 Vpp = 标称，直流均值目标 0V，不评估不平衡/相位）"
-                                       Style="{StaticResource Meta}" Margin="12,0,0,0" VerticalAlignment="Center"/>
-                        </Grid>
+                            <!-- 行 4：电路适配 -->
+                            <Grid Margin="0,8,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="电路适配" Style="{StaticResource Label}"
+                                           ToolTip="每臂目标 = 标称 × 每臂系数；用于适配不同电路拓扑；也可选单通道只校准一路信号"/>
+                                <ComboBox x:Name="CalArmModeBox" Grid.Column="1" MinWidth="250"
+                                          HorizontalAlignment="Stretch" ctrl:UiHelpers.AutoWidth="Off"
+                                          AutomationProperties.Name="电路适配"
+                                          ToolTip="本电路（单端转差分）：每臂=标称×0.5（1 Vpp 标称 → 两臂各 0.5 Vpp）；通用：每臂=标称；自定义：手动填每臂系数；单通道：只校准示波器一路（目标 = 该路 Vpp 等于标称，均值 0V，系数 1.0）">
+                                    <ComboBoxItem Content="本电路 单端→差分（每臂 = 标称 × 0.5）" Tag="0.5"/>
+                                    <ComboBoxItem Content="通用（每臂 = 标称 × 1.0）" Tag="1.0"/>
+                                    <ComboBoxItem Content="自定义每臂系数" Tag="custom"/>
+                                    <ComboBoxItem Content="单通道（只校准一路信号，目标 = 该路 Vpp）" Tag="single"/>
+                                    <!-- [12-19] 双通道耦合：DG CH1/CH2 直通示波器 CH1/CH2，耦合产生差分激励 -->
+                                    <ComboBoxItem Content="双通道耦合（DG CH1/CH2 直通，每臂 = 标称 × 0.5）" Tag="couple"/>
+                                </ComboBox>
+                            </Grid>
 
-                        <Grid Margin="0,8,0,0">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Text="频率列表" Style="{StaticResource Label}"/>
-                            <TextBox x:Name="CalFreqsBox" Grid.Column="1" Width="420" Margin="8,0,0,0"
-                                     FontFamily="Consolas, Microsoft YaHei UI" FontSize="12"
-                                     Text="10, 100, 1k, 10k, 100k, 1M"
-                                     AutomationProperties.Name="频率列表"
-                                     ToolTip="逗号/空格分隔；可用 1k / 1M 后缀，例如 10, 100, 1k, 10k, 100k, 1M"/>
-                        </Grid>
+                            <!-- 行 5：每臂系数 -->
+                            <Grid Margin="0,8,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="每臂系数" Style="{StaticResource Label}"
+                                           ToolTip="每臂目标 Vpp = 标称 × 该系数（0.5 = 本电路单端转差分减半；1.0 = 每臂=标称；单通道恒 1.0 不可改）"/>
+                                <TextBox x:Name="CalArmRatioBox" Grid.Column="1" Width="64" Style="{StaticResource TinyBox}"
+                                         Text="0.5" Margin="0,0,8,0" ctrl:UiHelpers.AutoWidth="Off"
+                                         AutomationProperties.Name="每臂系数"
+                                         ToolTip="每臂目标 Vpp = 标称 × 该系数（0.5 = 本电路单端转差分减半；1.0 = 每臂=标称；单通道恒 1.0 不可改）"/>
+                                <TextBlock Grid.Column="2" Text="每臂目标 = 标称 × 系数" Style="{StaticResource Meta}" VerticalAlignment="Center"/>
+                            </Grid>
 
-                        <Grid Margin="0,8,0,0">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Text="最大迭代" Style="{StaticResource Label}"/>
-                            <TextBox x:Name="CalMaxIterBox" Grid.Column="1" Width="44" Margin="8,0,24,0" Text="6"
-                                     AutomationProperties.Name="最大迭代"/>
-                            <TextBlock Grid.Column="2" Text="采样点数" Style="{StaticResource Label}"/>
-                            <TextBox x:Name="CalPointsBox" Grid.Column="3" Width="52" Margin="8,0,0,0" Text="1000"
-                                     AutomationProperties.Name="采样点数"/>
-                            <TextBlock Grid.Column="4" Text="（每点 1~30 次迭代；每通道 100~1000 点）"
-                                       Style="{StaticResource Meta}" Margin="12,0,0,0" VerticalAlignment="Center"/>
-                        </Grid>
+                            <!-- 行 6：单通道示波器通道 -->
+                            <Grid Margin="0,8,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="单通道示波器通道" Style="{StaticResource Label}"
+                                           ToolTip="仅「电路适配 = 单通道」生效：只采集/分析该示波器通道（另一路不参与，不评估不平衡/相位）；触发源同用该通道"/>
+                                <ComboBox x:Name="CalScopeChBox" Grid.Column="1" MinWidth="80" SelectedIndex="0"
+                                          IsEnabled="False" AutomationProperties.Name="单通道示波器通道"
+                                          ToolTip="单通道模式被测的示波器通道 CH1/CH2（差分双通道模式固定同时用 CH1/CH2，此项禁用）">
+                                    <ComboBoxItem Content="CH1" Tag="1"/>
+                                    <ComboBoxItem Content="CH2" Tag="2"/>
+                                </ComboBox>
+                                <TextBlock Grid.Column="2" Text="目标 Vpp = 标称，均值 0 V，只评该路" Style="{StaticResource Meta}"
+                                           Margin="10,0,0,0" VerticalAlignment="Center"
+                                           ToolTip="单通道：目标 Vpp = 标称，直流均值目标 0V，不评估不平衡/相位"/>
+                            </Grid>
 
-                        <TextBlock Text="容差阈值" Style="{StaticResource Label}" Margin="0,12,0,0"/>
-                        <Grid Margin="0,4,0,0">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Text="幅度误差 ≤" Style="{StaticResource Meta}"/>
-                            <TextBox x:Name="CalTolVppBox" Grid.Column="1" Width="44" Margin="6,0,16,0" Text="0.5"
-                                     AutomationProperties.Name="幅度误差容差"/>
-                            <TextBlock Grid.Column="2" Text="%" Style="{StaticResource Meta}" VerticalAlignment="Center" Margin="0,0,12,0"/>
-                            <TextBlock Grid.Column="3" Text="偏置 ≤" Style="{StaticResource Meta}"/>
-                            <TextBox x:Name="CalTolOffsetBox" Grid.Column="4" Width="44" Margin="6,0,16,0" Text="5"
-                                     AutomationProperties.Name="偏置容差"/>
-                            <TextBlock Grid.Column="5" Text="mV" Style="{StaticResource Meta}" VerticalAlignment="Center" Margin="0,0,12,0"/>
-                            <TextBlock Grid.Column="6" Text="不平衡 ≤" Style="{StaticResource Meta}"/>
-                            <TextBox x:Name="CalTolImbalanceBox" Grid.Column="7" Width="44" Margin="6,0,16,0" Text="0.5"
-                                     AutomationProperties.Name="不平衡容差"/>
-                            <TextBlock Grid.Column="8" Text="%" Style="{StaticResource Meta}" VerticalAlignment="Center"/>
-                            <!-- [12-19] 最小容差：一键回填可达下限（couple 双通道分别调控时可收敛到远小于默认值） -->
-                            <CheckBox x:Name="CalMinTolCheck" Grid.Column="9" Content="最小容差" Margin="24,0,0,0"
-                                      VerticalAlignment="Center" FontWeight="SemiBold"
-                                      AutomationProperties.Name="最小容差"
-                                      ToolTip="勾选：五个容差全部回填为可达下限——幅度 0.02%、偏置 0.2mV、不平衡 0.02%、相位 1.0°、频率 0.05%；双通道耦合模式下 CH1/CH2 分别调控，迭代会继续收敛到远小于默认容差；回填后仍可手动微调"/>
-                        </Grid>
-                        <Grid Margin="0,6,0,0">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Text="相位偏差 ≤" Style="{StaticResource Meta}"/>
-                            <TextBox x:Name="CalTolPhaseBox" Grid.Column="1" Width="44" Margin="6,0,16,0" Text="5"
-                                     AutomationProperties.Name="相位容差"/>
-                            <TextBlock Grid.Column="2" Text="°" Style="{StaticResource Meta}" VerticalAlignment="Center" Margin="0,0,12,0"/>
-                            <TextBlock Grid.Column="3" Text="频率误差 ≤" Style="{StaticResource Meta}"/>
-                            <TextBox x:Name="CalTolFreqBox" Grid.Column="4" Width="44" Margin="6,0,16,0" Text="1"
-                                     AutomationProperties.Name="频率容差"/>
-                            <TextBlock Grid.Column="5" Text="%" Style="{StaticResource Meta}" VerticalAlignment="Center"/>
-                            <TextBlock Grid.Column="6" Text="手动覆盖阈值" Style="{StaticResource Label}" Margin="24,0,8,0"/>
-                            <TextBox x:Name="CalManualVppBox" Grid.Column="7" Width="40" Text="5"
-                                     AutomationProperties.Name="手动覆盖幅度阈值"/>
-                            <TextBlock Grid.Column="8" Text="% / 偏置" Style="{StaticResource Meta}" VerticalAlignment="Center" Margin="4,0,4,0"/>
-                            <TextBox x:Name="CalManualOffsetBox" Grid.Column="9" Width="44" Text="20" Margin="0,0,4,0"
-                                     AutomationProperties.Name="手动覆盖偏置阈值"/>
-                            <TextBlock Grid.Column="10" Text="mV" Style="{StaticResource Meta}" VerticalAlignment="Center"/>
-                        </Grid>
+                            <!-- 行 7：频率列表 -->
+                            <Grid Margin="0,8,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="频率列表" Style="{StaticResource Label}"/>
+                                <TextBox x:Name="CalFreqsBox" Grid.Column="1" ctrl:UiHelpers.AutoWidth="Off"
+                                         FontFamily="Consolas, Microsoft YaHei UI" FontSize="12"
+                                         Text="10, 100, 1k, 10k, 100k, 1M"
+                                         AutomationProperties.Name="频率列表"
+                                         ToolTip="逗号/空格分隔；可用 1k / 1M 后缀，例如 10, 100, 1k, 10k, 100k, 1M"/>
+                            </Grid>
 
-                        <TextBlock Style="{StaticResource Meta}" Margin="0,10,0,0" TextWrapping="Wrap" Width="620"
-                                   Text="标称口径（差分双通道）：标称幅度 = 差分输出峰峰值（= 单端输入信号幅度）；每臂目标 = 标称 × 每臂系数（本电路单端转差分固定 0.5，如 1 Vpp → CH1/CH2 各 0.5 Vpp；其他电路可选通用 ×1 或自定义系数）。标称口径（单通道）：标称幅度 = 所选示波器通道的目标峰峰值（Vpp），均值目标 0 V，系数恒 1.0，只评该路幅度/偏置/频率。测量链：示波器自动设挡位（按目标 Vpp 约 6 格的整数 mV 挡位）、时基（周期数/频率/10，默认 5 周期铺满 10 格）、触发上升沿 0V AUTO（差分用 CHAN1，单通道用被测通道）；采 1000 点写 CSV → WaveCsv 解析 → 校准分析 → 规划下一轮 DG 实际 Vpp/偏置。每个测量点至少前后采两份一致 CSV 并融合才采信（过滤切档/低频过渡旧帧），结束恢复示波器原设置。"/>
-                    </StackPanel>
-                </GroupBox>
-            </ctrl:CardFrame>
+                            <!-- 行 8：最大迭代 / 采样点数 -->
+                            <Grid Margin="0,8,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="最大迭代" Style="{StaticResource Label}"/>
+                                <TextBox x:Name="CalMaxIterBox" Grid.Column="1" Width="56" Style="{StaticResource TinyBox}"
+                                         Margin="0,0,14,0" Text="6" ctrl:UiHelpers.AutoWidth="Off"
+                                         AutomationProperties.Name="最大迭代"/>
+                                <TextBlock Grid.Column="2" Text="采样点数" Style="{StaticResource Label}"/>
+                                <TextBox x:Name="CalPointsBox" Grid.Column="3" Width="64" Style="{StaticResource TinyBox}"
+                                         Margin="0,0,10,0" Text="1000" ctrl:UiHelpers.AutoWidth="Off"
+                                         AutomationProperties.Name="采样点数"/>
+                                <TextBlock Grid.Column="4" Text="1~30 次迭代；每通道 100~1000 点"
+                                           Style="{StaticResource Meta}" VerticalAlignment="Center"
+                                           ToolTip="每点 1~30 次迭代；每通道采样 100~1000 点"/>
+                            </Grid>
 
-            <!-- ===== 自动联动 ===== -->
-            <ctrl:CardFrame>
-                <GroupBox>
-                    <GroupBox.Header>
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Text="联动（标称 ⇄ DG 实际）" Style="{StaticResource CardHeaderTitle}"/>
-                            <Border Grid.Column="1" Style="{StaticResource HeaderChip}" ToolTip="联动当前状态">
-                                <StackPanel Orientation="Horizontal">
-                                    <Ellipse Style="{StaticResource ChipDot}"/>
-                                    <TextBlock x:Name="CalLinkStatusText" Text="联动 关闭" Style="{StaticResource ChipText}"
-                                               AutomationProperties.Name="联动状态"/>
-                                </StackPanel>
-                            </Border>
-                        </Grid>
-                    </GroupBox.Header>
-                    <StackPanel Width="540">
-                        <CheckBox x:Name="CalLinkCheck" Content="启动自动联动（卡片上输入的 Vpp 视为标称目标峰峰值：差分 = 差分输出，单通道 = 该路）"
-                                  FontSize="13" AutomationProperties.Name="自动联动开关"
-                                  ToolTip="开启后按（通道, 电路模式, 标称幅度, 频率）查校准表，把显示/下发换成 DG 实际 Vpp/偏置"/>
-                        <TextBlock Style="{StaticResource Meta}" TextWrapping="Wrap" Width="540" Margin="0,10,0,0"
-                                   Text="开启后的行为："/>
-                        <TextBlock Style="{StaticResource Meta}" TextWrapping="Wrap" Width="540" Margin="0,4,0,0"
-                                   Text="① 在信号发生器卡把 Vpp 改成某个标称幅度 → 自动查表，把显示与高/低电平换成对应的 DG 实际 Vpp/偏置，并写日志。"/>
-                        <TextBlock Style="{StaticResource Meta}" TextWrapping="Wrap" Width="540" Margin="0,4,0,0"
-                                   Text="② 改频率（或点「应用」「开启输出」）→ 自动套用该频点的最佳 DG 参数（不同幅度共用同一批频点时互不串档）。"/>
-                        <TextBlock Style="{StaticResource Meta}" TextWrapping="Wrap" Width="540" Margin="0,4,0,0"
-                                   Text="③ 校准完成后，当前编辑通道与校准通道一致时，卡片自动显示 DG 实际幅度，并记住本次标称幅度。"/>
-                        <TextBlock Style="{StaticResource Meta}" TextWrapping="Wrap" Width="540" Margin="0,4,0,0"
-                                   Text="④ 你若手动大幅改动 Vpp（超过上方「手动覆盖幅度阈值」%）或偏置（超过「偏置阈值」mV）→ 视为手动接管：本次跳过联动覆盖并写日志，直到重新输入标称幅度/改频率命中校准表/重新校准。"/>
-                        <TextBlock Style="{StaticResource Meta}" TextWrapping="Wrap" Width="540" Margin="0,10,0,0"
-                                   Text="通道：联动始终作用于信号源卡当前编辑的通道（CH1/CH2）；校准表按通道、电路模式（差分双通道 / 单通道 CH1/CH2）分开存，不同模式互不串档。"/>
-                    </StackPanel>
-                </GroupBox>
-            </ctrl:CardFrame>
+                            <!-- 标称口径与测量链（完整说明在 ToolTip） -->
+                            <TextBlock Style="{StaticResource Meta}" Margin="0,10,0,0" TextWrapping="Wrap" MaxWidth="574"
+                                       Text="标称口径：差分 = 差分输出峰峰值（每臂 = 标称 × 系数）；单通道 = 该路 Vpp。测量链：自动挡位/时基 → 1000 点 CSV 融合 → 校准分析 → 规划下一轮 DG。"
+                                       ToolTip="标称口径（差分双通道）：标称幅度 = 差分输出峰峰值（= 单端输入信号幅度）；每臂目标 = 标称 × 每臂系数（本电路单端转差分固定 0.5，如 1 Vpp → CH1/CH2 各 0.5 Vpp；其他电路可选通用 ×1 或自定义系数）。标称口径（单通道）：标称幅度 = 所选示波器通道的目标峰峰值（Vpp），均值目标 0 V，系数恒 1.0，只评该路幅度/偏置/频率。测量链：示波器自动设挡位（按目标 Vpp 约 6 格的整数 mV 挡位）、时基（周期数/频率/10，默认 5 周期铺满 10 格）、触发上升沿 0V AUTO（差分用 CHAN1，单通道用被测通道）；采 1000 点写 CSV → WaveCsv 解析 → 校准分析 → 规划下一轮 DG 实际 Vpp/偏置。每个测量点至少前后采两份一致 CSV 并融合才采信（过滤切档/低频过渡旧帧），结束恢复示波器原设置。"/>
+                        </StackPanel>
+                    </GroupBox>
+                </ctrl:CardFrame>
+            </StackPanel>
+
+            <StackPanel>
+                <!-- ===== 容差与阈值 ===== -->
+                <ctrl:CardFrame>
+                    <GroupBox>
+                        <GroupBox.Header>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="容差与阈值" Style="{StaticResource CardHeaderTitle}"/>
+                                <TextBlock Grid.Column="1" Text="最小容差可一键回填可达下限" Style="{StaticResource Meta}" Margin="12,0,0,0"/>
+                            </Grid>
+                        </GroupBox.Header>
+                        <StackPanel MinWidth="822">
+                            <!-- 行 1：五个容差 + 最小容差 -->
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="幅度误差 ≤" Style="{StaticResource Label}"/>
+                                <TextBox x:Name="CalTolVppBox" Grid.Column="1" Width="52" Style="{StaticResource TinyBox}"
+                                         Margin="0,0,3,0" Text="0.5" ctrl:UiHelpers.AutoWidth="Off"
+                                         AutomationProperties.Name="幅度误差容差"/>
+                                <TextBlock Grid.Column="2" Text="%" Style="{StaticResource Meta}" Margin="0,0,10,0"/>
+                                <TextBlock Grid.Column="3" Text="偏置 ≤" Style="{StaticResource Label}"/>
+                                <TextBox x:Name="CalTolOffsetBox" Grid.Column="4" Width="52" Style="{StaticResource TinyBox}"
+                                         Margin="0,0,3,0" Text="5" ctrl:UiHelpers.AutoWidth="Off"
+                                         AutomationProperties.Name="偏置容差"/>
+                                <TextBlock Grid.Column="5" Text="mV" Style="{StaticResource Meta}" Margin="0,0,10,0"/>
+                                <TextBlock Grid.Column="6" Text="不平衡 ≤" Style="{StaticResource Label}"/>
+                                <TextBox x:Name="CalTolImbalanceBox" Grid.Column="7" Width="52" Style="{StaticResource TinyBox}"
+                                         Margin="0,0,3,0" Text="0.5" ctrl:UiHelpers.AutoWidth="Off"
+                                         AutomationProperties.Name="不平衡容差"/>
+                                <TextBlock Grid.Column="8" Text="%" Style="{StaticResource Meta}" Margin="0,0,10,0"/>
+                                <TextBlock Grid.Column="9" Text="相位偏差 ≤" Style="{StaticResource Label}"/>
+                                <TextBox x:Name="CalTolPhaseBox" Grid.Column="10" Width="52" Style="{StaticResource TinyBox}"
+                                         Margin="0,0,3,0" Text="5" ctrl:UiHelpers.AutoWidth="Off"
+                                         AutomationProperties.Name="相位容差"/>
+                                <TextBlock Grid.Column="11" Text="°" Style="{StaticResource Meta}" Margin="0,0,10,0"/>
+                                <TextBlock Grid.Column="12" Text="频率误差 ≤" Style="{StaticResource Label}"/>
+                                <TextBox x:Name="CalTolFreqBox" Grid.Column="13" Width="52" Style="{StaticResource TinyBox}"
+                                         Margin="0,0,3,0" Text="1" ctrl:UiHelpers.AutoWidth="Off"
+                                         AutomationProperties.Name="频率容差"/>
+                                <TextBlock Grid.Column="14" Text="%" Style="{StaticResource Meta}" Margin="0,0,10,0"/>
+                                <!-- [12-19] 最小容差：一键回填可达下限（couple 双通道分别调控时可收敛到远小于默认值） -->
+                                <CheckBox x:Name="CalMinTolCheck" Grid.Column="15" Content="最小容差" Margin="12,0,0,0"
+                                          HorizontalAlignment="Right" VerticalAlignment="Center" FontWeight="SemiBold"
+                                          AutomationProperties.Name="最小容差"
+                                          ToolTip="勾选：五个容差全部回填为可达下限——幅度 0.02%、偏置 0.2mV、不平衡 0.02%、相位 1.0°、频率 0.05%；双通道耦合模式下 CH1/CH2 分别调控，迭代会继续收敛到远小于默认容差；回填后仍可手动微调"/>
+                            </Grid>
+
+                            <!-- 行 2：手动覆盖阈值 -->
+                            <Grid Margin="0,8,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="手动覆盖阈值" Style="{StaticResource Label}"
+                                           ToolTip="联动开启时：手动改动 Vpp 超过该百分比或偏置超过该 mV 数，视为手动接管，本次跳过联动覆盖"/>
+                                <TextBlock Grid.Column="1" Text="幅度" Style="{StaticResource Meta}" Margin="8,0,4,0"/>
+                                <TextBox x:Name="CalManualVppBox" Grid.Column="2" Width="52" Style="{StaticResource TinyBox}"
+                                         Text="5" ctrl:UiHelpers.AutoWidth="Off"
+                                         AutomationProperties.Name="手动覆盖幅度阈值"/>
+                                <TextBlock Grid.Column="3" Text="%" Style="{StaticResource Meta}" Margin="4,0,12,0"/>
+                                <TextBlock Grid.Column="4" Text="偏置" Style="{StaticResource Meta}"/>
+                                <TextBox x:Name="CalManualOffsetBox" Grid.Column="5" Width="52" Style="{StaticResource TinyBox}"
+                                         Text="20" Margin="4,0,0,0" ctrl:UiHelpers.AutoWidth="Off"
+                                         AutomationProperties.Name="手动覆盖偏置阈值"/>
+                                <TextBlock Grid.Column="6" Text="mV" Style="{StaticResource Meta}" Margin="4,0,0,0"/>
+                                <TextBlock Grid.Column="7" Text="联动时手改超过阈值视为手动接管，跳过本次覆盖"
+                                           Style="{StaticResource Meta}" Margin="16,0,0,0" HorizontalAlignment="Right"/>
+                            </Grid>
+                        </StackPanel>
+                    </GroupBox>
+                </ctrl:CardFrame>
+
+                <!-- ===== 联动（标称 ⇄ DG 实际） ===== -->
+                <ctrl:CardFrame>
+                    <GroupBox>
+                        <GroupBox.Header>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="联动（标称 ⇄ DG 实际）" Style="{StaticResource CardHeaderTitle}"/>
+                                <Border Grid.Column="1" Style="{StaticResource HeaderChip}" ToolTip="联动当前状态">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Ellipse Style="{StaticResource ChipDot}"/>
+                                        <TextBlock x:Name="CalLinkStatusText" Text="联动 关闭" Style="{StaticResource ChipText}"
+                                                   AutomationProperties.Name="联动状态"/>
+                                    </StackPanel>
+                                </Border>
+                            </Grid>
+                        </GroupBox.Header>
+                        <StackPanel MinWidth="822">
+                            <CheckBox x:Name="CalLinkCheck" FontSize="13" VerticalAlignment="Center"
+                                      Content="启动自动联动（卡片上输入的 Vpp 视为标称目标峰峰值：差分 = 差分输出，单通道 = 该路）"
+                                      AutomationProperties.Name="自动联动开关"
+                                      ToolTip="开启后按（通道, 电路模式, 标称幅度, 频率）查校准表，把显示/下发换成 DG 实际 Vpp/偏置"/>
+                            <Border Height="1" Background="{StaticResource BorderHair}" Margin="0,12,0,10"/>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="12"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+                                <TextBlock Grid.Row="0" Grid.Column="0" Style="{StaticResource Meta}" TextWrapping="Wrap" MaxWidth="400"
+                                           Text="① 在信号发生器卡把 Vpp 改成某个标称幅度 → 自动查表，把显示与高/低电平换成对应的 DG 实际 Vpp/偏置，并写日志。"/>
+                                <TextBlock Grid.Row="0" Grid.Column="2" Style="{StaticResource Meta}" TextWrapping="Wrap" MaxWidth="400"
+                                           Text="② 改频率（或点「应用」「开启输出」）→ 自动套用该频点的最佳 DG 参数（不同幅度共用同一批频点时互不串档）。"/>
+                                <TextBlock Grid.Row="1" Grid.Column="0" Style="{StaticResource Meta}" TextWrapping="Wrap" MaxWidth="400" Margin="0,6,0,0"
+                                           Text="③ 校准完成后，当前编辑通道与校准通道一致时，卡片自动显示 DG 实际幅度，并记住本次标称幅度。"/>
+                                <TextBlock Grid.Row="1" Grid.Column="2" Style="{StaticResource Meta}" TextWrapping="Wrap" MaxWidth="400" Margin="0,6,0,0"
+                                           Text="④ 手动大幅改动 Vpp（超过「手动覆盖阈值」%）或偏置（超过阈值 mV）→ 视为手动接管：本次跳过联动覆盖并写日志，直到重新输入标称幅度/改频率命中校准表/重新校准。"/>
+                            </Grid>
+                            <TextBlock Style="{StaticResource Meta}" TextWrapping="Wrap" MaxWidth="822" Margin="0,10,0,0"
+                                       Text="通道：联动作用于信号源卡当前编辑的通道（CH1/CH2）；校准表按通道、电路模式（差分双通道 / 单通道 CH1/CH2）分开存，不同模式互不串档。"/>
+                        </StackPanel>
+                    </GroupBox>
+                </ctrl:CardFrame>
+            </StackPanel>
         </WrapPanel>
 
-        <!-- ===== 逐频点结果 ===== -->
+        <!-- ===== 逐频点结果（整行 1480） ===== -->
         <ctrl:CardFrame>
             <GroupBox>
                 <GroupBox.Header>
@@ -283,30 +386,31 @@
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
                         <TextBlock Text="逐频点结果（每迭代更新一行）" Style="{StaticResource CardHeaderTitle}"/>
-                        <TextBlock Grid.Column="1" Text="Vpp 为示波器 CSV 的 RMS 折算口径（正弦）" Style="{StaticResource Meta}"/>
+                        <TextBlock Grid.Column="1" Text="Vpp 为示波器 CSV 的 RMS 折算口径（正弦）" Style="{StaticResource Meta}" Margin="12,0,0,0"/>
                     </Grid>
                 </GroupBox.Header>
-                <StackPanel Width="1150">
-                    <ListView x:Name="CalResultsList" Height="224" BorderBrush="{StaticResource BorderSubtle}"
+                <!-- 列宽合计 1408（ListView 宽 1438，右侧留 26 余量，不出横向滚动条） -->
+                <StackPanel MinWidth="1438">
+                    <ListView x:Name="CalResultsList" Height="240" BorderBrush="{StaticResource BorderSubtle}"
                               BorderThickness="1" Background="{StaticResource SurfaceCard}"
                               AutomationProperties.Name="逐频点结果表">
                         <ListView.View>
                             <GridView AllowsColumnReorder="False">
-                                <GridViewColumn Header="频点" Width="96" DisplayMemberBinding="{Binding Freq}"/>
-                                <GridViewColumn Header="目标Vpp" Width="72" DisplayMemberBinding="{Binding PerArm}"/>
-                                <GridViewColumn Header="迭代" Width="44" DisplayMemberBinding="{Binding Iter}"/>
-                                <GridViewColumn Header="DG1 Vpp" Width="76" DisplayMemberBinding="{Binding DgVpp}"/>
-                                <GridViewColumn Header="DG1 偏置V" Width="80" DisplayMemberBinding="{Binding DgOffset}"/>
-                                <GridViewColumn Header="DG2 Vpp" Width="76" DisplayMemberBinding="{Binding Dg2Vpp}"/>
-                                <GridViewColumn Header="DG2 偏置V" Width="80" DisplayMemberBinding="{Binding Dg2Offset}"/>
-                                <GridViewColumn Header="差值°" Width="56" DisplayMemberBinding="{Binding Dev}"/>
-                                <GridViewColumn Header="CH1 Vpp" Width="76" DisplayMemberBinding="{Binding Ch1Vpp}"/>
-                                <GridViewColumn Header="CH2 Vpp" Width="76" DisplayMemberBinding="{Binding Ch2Vpp}"/>
-                                <GridViewColumn Header="均1 V" Width="72" DisplayMemberBinding="{Binding Mean1}"/>
-                                <GridViewColumn Header="均2 V" Width="72" DisplayMemberBinding="{Binding Mean2}"/>
-                                <GridViewColumn Header="相位°" Width="62" DisplayMemberBinding="{Binding Phase}"/>
-                                <GridViewColumn Header="评分" Width="62" DisplayMemberBinding="{Binding Score}"/>
-                                <GridViewColumn Header="结果" Width="300" DisplayMemberBinding="{Binding Result}"/>
+                                <GridViewColumn Header="频点" Width="104" DisplayMemberBinding="{Binding Freq}"/>
+                                <GridViewColumn Header="目标Vpp" Width="80" DisplayMemberBinding="{Binding PerArm}"/>
+                                <GridViewColumn Header="迭代" Width="48" DisplayMemberBinding="{Binding Iter}"/>
+                                <GridViewColumn Header="DG1 Vpp" Width="84" DisplayMemberBinding="{Binding DgVpp}"/>
+                                <GridViewColumn Header="DG1 偏置V" Width="88" DisplayMemberBinding="{Binding DgOffset}"/>
+                                <GridViewColumn Header="DG2 Vpp" Width="84" DisplayMemberBinding="{Binding Dg2Vpp}"/>
+                                <GridViewColumn Header="DG2 偏置V" Width="88" DisplayMemberBinding="{Binding Dg2Offset}"/>
+                                <GridViewColumn Header="差值°" Width="60" DisplayMemberBinding="{Binding Dev}"/>
+                                <GridViewColumn Header="CH1 Vpp" Width="84" DisplayMemberBinding="{Binding Ch1Vpp}"/>
+                                <GridViewColumn Header="CH2 Vpp" Width="84" DisplayMemberBinding="{Binding Ch2Vpp}"/>
+                                <GridViewColumn Header="均1 V" Width="80" DisplayMemberBinding="{Binding Mean1}"/>
+                                <GridViewColumn Header="均2 V" Width="80" DisplayMemberBinding="{Binding Mean2}"/>
+                                <GridViewColumn Header="相位°" Width="68" DisplayMemberBinding="{Binding Phase}"/>
+                                <GridViewColumn Header="评分" Width="68" DisplayMemberBinding="{Binding Score}"/>
+                                <GridViewColumn Header="结果" Width="308" DisplayMemberBinding="{Binding Result}"/>
                             </GridView>
                         </ListView.View>
                     </ListView>
@@ -314,7 +418,7 @@
             </GroupBox>
         </ctrl:CardFrame>
 
-        <!-- ===== 校准表 ===== -->
+        <!-- ===== 校准表（整行 1480） ===== -->
         <ctrl:CardFrame>
             <GroupBox>
                 <GroupBox.Header>
@@ -323,37 +427,46 @@
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <TextBlock Text="校准表（DG 通道 × 模式 × 标称幅度 × 系数 × 频点 → DG 实际 Vpp/偏置）" Style="{StaticResource CardHeaderTitle}"/>
-                        <TextBlock Grid.Column="1" x:Name="CalTableInfoText" Text="校准表：—" Style="{StaticResource Meta}"/>
+                        <TextBlock Text="校准表" Style="{StaticResource CardHeaderTitle}"/>
+                        <Border Grid.Column="1" Style="{StaticResource HeaderChip}" ToolTip="校准表文件与记录数">
+                            <StackPanel Orientation="Horizontal">
+                                <Ellipse Style="{StaticResource ChipDot}"/>
+                                <TextBlock x:Name="CalTableInfoText" Text="校准表：—" Style="{StaticResource ChipText}"
+                                           MaxWidth="620" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
+                            </StackPanel>
+                        </Border>
                     </Grid>
                 </GroupBox.Header>
-                <StackPanel Width="1150">
-                    <ListView x:Name="CalTableList" Height="220" BorderBrush="{StaticResource BorderSubtle}"
+                <!-- 列宽合计 1408（同结果表，不出横向滚动条） -->
+                <StackPanel MinWidth="1438">
+                    <ListView x:Name="CalTableList" Height="240" BorderBrush="{StaticResource BorderSubtle}"
                               BorderThickness="1" Background="{StaticResource SurfaceCard}"
                               SelectionMode="Single" AutomationProperties.Name="校准表">
                         <ListView.View>
                             <GridView AllowsColumnReorder="False">
-                                <GridViewColumn Header="DG通道" Width="58" DisplayMemberBinding="{Binding Channel}"/>
+                                <GridViewColumn Header="DG通道" Width="64" DisplayMemberBinding="{Binding Channel}"/>
                                 <GridViewColumn Header="模式" Width="64" DisplayMemberBinding="{Binding Mode}"/>
-                                <GridViewColumn Header="标称Vpp" Width="80" DisplayMemberBinding="{Binding Nominal}"/>
-                                <GridViewColumn Header="系数" Width="56" DisplayMemberBinding="{Binding ArmRatio}"/>
-                                <GridViewColumn Header="频率Hz" Width="86" DisplayMemberBinding="{Binding Freq}"/>
-                                <GridViewColumn Header="DG Vpp" Width="76" DisplayMemberBinding="{Binding DgVpp}"/>
-                                <GridViewColumn Header="DG 偏置V" Width="86" DisplayMemberBinding="{Binding DgOffset}"/>
-                                <GridViewColumn Header="差值°" Width="56" DisplayMemberBinding="{Binding CoupleDev}"/>
-                                <GridViewColumn Header="CH1 Vpp" Width="74" DisplayMemberBinding="{Binding Ch1Vpp}"/>
-                                <GridViewColumn Header="CH2 Vpp" Width="74" DisplayMemberBinding="{Binding Ch2Vpp}"/>
-                                <GridViewColumn Header="相位°" Width="58" DisplayMemberBinding="{Binding Phase}"/>
-                                <GridViewColumn Header="评分" Width="58" DisplayMemberBinding="{Binding Score}"/>
-                                <GridViewColumn Header="达标" Width="44" DisplayMemberBinding="{Binding Pass}"/>
-                                <GridViewColumn Header="迭代" Width="44" DisplayMemberBinding="{Binding Iter}"/>
-                                <GridViewColumn Header="更新时间" Width="176" DisplayMemberBinding="{Binding Updated}"/>
-                                <GridViewColumn Header="来源" Width="56" DisplayMemberBinding="{Binding Source}"/>
+                                <GridViewColumn Header="标称Vpp" Width="96" DisplayMemberBinding="{Binding Nominal}"/>
+                                <GridViewColumn Header="系数" Width="64" DisplayMemberBinding="{Binding ArmRatio}"/>
+                                <GridViewColumn Header="频率Hz" Width="104" DisplayMemberBinding="{Binding Freq}"/>
+                                <GridViewColumn Header="DG Vpp" Width="92" DisplayMemberBinding="{Binding DgVpp}"/>
+                                <GridViewColumn Header="DG 偏置V" Width="100" DisplayMemberBinding="{Binding DgOffset}"/>
+                                <GridViewColumn Header="差值°" Width="72" DisplayMemberBinding="{Binding CoupleDev}"/>
+                                <GridViewColumn Header="CH1 Vpp" Width="92" DisplayMemberBinding="{Binding Ch1Vpp}"/>
+                                <GridViewColumn Header="CH2 Vpp" Width="92" DisplayMemberBinding="{Binding Ch2Vpp}"/>
+                                <GridViewColumn Header="相位°" Width="72" DisplayMemberBinding="{Binding Phase}"/>
+                                <GridViewColumn Header="评分" Width="72" DisplayMemberBinding="{Binding Score}"/>
+                                <GridViewColumn Header="达标" Width="60" DisplayMemberBinding="{Binding Pass}"/>
+                                <GridViewColumn Header="迭代" Width="60" DisplayMemberBinding="{Binding Iter}"/>
+                                <GridViewColumn Header="更新时间" Width="240" DisplayMemberBinding="{Binding Updated}"/>
+                                <GridViewColumn Header="来源" Width="64" DisplayMemberBinding="{Binding Source}"/>
                             </GridView>
                         </ListView.View>
                     </ListView>
 
-                    <Grid Margin="0,10,0,0">
+                    <!-- 编辑区：分隔线 + 字段行 + 按钮行 -->
+                    <Border Height="1" Background="{StaticResource BorderHair}" Margin="0,12,0,10"/>
+                    <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="Auto"/>
@@ -368,42 +481,55 @@
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
                         </Grid.ColumnDefinitions>
-                        <TextBlock Text="编辑选中" Style="{StaticResource Label}"/>
-                        <ComboBox x:Name="CalEditChanBox" Grid.Column="1" SelectedIndex="0" Width="64" Margin="8,0,8,0"
-                                  AutomationProperties.Name="编辑DG通道">
+                        <TextBlock Text="编辑选中" Style="{StaticResource CardHeaderTitle}"
+                                   Margin="0,0,12,0" VerticalAlignment="Center"/>
+                        <TextBlock Grid.Column="1" Text="DG 通道" Style="{StaticResource Label}"/>
+                        <ComboBox x:Name="CalEditChanBox" Grid.Column="2" SelectedIndex="0" Width="72" Margin="0,0,14,0"
+                                  ctrl:UiHelpers.AutoWidth="Off" AutomationProperties.Name="编辑DG通道">
                             <ComboBoxItem Content="CH1" Tag="1"/>
                             <ComboBoxItem Content="CH2" Tag="2"/>
                         </ComboBox>
-                        <TextBlock Grid.Column="2" Text="标称Vpp" Style="{StaticResource Meta}"/>
-                        <TextBox x:Name="CalEditNominalBox" Grid.Column="3" Width="52" Margin="4,0,8,0" AutomationProperties.Name="编辑标称"/>
-                        <TextBlock Grid.Column="4" Text="每臂系数" Style="{StaticResource Meta}"/>
-                        <TextBox x:Name="CalEditArmRatioBox" Grid.Column="5" Width="46" Margin="4,0,8,0"
+                        <TextBlock Grid.Column="3" Text="标称Vpp" Style="{StaticResource Label}"/>
+                        <TextBox x:Name="CalEditNominalBox" Grid.Column="4" Width="80" Style="{StaticResource TinyBox}"
+                                 Margin="0,0,14,0" ctrl:UiHelpers.AutoWidth="Off" AutomationProperties.Name="编辑标称"/>
+                        <TextBlock Grid.Column="5" Text="每臂系数" Style="{StaticResource Label}"/>
+                        <TextBox x:Name="CalEditArmRatioBox" Grid.Column="6" Width="68" Style="{StaticResource TinyBox}"
+                                 Margin="0,0,14,0" ctrl:UiHelpers.AutoWidth="Off"
                                  AutomationProperties.Name="编辑每臂系数"
                                  ToolTip="0.5=本电路单端转差分每臂减半；1.0=每臂=标称"/>
-                        <TextBlock Grid.Column="6" Text="频率Hz" Style="{StaticResource Meta}"/>
-                        <TextBox x:Name="CalEditFreqBox" Grid.Column="7" Width="68" Margin="4,0,8,0" AutomationProperties.Name="编辑频率"/>
-                        <TextBlock Grid.Column="8" Text="DG Vpp" Style="{StaticResource Meta}"/>
-                        <TextBox x:Name="CalEditDgVppBox" Grid.Column="9" Width="58" Margin="4,0,8,0" AutomationProperties.Name="编辑DG幅度"/>
-                        <TextBlock Grid.Column="10" Text="偏置V" Style="{StaticResource Meta}"/>
-                        <TextBox x:Name="CalEditDgOffsetBox" Grid.Column="11" Width="64" Margin="4,0,10,0" AutomationProperties.Name="编辑DG偏置"/>
-                        <Button x:Name="CalEditSaveButton" Grid.Column="12" Content="保存修改" MinWidth="76" Margin="0,0,8,0"
-                                AutomationProperties.Name="保存修改"/>
-                        <Button x:Name="CalTableDeleteButton" Grid.Column="13" Content="删除选中" Style="{StaticResource DangerOutlineButton}"
-                                MinWidth="76" Margin="0,0,8,0" AutomationProperties.Name="删除选中"/>
-                        <Button x:Name="CalTableRefreshButton" Grid.Column="14" Content="刷新" MinWidth="56" Margin="0,0,8,0"
-                                AutomationProperties.Name="刷新校准表"/>
-                        <StackPanel Grid.Column="15" Orientation="Horizontal">
-                            <Button x:Name="CalTableImportButton" Content="导入CSV…" MinWidth="76" Margin="0,0,8,0"
+                        <TextBlock Grid.Column="7" Text="频率Hz" Style="{StaticResource Label}"/>
+                        <TextBox x:Name="CalEditFreqBox" Grid.Column="8" Width="84" Style="{StaticResource TinyBox}"
+                                 Margin="0,0,14,0" ctrl:UiHelpers.AutoWidth="Off" AutomationProperties.Name="编辑频率"/>
+                        <TextBlock Grid.Column="9" Text="DG Vpp" Style="{StaticResource Label}"/>
+                        <TextBox x:Name="CalEditDgVppBox" Grid.Column="10" Width="76" Style="{StaticResource TinyBox}"
+                                 Margin="0,0,14,0" ctrl:UiHelpers.AutoWidth="Off" AutomationProperties.Name="编辑DG幅度"/>
+                        <TextBlock Grid.Column="11" Text="偏置V" Style="{StaticResource Label}"/>
+                        <TextBox x:Name="CalEditDgOffsetBox" Grid.Column="12" Width="76" Style="{StaticResource TinyBox}"
+                                 Margin="0,0,14,0" ctrl:UiHelpers.AutoWidth="Off" AutomationProperties.Name="编辑DG偏置"/>
+                    </Grid>
+                    <Grid Margin="0,10,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Orientation="Horizontal">
+                            <Button x:Name="CalEditSaveButton" Content="保存修改" Style="{StaticResource PrimaryButton}"
+                                    MinWidth="80" Margin="0,0,8,0" AutomationProperties.Name="保存修改"/>
+                            <Button x:Name="CalTableDeleteButton" Content="删除选中" Style="{StaticResource DangerOutlineButton}"
+                                    MinWidth="80" Margin="0,0,8,0" AutomationProperties.Name="删除选中"/>
+                            <Button x:Name="CalTableRefreshButton" Content="刷新" MinWidth="60" Margin="0"
+                                    AutomationProperties.Name="刷新校准表"/>
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal">
+                            <Button x:Name="CalTableImportButton" Content="导入CSV…" MinWidth="80" Margin="0,0,8,0"
                                     AutomationProperties.Name="导入CSV"/>
-                            <Button x:Name="CalTableExportButton" Content="导出CSV…" MinWidth="76" Margin="0"
+                            <Button x:Name="CalTableExportButton" Content="导出CSV…" MinWidth="80" Margin="0"
                                     AutomationProperties.Name="导出CSV"/>
                         </StackPanel>
                     </Grid>
-                    <TextBlock Style="{StaticResource Meta}" Margin="0,8,0,0" TextWrapping="Wrap" Width="1150"
+                    <TextBlock Style="{StaticResource Meta}" Margin="0,10,0,0" TextWrapping="Wrap" MaxWidth="1438"
                                Text="选中一行会把参数（含每臂系数；单通道模式系数恒 1.0 不可改）填进上面的编辑框；「保存修改」按（DG 通道, 模式, 单通道目标通道, 标称幅度, 每臂系数, 频率）改键并覆盖同键记录（模式与单通道通道沿用该行）。CSV 列：channel, nominal_vpp, freq_hz, dg_vpp, dg_offset_v, ch1_vpp, ch2_vpp, ch1_mean_v, ch2_mean_v, phase_diff_deg, measured_freq_hz, score, pass, iterations, updated_at, source, arm_ratio, mode（diff/single）, target_ch（单通道 1/2；差分为 0）（freq_hz 可写 1k / 1M；旧 CSV 无 mode 列按差分、无 arm_ratio 按 1.0）。"/>
                 </StackPanel>
             </GroupBox>
