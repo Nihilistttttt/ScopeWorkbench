@@ -244,7 +244,8 @@ public partial class MainWindow : Window
     private System.Windows.Controls.ComboBox AcqDispBox => AcqCard.AcqDispBox;
     private System.Windows.Controls.ComboBox MemoryDepthBox => AcqCard.MemoryDepthBox;
     private System.Windows.Controls.TextBox AcqAvgBox => AcqCard.AcqAvgBox;
-    private System.Windows.Controls.WrapPanel AcqFieldsPanel => AcqCard.AcqFieldsPanel;
+    // [12-19] AcqFieldsPanel（旧版 WrapPanel + 窄视口 MaxWidth=262 折行机制）已随采样卡
+    // 固定 2×3 网格重构移除——高度对齐时基卡，窄视口不再需要折行联动。
 
     private System.Windows.Controls.TextBlock TriggerStatusText => TrigCard.TriggerStatusText;
     private System.Windows.Controls.ComboBox TrigSourceBox => TrigCard.TrigSourceBox;
@@ -3403,9 +3404,7 @@ public partial class MainWindow : Window
         // 阈值用实测值推导而不是写死（时基卡宽度也会随单位下拉收紧变）。
         // ⚠ MaxWidth 不能设 NaN（ArgumentException，会在 Loaded 期间的同步布局里打断 Loaded），
         // "不设上限"的正确写法是 PositiveInfinity（MaxWidth 的默认值）。
-        double packFloor = widestCard + Footprint(TimebaseCard);
-        double acqFieldsMax = viewport < packFloor ? 262 : double.PositiveInfinity;
-        if (!AcqFieldsPanel.MaxWidth.Equals(acqFieldsMax)) AcqFieldsPanel.MaxWidth = acqFieldsMax;
+        // [12-19] 采样卡已改固定 2×3 网格（高度对齐时基卡），旧的窄视口 MaxWidth=262 折行机制移除。
     }
 
     /// <summary>卡片外框宽（含 2U 间距）；卡片尚未布局完时返回 0。</summary>
