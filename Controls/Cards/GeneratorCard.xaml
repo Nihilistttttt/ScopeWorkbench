@@ -56,9 +56,9 @@
                 </Border>
             </Grid>
         </GroupBox.Header>
-        <StackPanel MinWidth="1444">
+        <StackPanel MinWidth="736">
             <!--
-                [12-19] 内容 MinWidth=1444：外框右缘与测量卡（1480）对齐；
+                [12-19] 内容 MinWidth=736（外框 768）：右列四卡（时基/采样/发生器/测量）右缘全对齐；
                 行 A 尾部三差值框 + 按钮行三耦合开关铺满宽度。
                 11 列：4 组字段 (标签 Auto, 右对齐 / 字段 Auto) + 3 个空隙列 12。
                 行 A：通道 · 波形 · 频率 · 相位；行 B：Vpp · 偏置 · 高 · 低；
@@ -100,6 +100,8 @@
                     <RowDefinition Height="Auto"/>     <!-- 2 行 B：Vpp / 偏置 / 高 / 低 -->
                     <RowDefinition Height="8"/>        <!-- 3 间隔 -->
                     <RowDefinition Height="Auto"/>     <!-- 4 行 C：占空比 / 脉宽 / 对称度 / 上升沿 -->
+                    <RowDefinition Height="8"/>        <!-- 5 间隔 -->
+                    <RowDefinition Height="Auto"/>     <!-- 6 行 D（12-19）：耦合频率差 / 相位差 / 幅度差 -->
                 </Grid.RowDefinitions>
 
                 <!-- ===== 行 A：通道 · 波形 · 频率 · 相位 ===== -->
@@ -136,21 +138,8 @@
                 <ctrl:NumberUnitBox x:Name="GenPhaseBox" Grid.Column="10"
                                     Units="deg,rad" BaseUnit="deg" Unit="deg" Text="0"/>
 
-                <!-- [12-19] 行 A 尾部：耦合频率差 / 耦合相位差 / 耦合幅度差（随「应用」统一下发
-                     :COUPling:FREQuency/PHASe/AMPL:DEViation；三个开关勾选在按钮行「实机同步」之后）。
-                     高度同其他行，只加宽度，右缘与测量卡（1480）对齐。 -->
-                <TextBlock Grid.Column="12" Text="耦合频率差" Style="{StaticResource Label}" HorizontalAlignment="Right"/>
-                <ctrl:NumberUnitBox x:Name="GenCoupleFreqDevBox" Grid.Column="13"
-                                    Units="Hz,kHz" BaseUnit="Hz" Unit="Hz" Text="0"
-                                    ToolTip=":COUPling:FREQuency:DEViation — 非基准通道相对基准通道的频率差（0 = 完全跟随）"/>
-                <TextBlock Grid.Column="14" Text="耦合相位差" Style="{StaticResource Label}" HorizontalAlignment="Right"/>
-                <ctrl:NumberUnitBox x:Name="GenCouplePhaseDevBox" Grid.Column="15"
-                                    Units="deg,rad" BaseUnit="deg" Unit="deg" Text="180.6"
-                                    ToolTip=":COUPling:PHASe:DEViation — 相位差（180° = 反相构成差分对；双通道耦合校准实测标定 180.6°，校准器自动矫正）"/>
-                <TextBlock Grid.Column="16" Text="耦合幅度差" Style="{StaticResource Label}" HorizontalAlignment="Right"/>
-                <ctrl:NumberUnitBox x:Name="GenCoupleAmplDevBox" Grid.Column="17"
-                                    Units="Vpp,mVpp" BaseUnit="Vpp" Unit="Vpp" Text="0"
-                                    ToolTip=":COUPling:AMPL:DEViation — 幅度差（默认 0；幅度靠实际校准矫正，一般不动）"/>
+                <!-- [12-19] 行 A 尾部留白；耦合频率差 / 相位差 / 幅度差 移至行 D（新增耦合行），
+                     三个开关勾选在按钮行「实机同步」之后；随「应用」统一下发 :COUPling 组。 -->
 
                 <!-- ===== 行 B：电平 = Vpp · 偏置 · 高 · 低 ===== -->
                 <TextBlock Grid.Row="2" Text="Vpp" Style="{StaticResource Label}" HorizontalAlignment="Right"/>
@@ -190,6 +179,21 @@
                 <TextBlock Grid.Row="4" Grid.Column="9" Text="上升沿" Style="{StaticResource Label}" HorizontalAlignment="Right"/>
                 <ctrl:NumberUnitBox x:Name="GenLeadBox" Grid.Row="4" Grid.Column="10"
                                     Units="s,ns" BaseUnit="s" Unit="ns" Text="0.000000001"/>
+
+                <!-- [12-19] 行 D（新增耦合行）：耦合频率差 · 耦合相位差 · 耦合幅度差
+                     （三个开关在按钮行「实机同步」之后；右列四卡右缘全对齐） -->
+                <TextBlock Grid.Row="6" Text="频率差" Style="{StaticResource Label}" HorizontalAlignment="Right"/>
+                <ctrl:NumberUnitBox x:Name="GenCoupleFreqDevBox" Grid.Row="6" Grid.Column="1"
+                                    Units="Hz,kHz" BaseUnit="Hz" Unit="Hz" Text="0"
+                                    ToolTip=":COUPling:FREQuency:DEViation — 非基准通道相对基准通道的频率差（0 = 完全跟随）"/>
+                <TextBlock Grid.Row="6" Grid.Column="3" Text="相位差" Style="{StaticResource Label}" HorizontalAlignment="Right"/>
+                <ctrl:NumberUnitBox x:Name="GenCouplePhaseDevBox" Grid.Row="6" Grid.Column="4"
+                                    Units="deg,rad" BaseUnit="deg" Unit="deg" Text="180.6"
+                                    ToolTip=":COUPling:PHASe:DEViation — 相位差（180° = 反相构成差分对；双通道耦合校准实测标定 180.6°，校准器自动矫正）"/>
+                <TextBlock Grid.Row="6" Grid.Column="6" Text="幅度差" Style="{StaticResource Label}" HorizontalAlignment="Right"/>
+                <ctrl:NumberUnitBox x:Name="GenCoupleAmplDevBox" Grid.Row="6" Grid.Column="7"
+                                    Units="Vpp,mVpp" BaseUnit="Vpp" Unit="Vpp" Text="0"
+                                    ToolTip=":COUPling:AMPL:DEViation — 幅度差（默认 0；幅度靠实际校准矫正，一般不动）"/>
             </Grid>
 
 
