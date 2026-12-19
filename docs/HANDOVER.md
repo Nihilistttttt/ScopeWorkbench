@@ -355,3 +355,44 @@ python -c "from PIL import ImageGrab; ImageGrab.grab().save(r'C:/Users/hp/AppDat
 - **改动**（`report_build\charts_reset.py`、`build.py`）：`metric_fig(b)` 左图由残压比 % 改为 V_res/mV（纵轴上限 板1 40 / 板2 12 / 板3 30 mV，刻度 10/2/5）；`cmp_fig()` 左图改 100 kHz 残压 mV（0–40 mV），柱标数值；“残压比”列从表 12/23/34 删除（11 列 → 10 列），表 35 对比行改为“复位残压 V_res（100 kHz）/mV”；1.6 定义、各板 x.5 正文/图题、x.6 小结（5）、5.3（1）、5.4（7）、六（8）全部改为 mV 表述（如 待测板1 3.7 Vpp 组 21.1–21.9 mV、1.0 Vpp 组 14.5–17.5 mV、E 33.33 mV；板2 0.02–9.35 / 4.23–5.00 / 5.61 mV；板3 18.5–22.0 / 20.4–25.0 mV，C 24.98 mV 最高）。
 - **产物**：仍 **58 页 / 58 图 / 38 表**；本地 `out_check.docx` 9,636,708 B、`out_check.pdf` 7,992,462 B（PDF 文本“残压比/ratio”=0）；PDF 已覆盖 `D:\Libraries\Documents\峰值检测测试报告_20261217_完善版_预览.pdf`；**D 盘 docx 16:2x 仍被 Word/WPS 占用，覆盖未完成**（新版在 `report_build\out_check.docx`，关闭后复制）。残压比版（58 页，9,627,191 B / 7,996,862 B）备份在 `report_build\backup_1218_58p\`。
 - **未决（软件保存问题）**：用户同日报告“每次保存很久（貌似前后保存两次）、保存期间动示波器会覆盖已保存图片”；诊断见下一节/DEVLOG，修复待定。
+
+---
+
+## 10. 2026-12-19 增量（审计修复收口 / 双通道耦合实测 / 紧凑显示 / 通道耦合复核）
+
+> 分支 `fix/audit-2026-12-15`，HEAD **`27bf66f`**（在 `17a219b` 布局定稿之上 18 文件 +773/−235，已推 GitHub）；Release 编译 0 error；离线自检 `AuditFixSelfTest` **385/385**、`GenCommandSelfTest` **160/160**、`ScopeClientSelfTest` 15/15 全绿；配套 Obsidian 知识库 00/02/05/06/07/08/09/10 已同步。
+
+### 10.1 审计修复收口（12-19）
+
+- **单实例互斥**：`App.xaml.cs` 静态 `_singleInstanceMutex` 保活；第二实例 `OpenExisting` 重试 6×100ms 后退出；`_showMainEvent` 对所有模式唤醒主窗。
+- **后门黑名单**：`Services/SaveEntryPlanner.cs` `HookGuard.IsForbiddenScpi` 按 `;` 拆子命令逐条判 + 拦截含 `\r`/`\n` 注入（`AuditFixSelfTest` 新增 7 项）。
+- **校准闸门**：`RunAutoCalibrationAsync` 的 Couple 前置 try/catch/finally 确保 `_deviceOpGate.Release()` 不泄漏。
+- **托盘**：`EnsureTrayIcon()` 幂等安装；`MainWindow_Closing` 开头 `if (e.Cancel) return;`（隐藏到托盘不断连/不清 CTS）；`TrayIcon.Dispose` 补 `DestroyIcon`、删除图标并清菜单；`/uimode`/`/show` 同步 `ShutdownMode`。
+- **校准页**：删除 `CalMinTolCheck` 重复注册；相位 ToolTip 0.5°→1.0°。
+- **后门**：`TestClick` 先校验存在/可用再防抖再执行；`TestSet` 拒绝 `IsEnabled=false` 控件；`/save rawMemory` 支持 bool/字符串/数字。
+- **Couple 文案/收尾**：模式名与状态文案区分单通道/双通道耦合/差分双通道；收尾差值框复位 0/180/0。
+- **`Log()` 去重**：非 UI 线程统一 `BeginInvoke(() => Log(message))`，只在 UI 线程写 `TestLogAppend` + 日志框（修复 `/logs` 每条后台日志两遍）。
+
+### 10.2 双通道耦合自动校准实测（1 kHz / 1 Vpp）
+
+- 条件：Couple 模式、每臂 0.5 Vpp、最小容差 0.02%/0.2mV/0.02%/1.0°/0.05%、最多 12 轮；耦合读回 `FREQ=ON PHAS=ON PHAS:DEV=180`。
+- 结果：评分 29.849（第 1 次）→ 1.087（第 12 次，最大迭代次数止）；最终 CH1 0.50006 / CH2 0.50018 Vpp、相位差 179.1°、频率 1000 Hz；DG CH1 0.503789 Vpp/−0.000741 V、CH2 0.504640 Vpp/+0.000941 V。**0 个达标**：CH2 归一化幅度误差 0.036%、不平衡 0.024%，均超过最小容差 0.02%。
+- 落表：校准表新增 2 条 `Mode=2 (Couple)`（Channel 1/2，TargetScopeChannel 1/2，NominalVpp 1，ArmRatio 0.5，CoupleDevDeg 180.6，Pass False），总计 287 条；结果表「1/1 个点已保存，0 个达标」。
+- 收尾：示波器原设置恢复 15 项（RUN）；DG 两路输出关、耦合全关；卡片联动回读显示 DG 实际值。**待用户决定**：最小容差幅度/不平衡是否由 0.02% 放宽到 0.05%。
+
+### 10.3 显示紧凑舍入（仅显示，不改真值/下发）
+
+- `Controls/NumberUnitBox.xaml.cs`：新增 `_compactDisplay` 与 `SetBaseValueCompact(baseValue, silent, preferredUnit)` / `ClearDisplayRounding()` / `FormatShown`：完整精度放得下 5 字宽标准输入框就保留，否则小数位 5→0 逐位舍入直到不扩宽（`abs<1e-4 || >=1e7` 沿用 G6）。`Text`/`Value` 保持完整精度；用户手改文本清 `_compactDisplay`；`Commit`/单位切换对未改动的舍入文本直接返回，不污染真值。
+- 回填接入：`MainWindow.SetGenDisplay` / `LinkSet`、`ReadDgStatusCoreAsync`、`ApplyDgHardwareReading`、`LoadGenSnapshotToUi`、`ApplyCalLinked`、方案应用 4 处。实测：`GenVppBox 0.504 V (0.5037889)`、`GenOffsetBox -741 uV (-0.000741)`、`GenHighBox 251.2 mV (0.25115345)`、`GenLowBox -252.6 mV (-0.25263545)`，卡片不扩宽（截图 `swb_compact.png`/`swb_couple.png`）。
+
+### 10.4 通道耦合按手册 + 真机复核重做（12-19 晚）
+
+- **DG4102 fw 00.01.12 真机结论**：`:COUP?` → `FREQ:ON,PHASE:OFF,AMPL:OFF`；`:COUP:FREQ/PHAS/AMPL ON|OFF` 单项有效；关系 `f2=f1+FREQ:DEV`、`p2=p1+PHAS:DEV`、`V2=V1+AMPL:DEV`（基准 CH1）；`:COUP ON/OFF` 是三项一起开/关总开关（会覆盖单项）；`:COUP:CHAN:BASE` 报 `-113`，必须写 `:COUPling:CHANnel:BASE`；`APPL` 会清耦合状态。
+- **原“摆设”根因**：① `SignalGeneratorWindow.ApplyChannel_Click` 总开关放最后覆盖三项且基准通道用 `:CHAN` 报错；② 发生器卡不回读耦合，界面与设备脱节；③ 校准 `ApplyDgCouple` 未清 `FREQ:DEV` 且开关在差值前。
+- **修改**：`DgCommandBuilder` 新增 `NormalizeCoupling` / `BuildCouplingCommands`（差值先行、开关在后、范围钳位 0–160MHz / 0–360° / 0–20Vpp、不含总开关）/ `BuildCouplingBaseCommand` / `TryParseCouplingSummary`；`DgController` 新增 `DgCouplingState` / `ReadCoupling()`，`SetCoupling` 改走新组装器；`MainWindow` 将耦合并入 `ApplyGeneratorCoreInnerAsync` 同一 `WriteSequence`（随应用/开启输出原子下发），写后 `ReadCoupling` 回读比对（日志「通道耦合已下发并回读一致：…」/不一致记目标与实机），`ReadDgStatusCoreAsync` 回读耦合并写回卡片（连接/读取/应用/输出都刷新）；完整功能页总开关与单项联动 + 读回同步；`CalibrationRunner.ApplyDgCouple` 显式 `FREQ:DEV 0` / `AMPL:DEV 0`、差值先行；新增 `/dgscpi` 后门（POST `{"cmd":"…"}` → `_dg.Query/Write`，过黑名单与保存闸门，日志 `[后门 DG SCPI]`）。
+- **真机验证**：频率耦合 ON + 差 50 Hz（CH1 2000 → CH2 2050）；相位耦合 ON + 90°（CH1 30° → CH2 120°）；幅度耦合 ON + 0.3 Vpp（CH1 1.2 → CH2 1.5）；外部 `/dgscpi` 改耦合（`FREQ:DEV 75`）后点「读取」卡片自动勾选并显示 75 Hz；收尾 `COUP=FREQ:OFF,PHASE:OFF,AMPL:OFF`、两路输出 OFF、`SYST:ERR? 0,"No error"`。
+- **自检/文档**：`tools/GenCommandSelfTest` 新增 `RunCouplingCommands` 18 项（共 160 项）；§9.7 后门表补 `/dgscpi`。
+
+### 10.5 推送方法备忘
+
+- 本机网关被 Watt Toolkit MITM 时用 OpenSSL 后端 + 合并 CA：`git -c http.sslBackend=openssl -c http.sslCAInfo=C:/Users/hp/AppData/Local/Temp/combined_ca.pem push`（`git-credential-manager.exe` 路径警告无害）；`ls-remote` 确认远端 `27bf66f`。
