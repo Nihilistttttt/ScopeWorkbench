@@ -5541,6 +5541,9 @@ public partial class MainWindow : Window
                 if (r.Success && r.Entry != null)
                 {
                     CalibrationStore.Upsert(_calTable, r.Entry);
+                    // [12-19 couple] 双通道耦合校准每频点两条记录（DG CH1/CH2 各一条），一并落表。
+                    foreach (var extra in r.ExtraEntries)
+                        CalibrationStore.Upsert(_calTable, extra);
                     lastOk = r;
                     saved++;
                 }

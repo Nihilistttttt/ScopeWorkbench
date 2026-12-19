@@ -102,6 +102,8 @@
                                 <ComboBoxItem Content="通用（每臂 = 标称 × 1.0）" Tag="1.0"/>
                                 <ComboBoxItem Content="自定义每臂系数" Tag="custom"/>
                                 <ComboBoxItem Content="单通道（只校准一路信号，目标 = 该路 Vpp）" Tag="single"/>
+                                <!-- [12-19] 双通道耦合：DG CH1/CH2 直通示波器 CH1/CH2，耦合产生差分激励 -->
+                                <ComboBoxItem Content="双通道耦合（DG CH1/CH2 直通，每臂 = 标称 × 0.5）" Tag="couple"/>
                             </ComboBox>
                             <TextBlock Grid.Column="2" Text="每臂系数" Style="{StaticResource Meta}" Margin="16,0,4,0"/>
                             <TextBox x:Name="CalArmRatioBox" Grid.Column="3" Width="56" Text="0.5"

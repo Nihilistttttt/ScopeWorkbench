@@ -15,6 +15,13 @@ public enum CalibrationMode
 {
     Differential = 0,
     Single = 1,
+    /// <summary>
+    /// [12-19] 双通道耦合：DG CH1/CH2 分别直通示波器 CH1/CH2（新接线），经通道耦合
+    /// （频率耦合 + 相位耦合差值 180°）产生差分激励；评估口径与差分完全一致
+    /// （两臂 Vpp 平衡 = 各 0.5×标称、相位 180°、直流均值 ≈0），迭代矫正 DG 两路的
+    /// Vpp/Offset 与耦合相位差，使 CH1/CH2 接近。
+    /// </summary>
+    Couple = 2,
 }
 
 /// <summary>

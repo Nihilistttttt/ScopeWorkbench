@@ -174,9 +174,14 @@ public partial class AutoCalibrationPage : UserControl
 
     private string ArmModeTag => (CalArmModeBox.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "";
 
-    /// <summary>电路模式：差分双通道（默认，本电路）或单通道（只校准示波器一路 <see cref="TargetScopeChannel"/>）。</summary>
+    /// <summary>电路模式：差分双通道（默认，本电路）、单通道（只校准示波器一路）或 [12-19] 双通道耦合（DG CH1/CH2 直通）。</summary>
     public CalibrationMode SelectedMode
-        => string.Equals(ArmModeTag, "single", StringComparison.OrdinalIgnoreCase) ? CalibrationMode.Single : CalibrationMode.Differential;
+        => ArmModeTag switch
+        {
+            "single" => CalibrationMode.Single,
+            "couple" => CalibrationMode.Couple,
+            _ => CalibrationMode.Differential,
+        };
 
     /// <summary>单通道模式下被测的示波器通道（1 = CH1，2 = CH2）；差分模式忽略。</summary>
     public int TargetScopeChannel => CalScopeChBox.SelectedIndex == 1 ? 2 : 1;
@@ -191,6 +196,7 @@ public partial class AutoCalibrationPage : UserControl
         get
         {
             if (SelectedMode == CalibrationMode.Single) return CalibrationAdapter.DirectPerArmRatio;
+            if (SelectedMode == CalibrationMode.Couple) return CalibrationAdapter.CircuitPerArmRatio;
             if (IsCustomArmMode)
                 return CalibrationAdapter.NormalizeRatio(ParseDoubleOr(CalArmRatioBox.Text, _ui.PerArmRatio));
             var tag = ArmModeTag;
@@ -207,6 +213,17 @@ public partial class AutoCalibrationPage : UserControl
     {
         if (_loading) return;
         bool single = SelectedMode == CalibrationMode.Single;
+        // [12-19 couple] 双通道耦合：DG CH1/CH2 直通示波器 CH1/CH2，每臂固定 0.5×标称（差分对两臂）。
+        if (SelectedMode == CalibrationMode.Couple)
+        {
+            CalArmRatioBox.Text = CalibrationAdapter.CircuitPerArmRatio.ToString("0.######", CultureInfo.InvariantCulture);
+            CalArmRatioBox.IsEnabled = false;
+            CalScopeChBox.IsEnabled = false;
+            CalNominalLabel.Text = "标称幅度（差分 Vpp）";
+            CalNominalBox.ToolTip = "双通道耦合模式：DG CH1/CH2 分别直通示波器 CH1/CH2，两臂目标 = 标称 × 0.5（频率/相位耦合开启，差值默认 180° 由校准器自动矫正）";
+            PersistUiQuietly();
+            return;
+        }
         if (single)
         {
             CalArmRatioBox.Text = CalibrationAdapter.DirectPerArmRatio.ToString("0.######", CultureInfo.InvariantCulture);
@@ -236,8 +253,13 @@ public partial class AutoCalibrationPage : UserControl
     {
         mode = CalibrationAdapter.NormalizeMode(mode);
         bool single = mode == CalibrationMode.Single;
-        ratio = single ? CalibrationAdapter.DirectPerArmRatio : CalibrationAdapter.NormalizeRatio(ratio);
+        // [12-19 couple] 双通道耦合选项（CalArmModeBox 第 5 项，Tag=couple）。
+        bool couple = mode == CalibrationMode.Couple;
+        ratio = single ? CalibrationAdapter.DirectPerArmRatio
+              : couple ? CalibrationAdapter.CircuitPerArmRatio
+              : CalibrationAdapter.NormalizeRatio(ratio);
         int idx = single ? 3
+                : couple ? 4
                 : Math.Abs(ratio - CalibrationAdapter.CircuitPerArmRatio) < 1e-6 ? 0
                 : Math.Abs(ratio - CalibrationAdapter.DirectPerArmRatio) < 1e-6 ? 1 : 2;
         CalArmModeBox.SelectedIndex = idx;
@@ -248,6 +270,8 @@ public partial class AutoCalibrationPage : UserControl
         CalNominalLabel.Text = single ? "标称幅度（单路 Vpp）" : "标称幅度（差分 Vpp）";
         CalNominalBox.ToolTip = single
             ? "单通道模式：希望所选示波器通道测得的峰峰值（Vpp）；均值目标 0 V，每臂系数不适用（目标 = 标称）"
+            : couple
+            ? "双通道耦合模式：DG CH1/CH2 分别直通示波器 CH1/CH2，两臂目标 = 标称 × 0.5（频率/相位耦合开启，差值默认 180° 由校准器自动矫正）"
             : "差分双通道模式：希望差分输出 XI_P−XI_N 得到的峰峰值（= 单端输入信号幅度），每臂目标 = 标称 × 每臂系数（本电路 0.5）";
     }
 

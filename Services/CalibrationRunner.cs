@@ -76,6 +76,8 @@ public sealed record CalibrationPointResult(
 
     /// <summary>是否单通道校准。</summary>
     public bool IsSingle => Mode == CalibrationMode.Single;
+    /// <summary>[12-19] 双通道耦合校准：每频点除主记录（DG CH1）外的第二路记录（DG CH2）。</summary>
+    public List<CalibrationEntry> ExtraEntries { get; init; } = new();
 
     /// <summary>最后一份采信 CSV 的路径（完整多份见 <see cref="CsvPaths"/>）。</summary>
     public string? CsvPath => CsvPaths.Count > 0 ? CsvPaths[^1] : null;
@@ -210,6 +212,15 @@ public sealed class CalibrationRunner
                 $"每点最多 {maxIterations} 次，{points} 点；每轮至少两份一致 CSV 融合；" +
                 $"时基按 {periods:G4} 周期/10 格、垂直挡位按每臂 Vpp 约 6 格自动设置，结束后恢复"));
         }
+        // [12-19 couple] 双通道耦合前置：开频率+相位耦合（差值 180° 起步）并打开 DG 两路输出
+        //（直通差分激励必须两路都输出；幅度耦合保持 OFF——幅度靠实际迭代矫正）。结束后在 finally 恢复。
+        if (mode == CalibrationMode.Couple)
+        {
+            _dg.SetCoupling(true, true, 180.0);
+            _dg.SetOutput(true, 1);
+            _dg.SetOutput(true, 2);
+            log?.Invoke("双通道耦合：COUP FREQ/PHAS ON（DEV=180°）、DG CH1/CH2 输出已打开（幅度耦合保持 OFF）");
+        }
         var snapshot = SaveScopeSnapshot(log);
         try
         {
@@ -248,6 +259,18 @@ public sealed class CalibrationRunner
         finally
         {
             RestoreScopeSnapshot(snapshot, log);
+            // [12-19 couple] 收尾：关闭 DG 两路输出并把耦合恢复全关（快照只覆盖示波器，DG 侧这里恢复）。
+            if (mode == CalibrationMode.Couple)
+            {
+                try
+                {
+                    _dg.SetOutput(false, 1);
+                    _dg.SetOutput(false, 2);
+                    _dg.SetCoupling(false, false, 180.0);
+                    log?.Invoke("双通道耦合结束：DG CH1/CH2 输出关闭，耦合恢复全关");
+                }
+                catch (Exception ex) { log?.Invoke("双通道耦合收尾失败: " + ex.Message); }
+            }
         }
         return results;
     }
@@ -260,6 +283,9 @@ public sealed class CalibrationRunner
         CalibrationTolerances tol, Func<double, (double DgVpp, double DgOffset)?>? seedLookup,
         CancellationToken ct, Action<string>? log, Action<CalibrationIterationInfo>? progress)
     {
+        // [12-19 couple] 双通道耦合走独立迭代：DG CH1/CH2 双路激励 + 耦合相位差矫正（评估复用差分分析器）。
+        if (mode == CalibrationMode.Couple)
+            return CalibratePointCouple(channel, nominalVpp, armRatio, perArmTargetVpp, frequencyHz, options, tol, ct, log, progress);
         var iterations = new List<CalibrationIterationInfo>();
         var seed = seedLookup?.Invoke(frequencyHz);
         var (guessVpp, guessOff) = CalibrationPlanner.InitialGuess(perArmTargetVpp,
@@ -457,6 +483,206 @@ public sealed class CalibrationRunner
     /// 幅度逼近满量程 88%（削顶）则放大挡位重测。
     /// 分析/融合的目标是<b>每臂目标</b>（标称 × 每臂系数，本电路 1 Vpp 标称 → 每臂 0.5 Vpp）。
     /// </summary>
+    // ---------------- 双通道耦合（12-19）：DG CH1/CH2 直通示波器 CH1/CH2 ----------------
+
+    /// <summary>
+    /// 双通道耦合单频点：DG 两路输出同频反相正弦（各 0.5×标称起步，直通增益假设 1.0），
+    /// 相位由通道耦合差值 :COUP:PHAS:DEV 控制（180° 起步）；采集复用差分分析器评估
+    /// （两臂 Vpp 平衡 / 相位 180° / 直流均值 ≈0），迭代矫正 CH1/CH2 的 Vpp·偏置与耦合差值。
+    /// 产物：每频点两条记录（主 Entry = DG CH1；ExtraEntries = DG CH2），DgVpp/DgOffset 为该通道下发值。
+    /// </summary>
+    private CalibrationPointResult CalibratePointCouple(
+        int channel, double nominalVpp, double armRatio, double perArmTargetVpp, double frequencyHz,
+        CalibrationRunOptions options, CalibrationTolerances tol,
+        CancellationToken ct, Action<string>? log, Action<CalibrationIterationInfo>? progress)
+    {
+        var iterations = new List<CalibrationIterationInfo>();
+        const double AmpDamping = 0.9;
+        double ch1Vpp = Math.Clamp(perArmTargetVpp, CalibrationPlanner.MinVpp, CalibrationPlanner.MaxVpp);
+        double ch2Vpp = ch1Vpp;
+        double ch1Off = 0, ch2Off = 0;
+        double dev = 180.0;
+        CalibrationIterationInfo? best = null;
+        var bestCh2 = (Vpp: ch2Vpp, Off: ch2Off, Dev: dev);
+        string stopReason = "";
+        var applied = (Ch1Vpp: ch1Vpp, Ch1Off: ch1Off, Ch2Vpp: ch2Vpp, Ch2Off: ch2Off, Dev: dev);
+        int index = 0;
+        const int HardIterationGuard = 50;
+        int maxIter = Math.Max(options.MaxIterations, 1);
+
+        log?.Invoke(string.Create(CultureInfo.InvariantCulture,
+            $"  [{FreqLabel(frequencyHz)}Hz] 双通道耦合：DG CH1/CH2 各 {ch1Vpp:G6}Vpp 直通 CH1/CH2（耦合差值 {dev:G4}° 起步）"));
+
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+            ch1Vpp = Math.Clamp(ch1Vpp, CalibrationPlanner.MinVpp, CalibrationPlanner.MaxVpp);
+            ch2Vpp = Math.Clamp(ch2Vpp, CalibrationPlanner.MinVpp, CalibrationPlanner.MaxVpp);
+            ch1Off = Math.Clamp(ch1Off, -(5.0 - ch1Vpp / 2), 5.0 - ch1Vpp / 2);
+            ch2Off = Math.Clamp(ch2Off, -(5.0 - ch2Vpp / 2), 5.0 - ch2Vpp / 2);
+            dev = Math.Clamp(dev, 0, 360);
+            ApplyDgCouple(frequencyHz, ch1Vpp, ch1Off, ch2Vpp, ch2Off, dev);
+            applied = (ch1Vpp, ch1Off, ch2Vpp, ch2Off, dev);
+            ct.WaitHandle.WaitOne(200);
+
+            // 采集与评估复用差分路径（mode 传 Differential：CH1/CH2 双路挡位 + 差分分析器）。
+            var (metrics, csvPaths) = MeasureOnce(channel, frequencyHz, nominalVpp, armRatio, perArmTargetVpp,
+                CalibrationMode.Differential, 0, ch1Vpp, index, options, tol, ct);
+            var info = new CalibrationIterationInfo(index, ch1Vpp, ch1Off, metrics, csvPaths);
+            iterations.Add(info);
+            progress?.Invoke(info);
+            log?.Invoke(string.Create(CultureInfo.InvariantCulture,
+                $"  [{FreqLabel(frequencyHz)}Hz] 第 {index + 1} 次：DG CH1 {ch1Vpp:G6}Vpp/{ch1Off:G6}V · CH2 {ch2Vpp:G6}Vpp/{ch2Off:G6}V · 差值 {dev:G4}° → {metrics.Describe()}"));
+
+            if (metrics.Success && csvPaths.Count >= 2
+                && (best == null || metrics.Score < best.Metrics.Score || (metrics.Pass && !best.Metrics.Pass)))
+            {
+                best = info;
+                bestCh2 = (ch2Vpp, ch2Off, dev);
+            }
+
+            if (metrics.Success && metrics.Pass)
+            {
+                stopReason = "达标";
+                break;
+            }
+            if (!metrics.Success)
+            {
+                stopReason = "测量失败";
+                break;
+            }
+            if (iterations.Count >= maxIter || index >= HardIterationGuard)
+            {
+                stopReason = "达到最大迭代次数";
+                break;
+            }
+
+            // 迭代步：幅度各自向目标比例步（阻尼 0.9）；偏置直接扣实测均值；耦合差值向 180° 修正。
+            if (metrics.Ch1Vpp > 1e-9)
+                ch1Vpp = ch1Vpp * (1 + AmpDamping * (perArmTargetVpp - metrics.Ch1Vpp) / metrics.Ch1Vpp);
+            if (metrics.Ch2Vpp > 1e-9)
+                ch2Vpp = ch2Vpp * (1 + AmpDamping * (perArmTargetVpp - metrics.Ch2Vpp) / metrics.Ch2Vpp);
+            ch1Off -= metrics.Ch1Mean;
+            ch2Off -= metrics.Ch2Mean;
+            dev = Math.Clamp(dev + (180.0 - metrics.PhaseDiffDeg), 0, 360);
+            index++;
+        }
+
+        if (best == null)
+        {
+            var err = iterations.Count > 0 ? iterations[^1].Metrics.Error : "无测量结果";
+            return new CalibrationPointResult(false, err ?? "无测量结果", channel, nominalVpp, armRatio, frequencyHz, null,
+                iterations, stopReason.Length > 0 ? stopReason : "测量失败", Array.Empty<string>())
+            { Mode = CalibrationMode.Couple, TargetScopeChannel = 1 };
+        }
+
+        // 停在最优参数上（若最优不是最后一轮）
+        if (Math.Abs(best.DgVpp - applied.Ch1Vpp) > 1e-12 || Math.Abs(best.DgOffset - applied.Ch1Off) > 1e-12
+            || Math.Abs(bestCh2.Vpp - applied.Ch2Vpp) > 1e-12 || Math.Abs(bestCh2.Off - applied.Ch2Off) > 1e-12)
+        {
+            ct.ThrowIfCancellationRequested();
+            ApplyDgCouple(frequencyHz, best.DgVpp, best.DgOffset, bestCh2.Vpp, bestCh2.Off, bestCh2.Dev);
+        }
+
+        // 最优迭代的 ≥2 份 CSV 复制到指定目录（与 diff 口径一致）
+        var finalCsvs = new List<string>();
+        bool copyToDir = !string.IsNullOrWhiteSpace(options.CsvDirectory);
+        if (copyToDir)
+        {
+            try { Directory.CreateDirectory(options.CsvDirectory!); }
+            catch (Exception ex) { log?.Invoke($"  [{FreqLabel(frequencyHz)}Hz] 创建 CSV 目录失败：{ex.Message}"); }
+        }
+        int copyNo = 0;
+        foreach (var src in best.CsvPaths)
+        {
+            if (string.IsNullOrWhiteSpace(src) || !File.Exists(src)) continue;
+            if (!copyToDir)
+            {
+                finalCsvs.Add(src);
+                continue;
+            }
+            copyNo++;
+            try
+            {
+                var dest = Path.Combine(options.CsvDirectory!,
+                    $"calib_ch{channel}_{FreqLabel(frequencyHz)}Hz_nominal{NominalLabel(nominalVpp)}Vpp_couple_s{copyNo}.csv");
+                File.Copy(src, dest, overwrite: true);
+                finalCsvs.Add(dest);
+            }
+            catch (Exception ex)
+            {
+                log?.Invoke($"  [{FreqLabel(frequencyHz)}Hz] 保存 CSV 失败：{ex.Message}");
+            }
+        }
+
+        var m = best.Metrics;
+        string now = DateTimeOffset.Now.ToString("O", CultureInfo.InvariantCulture);
+        var entry1 = new CalibrationEntry
+        {
+            Channel = 1,
+            Mode = CalibrationMode.Couple,
+            TargetScopeChannel = 1,
+            NominalVpp = nominalVpp,
+            ArmRatio = armRatio,
+            FrequencyHz = frequencyHz,
+            DgVpp = best.DgVpp,
+            DgOffset = best.DgOffset,
+            Ch1Vpp = m.Ch1Vpp,
+            Ch2Vpp = m.Ch2Vpp,
+            Ch1Mean = m.Ch1Mean,
+            Ch2Mean = m.Ch2Mean,
+            MeasuredFrequencyHz = m.MeasuredFrequencyHz,
+            PhaseDiffDeg = m.PhaseDiffDeg,
+            Score = m.Score,
+            Pass = m.Pass,
+            Iterations = iterations.Count,
+            UpdatedAt = now,
+            Source = "auto",
+        };
+        var entry2 = new CalibrationEntry
+        {
+            Channel = 2,
+            Mode = CalibrationMode.Couple,
+            TargetScopeChannel = 2,
+            NominalVpp = nominalVpp,
+            ArmRatio = armRatio,
+            FrequencyHz = frequencyHz,
+            DgVpp = bestCh2.Vpp,
+            DgOffset = bestCh2.Off,
+            Ch1Vpp = m.Ch1Vpp,
+            Ch2Vpp = m.Ch2Vpp,
+            Ch1Mean = m.Ch1Mean,
+            Ch2Mean = m.Ch2Mean,
+            MeasuredFrequencyHz = m.MeasuredFrequencyHz,
+            PhaseDiffDeg = m.PhaseDiffDeg,
+            Score = m.Score,
+            Pass = m.Pass,
+            Iterations = iterations.Count,
+            UpdatedAt = now,
+            Source = "auto",
+        };
+
+        log?.Invoke(string.Create(CultureInfo.InvariantCulture,
+            $"  [{FreqLabel(frequencyHz)}Hz] 完成（{stopReason}）：双通道耦合 标称 {nominalVpp:G6} Vpp → 每臂目标 {perArmTargetVpp:G6} Vpp；" +
+            $"DG CH1 {entry1.DgVpp:G6}Vpp/{entry1.DgOffset:G6}V · CH2 {entry2.DgVpp:G6}Vpp/{entry2.DgOffset:G6}V · 差值 {bestCh2.Dev:G4}° → " +
+            $"CH1 {m.Ch1Vpp:G5}Vpp（均 {m.Ch1Mean:G5}V）/ CH2 {m.Ch2Vpp:G5}Vpp（均 {m.Ch2Mean:G5}V），相位差 {m.PhaseDiffDeg:0.0}°，" +
+            $"评分 {m.Score:0.000} {(m.Pass ? "达标" : "未达标")}（采用 CSV×{finalCsvs.Count} 融合）"));
+
+        return new CalibrationPointResult(true, null, channel, nominalVpp, armRatio, frequencyHz, entry1, iterations, stopReason, finalCsvs)
+        { Mode = CalibrationMode.Couple, TargetScopeChannel = 1, ExtraEntries = { entry2 } };
+    }
+
+    /// <summary>[12-19 couple] 双通道激励：CH1/CH2 同频正弦（相位关系由通道耦合差值控制，PHAS 不直接写）。</summary>
+    private void ApplyDgCouple(double frequencyHz, double ch1Vpp, double ch1Off, double ch2Vpp, double ch2Off, double dev)
+    {
+        _dg.WriteSequence(new[]
+        {
+            ":SOUR1:APPL:SIN " + Inv(frequencyHz) + "," + Inv(ch1Vpp) + "," + Inv(ch1Off) + ",0",
+            ":SOUR2:APPL:SIN " + Inv(frequencyHz) + "," + Inv(ch2Vpp) + "," + Inv(ch2Off) + ",0",
+            ":COUP:PHAS:DEV " + Inv(dev),
+        });
+    }
+
     private (CalibrationMetrics metrics, List<string> csvPaths) MeasureOnce(
         int channel, double frequencyHz, double nominalVpp, double armRatio, double perArmTargetVpp, CalibrationMode mode,
         int targetScope, double dgVpp, int index, CalibrationRunOptions options, CalibrationTolerances tol, CancellationToken ct)

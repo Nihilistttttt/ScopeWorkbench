@@ -47,34 +47,71 @@ public static class CalibrationAdapter
 
     // ---------------- 电路模式（差分双通道 / 单通道） ----------------
 
-    /// <summary>非法/未知模式一律回退差分双通道（默认电路）。</summary>
+    /// <summary>非法/未知模式一律回退差分双通道（默认电路）；[12-19] 新增双通道耦合 Couple。</summary>
     public static CalibrationMode NormalizeMode(CalibrationMode mode)
-        => mode == CalibrationMode.Single ? CalibrationMode.Single : CalibrationMode.Differential;
-
-    /// <summary>单通道模式：示波器被测通道夹到 1/2（默认 CH1）；差分模式固定 0（不适用）。</summary>
-    public static int NormalizeTargetChannel(CalibrationMode mode, int channel)
-        => NormalizeMode(mode) == CalibrationMode.Single ? (channel == 2 ? 2 : 1) : 0;
+        => mode switch
+        {
+            CalibrationMode.Single => CalibrationMode.Single,
+            CalibrationMode.Couple => CalibrationMode.Couple,
+            _ => CalibrationMode.Differential,
+        };
 
     /// <summary>
-    /// 该模式下实际生效的每臂系数：单通道恒为 1.0（目标 = 标称）；差分双通道为归一化后的每臂系数。
+    /// 被测（记录）通道：单通道 = 示波器被测路（1/2）；[12-19] 双通道耦合 = DG↔示波器直通对应路（1/2，
+    /// 校准表按（模式,通道）分别记录两路的补偿）；差分模式固定 0（不适用）。
+    /// </summary>
+    public static int NormalizeTargetChannel(CalibrationMode mode, int channel)
+        => NormalizeMode(mode) switch
+        {
+            CalibrationMode.Single => channel == 2 ? 2 : 1,
+            CalibrationMode.Couple => channel == 2 ? 2 : 1,
+            _ => 0,
+        };
+
+    /// <summary>
+    /// 该模式下实际生效的每臂系数：单通道恒为 1.0（目标 = 标称）；[12-19] 双通道耦合固定本电路 0.5
+    /// （差分对两臂各 0.5×标称，与差分模式同口径）；差分双通道为归一化后的每臂系数。
     /// </summary>
     public static double EffectiveArmRatio(CalibrationMode mode, double armRatio)
-        => NormalizeMode(mode) == CalibrationMode.Single ? DirectPerArmRatio : NormalizeRatio(armRatio);
+        => NormalizeMode(mode) switch
+        {
+            CalibrationMode.Single => DirectPerArmRatio,
+            CalibrationMode.Couple => CircuitPerArmRatio,
+            _ => NormalizeRatio(armRatio),
+        };
 
-    /// <summary>CSV/JSON 友好的模式记号：diff / single。</summary>
+    /// <summary>CSV/JSON 友好的模式记号：diff / single / [12-19] couple。</summary>
     public static string ModeToken(CalibrationMode mode)
-        => NormalizeMode(mode) == CalibrationMode.Single ? "single" : "diff";
+        => NormalizeMode(mode) switch
+        {
+            CalibrationMode.Single => "single",
+            CalibrationMode.Couple => "couple",
+            _ => "diff",
+        };
 
-    /// <summary>界面/日志用的模式名：差分双通道 / 单通道。</summary>
+    /// <summary>界面/日志用的模式名：差分双通道 / 单通道 / [12-19] 双通道耦合。</summary>
     public static string ModeLabel(CalibrationMode mode)
-        => NormalizeMode(mode) == CalibrationMode.Single ? "单通道" : "差分双通道";
+        => NormalizeMode(mode) switch
+        {
+            CalibrationMode.Single => "单通道",
+            CalibrationMode.Couple => "双通道耦合",
+            _ => "差分双通道",
+        };
 
-    /// <summary>解析模式文本（diff/differential/差分/双通道/双路 ↔ single/单通道/单路），忽略大小写与空白。</summary>
+    /// <summary>解析模式文本（diff/differential/差分/双通道/双路 ↔ single/单通道/单路 ↔
+    /// [12-19] couple/耦合/双通道耦合），忽略大小写与空白。</summary>
     public static bool TryParseMode(string? raw, out CalibrationMode mode)
     {
         mode = CalibrationMode.Differential;
         var s = (raw ?? "").Trim();
         if (s.Length == 0) return false;
+        if (s.Equals("couple", StringComparison.OrdinalIgnoreCase) || s.Equals("c", StringComparison.OrdinalIgnoreCase)
+            || s.Equals("coupled", StringComparison.OrdinalIgnoreCase) || s.Equals("耦合", StringComparison.Ordinal)
+            || s.Equals("双通道耦合", StringComparison.Ordinal))
+        {
+            mode = CalibrationMode.Couple;
+            return true;
+        }
         if (s.Equals("single", StringComparison.OrdinalIgnoreCase) || s.Equals("s", StringComparison.OrdinalIgnoreCase)
             || s.Equals("single-ch", StringComparison.OrdinalIgnoreCase) || s.Equals("单通道", StringComparison.Ordinal)
             || s.Equals("单路", StringComparison.Ordinal) || s.Equals("单通道校准", StringComparison.Ordinal))

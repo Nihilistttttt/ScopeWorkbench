@@ -47,6 +47,7 @@ internal static class Program
         RunSingleChannelCalibrationCore();
         RunSpdController();
         RunPresetProfileNormalize();
+        RunCalibrationCoupleAdapter();
         RunSaveStateMachine();
         RunSaveErrorArtifacts();
         RunScpiBlocklist();
@@ -591,6 +592,24 @@ internal static class Program
         Check(clonedMem.Channels != null && clonedMem.Measures != null && clonedMem.MathRows != null
               && clonedMem.NormalizedMeasures().Count == 0,
             "Clone() 对内存中的 null 列表也做规范化");
+    }
+
+    // ---------------- 双通道耦合校准适配（12-19） ----------------
+
+    private static void RunCalibrationCoupleAdapter()
+    {
+        Console.WriteLine("=== 双通道耦合校准适配（12-19） ===");
+        Check(CalibrationAdapter.ModeToken(CalibrationMode.Couple) == "couple", "couple 模式记号");
+        Check(CalibrationAdapter.ModeLabel(CalibrationMode.Couple) == "双通道耦合", "couple 模式名");
+        Check(CalibrationAdapter.EffectiveArmRatio(CalibrationMode.Couple, 1.0) == CalibrationAdapter.CircuitPerArmRatio,
+            "couple 每臂系数固定 0.5（差分对两臂各 0.5×标称）");
+        Check(CalibrationAdapter.NormalizeTargetChannel(CalibrationMode.Couple, 2) == 2
+              && CalibrationAdapter.NormalizeTargetChannel(CalibrationMode.Couple, 5) == 1,
+            "couple 记录通道夹到 1/2（DG↔示波器直通对应）");
+        Check(CalibrationAdapter.TryParseMode("couple", out var m1) && m1 == CalibrationMode.Couple, "解析 couple");
+        Check(CalibrationAdapter.TryParseMode("耦合", out var m2) && m2 == CalibrationMode.Couple, "解析 耦合");
+        Check(CalibrationAdapter.TryParseMode("diff", out var m3) && m3 == CalibrationMode.Differential, "解析 diff 不受影响");
+        Check(CalibrationAdapter.TryParseMode("single", out var m4) && m4 == CalibrationMode.Single, "解析 single 不受影响");
     }
 
     // ---------------- 保存链：入口状态机 / 失败说明文件 / SCPI 黑名单（12-19 M1） ----------------
