@@ -475,6 +475,28 @@ public sealed class SpdController : IDisposable
         };
     }
 
+    /// <summary>
+    /// [12-19 用户要求] 确保两路输出开启：先读 SYST:STAT?——已开就不动；
+    /// 没开则下发输出 ON，然后**轮询寄存器直到两路都确认开启**（每 2s 读一次，最多 timeoutMs）再返回。
+    /// 绝不"盲开就走"；返回 false = 超时仍未能确认开启，调用方应中止后续任务。
+    /// 输出开关切换需要生效时间，靠寄存器轮询确认，而不是固定延时。
+    /// </summary>
+    public bool EnsureOutputsOn(int timeoutMs = 20000)
+    {
+        var stat = QueryStatus();
+        if (stat.HasValue && (stat.Value & 0x30) == 0x30) return true; // bit4=CH1 ON, bit5=CH2 ON
+        SetOutput(1, true);
+        SetOutput(2, true);
+        var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+        while (DateTime.UtcNow < deadline)
+        {
+            System.Threading.Thread.Sleep(2000);
+            stat = QueryStatus();
+            if (stat.HasValue && (stat.Value & 0x30) == 0x30) return true;
+        }
+        return false;
+    }
+
     // ---------------- 核心 IO ----------------
 
     private static void ValidateChannel(int channel)

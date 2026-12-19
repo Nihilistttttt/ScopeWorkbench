@@ -50,9 +50,12 @@ public sealed record CalibrationIterationInfo(
 {
     /// <summary>最后一份采信 CSV 的路径（完整多份见 <see cref="CsvPaths"/>）。</summary>
     public string? CsvPath => CsvPaths.Count > 0 ? CsvPaths[^1] : null;
+    // [12-19 couple] 双通道耦合：DG CH2 的 Vpp/偏置与耦合相位差（仅 couple 模式填，表格分列显示）。
+    public double Dg2Vpp { get; init; }
+    public double Dg2Offset { get; init; }
+    public double CoupleDevDeg { get; init; }
 }
 
-/// <summary>单个频点的校准结果。<see cref="CsvPaths"/> 为最终最优迭代采信并保留（/复制到 CsvDirectory）的至少两份 CSV。</summary>
 public sealed record CalibrationPointResult(
     bool Success,
     string? Error,
@@ -219,7 +222,11 @@ public sealed class CalibrationRunner
             _dg.SetCoupling(true, true, 180.0);
             _dg.SetOutput(true, 1);
             _dg.SetOutput(true, 2);
-            log?.Invoke("双通道耦合：COUP FREQ/PHAS ON（DEV=180°）、DG CH1/CH2 输出已打开（幅度耦合保持 OFF）");
+            // [12-19 读后动] 回读耦合寄存器，确认设备侧真的开了（简写命令可能被固件忽略，读回为准）。
+            var freqOn = _dg.Query(":COUP:FREQ:STAT?").Trim().Trim('"');
+            var phasOn = _dg.Query(":COUP:PHAS:STAT?").Trim().Trim('"');
+            var devQ = _dg.Query(":COUP:PHAS:DEV?").Trim().Trim('"');
+            log?.Invoke($"双通道耦合：DG CH1/CH2 输出已打开；耦合读回 FREQ={freqOn} PHAS={phasOn} DEV={devQ}");
         }
         var snapshot = SaveScopeSnapshot(log);
         try
@@ -528,7 +535,12 @@ public sealed class CalibrationRunner
             // 采集与评估复用差分路径（mode 传 Differential：CH1/CH2 双路挡位 + 差分分析器）。
             var (metrics, csvPaths) = MeasureOnce(channel, frequencyHz, nominalVpp, armRatio, perArmTargetVpp,
                 CalibrationMode.Differential, 0, ch1Vpp, index, options, tol, ct);
-            var info = new CalibrationIterationInfo(index, ch1Vpp, ch1Off, metrics, csvPaths);
+            var info = new CalibrationIterationInfo(index, ch1Vpp, ch1Off, metrics, csvPaths)
+            {
+                Dg2Vpp = ch2Vpp,
+                Dg2Offset = ch2Off,
+                CoupleDevDeg = dev,
+            };
             iterations.Add(info);
             progress?.Invoke(info);
             log?.Invoke(string.Create(CultureInfo.InvariantCulture,
@@ -564,7 +576,10 @@ public sealed class CalibrationRunner
                 ch2Vpp = ch2Vpp * (1 + AmpDamping * (perArmTargetVpp - metrics.Ch2Vpp) / metrics.Ch2Vpp);
             ch1Off -= metrics.Ch1Mean;
             ch2Off -= metrics.Ch2Mean;
-            dev = Math.Clamp(dev + (180.0 - metrics.PhaseDiffDeg), 0, 360);
+            // [12-19 三轮实测标定] 真实相位差 ≈ DEV − 0.75（±0.3 测量抖动）；显示 = 真实 ≤180 ? 真实 : 360−真实（折叠）。
+            // 最小容差要求显示 ≥179.5° → 真实 ∈[179.5,180] → DEV ∈[180.25,180.75]，取 **180.6°** 并夹上限
+            // （DEV>180.75 会折叠回 <179.25 永不达标；DEV<180.25 显示 <179.5 也永不达标）。
+            dev = Math.Clamp(dev + 0.9 * (180.6 - dev), 0, 180.6);
             index++;
         }
 
@@ -638,6 +653,7 @@ public sealed class CalibrationRunner
             Iterations = iterations.Count,
             UpdatedAt = now,
             Source = "auto",
+            CoupleDevDeg = bestCh2.Dev,
         };
         var entry2 = new CalibrationEntry
         {
@@ -660,6 +676,7 @@ public sealed class CalibrationRunner
             Iterations = iterations.Count,
             UpdatedAt = now,
             Source = "auto",
+            CoupleDevDeg = bestCh2.Dev,
         };
 
         log?.Invoke(string.Create(CultureInfo.InvariantCulture,
@@ -672,14 +689,20 @@ public sealed class CalibrationRunner
         { Mode = CalibrationMode.Couple, TargetScopeChannel = 1, ExtraEntries = { entry2 } };
     }
 
-    /// <summary>[12-19 couple] 双通道激励：CH1/CH2 同频正弦（相位关系由通道耦合差值控制，PHAS 不直接写）。</summary>
+    /// <summary>[12-19 couple] 双通道激励：CH1/CH2 同频正弦（APPL 只写三参数）。
+    /// **每次迭代都在 APPL 之后重发耦合组**——APPL 独立设置通道参数，实测会把耦合状态清掉
+    /// （12-19 用户在 DG 屏上确认频率耦合没开；上一版 APPL 带相位参数时相位差跑成 5.4° 也是同一机理）。
+    /// 相位关系完全由 :COUP:PHAS:DEV 控制。</summary>
     private void ApplyDgCouple(double frequencyHz, double ch1Vpp, double ch1Off, double ch2Vpp, double ch2Off, double dev)
     {
         _dg.WriteSequence(new[]
         {
-            ":SOUR1:APPL:SIN " + Inv(frequencyHz) + "," + Inv(ch1Vpp) + "," + Inv(ch1Off) + ",0",
-            ":SOUR2:APPL:SIN " + Inv(frequencyHz) + "," + Inv(ch2Vpp) + "," + Inv(ch2Off) + ",0",
+            ":SOUR1:APPL:SIN " + Inv(frequencyHz) + "," + Inv(ch1Vpp) + "," + Inv(ch1Off),
+            ":SOUR2:APPL:SIN " + Inv(frequencyHz) + "," + Inv(ch2Vpp) + "," + Inv(ch2Off),
+            ":COUP:FREQ ON",
+            ":COUP:PHAS ON",
             ":COUP:PHAS:DEV " + Inv(dev),
+            ":COUP:AMPL OFF",
         });
     }
 

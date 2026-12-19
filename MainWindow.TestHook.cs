@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
@@ -318,6 +319,25 @@ public partial class MainWindow
                 {
                     return JsonSerializer.Serialize(new Dictionary<string, object?> { ["ok"] = false, ["error"] = ex.Message });
                 }
+            }
+
+            // [12-19 用户要求] 只读电源状态寄存器：SYST:STAT? → {track,out1,out2,raw}（脚本"先读后动"专用，不碰开关）。
+            if (path == "/powerstat")
+            {
+                var spd = _spd;
+                if (spd?.IsConnected != true)
+                    return JsonSerializer.Serialize(new Dictionary<string, object?> { ["ok"] = false, ["error"] = "电源未连接" });
+                var stat = await Task.Run(() => spd.QueryStatus());
+                if (stat is null)
+                    return JsonSerializer.Serialize(new Dictionary<string, object?> { ["ok"] = false, ["error"] = "SYST:STAT? 无返回" });
+                return JsonSerializer.Serialize(new Dictionary<string, object?>
+                {
+                    ["ok"] = true,
+                    ["raw"] = string.Create(CultureInfo.InvariantCulture, $"0x{stat.Value:X2}"),
+                    ["track"] = (stat.Value & 0x0C) switch { 0x04 => "separate", 0x0C => "series", 0x08 => "parallel", _ => "?" },
+                    ["out1"] = (stat.Value & 0x10) != 0,
+                    ["out2"] = (stat.Value & 0x20) != 0,
+                });
             }
 
             // [12-19 M2] 运行模式与窗口控制：POST /uimode {"mode":"tray"|"normal"}、POST /show（恢复完整界面）、

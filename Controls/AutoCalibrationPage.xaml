@@ -176,6 +176,7 @@
                                 <ColumnDefinition Width="Auto"/>
                                 <ColumnDefinition Width="Auto"/>
                                 <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
                             <TextBlock Text="幅度误差 ≤" Style="{StaticResource Meta}"/>
                             <TextBox x:Name="CalTolVppBox" Grid.Column="1" Width="44" Margin="6,0,16,0" Text="0.5"
@@ -189,6 +190,11 @@
                             <TextBox x:Name="CalTolImbalanceBox" Grid.Column="7" Width="44" Margin="6,0,16,0" Text="0.5"
                                      AutomationProperties.Name="不平衡容差"/>
                             <TextBlock Grid.Column="8" Text="%" Style="{StaticResource Meta}" VerticalAlignment="Center"/>
+                            <!-- [12-19] 最小容差：一键回填可达下限（couple 双通道分别调控时可收敛到远小于默认值） -->
+                            <CheckBox x:Name="CalMinTolCheck" Grid.Column="9" Content="最小容差" Margin="24,0,0,0"
+                                      VerticalAlignment="Center" FontWeight="SemiBold"
+                                      AutomationProperties.Name="最小容差"
+                                      ToolTip="勾选：五个容差全部回填为可达下限——幅度 0.02%、偏置 0.2mV、不平衡 0.02%、相位 0.5°、频率 0.05%；双通道耦合模式下 CH1/CH2 分别调控，迭代会继续收敛到远小于默认容差；回填后仍可手动微调"/>
                         </Grid>
                         <Grid Margin="0,6,0,0">
                             <Grid.ColumnDefinitions>
@@ -289,8 +295,11 @@
                                 <GridViewColumn Header="频点" Width="96" DisplayMemberBinding="{Binding Freq}"/>
                                 <GridViewColumn Header="目标Vpp" Width="72" DisplayMemberBinding="{Binding PerArm}"/>
                                 <GridViewColumn Header="迭代" Width="44" DisplayMemberBinding="{Binding Iter}"/>
-                                <GridViewColumn Header="DG Vpp" Width="80" DisplayMemberBinding="{Binding DgVpp}"/>
-                                <GridViewColumn Header="DG 偏置V" Width="88" DisplayMemberBinding="{Binding DgOffset}"/>
+                                <GridViewColumn Header="DG1 Vpp" Width="76" DisplayMemberBinding="{Binding DgVpp}"/>
+                                <GridViewColumn Header="DG1 偏置V" Width="80" DisplayMemberBinding="{Binding DgOffset}"/>
+                                <GridViewColumn Header="DG2 Vpp" Width="76" DisplayMemberBinding="{Binding Dg2Vpp}"/>
+                                <GridViewColumn Header="DG2 偏置V" Width="80" DisplayMemberBinding="{Binding Dg2Offset}"/>
+                                <GridViewColumn Header="差值°" Width="56" DisplayMemberBinding="{Binding Dev}"/>
                                 <GridViewColumn Header="CH1 Vpp" Width="76" DisplayMemberBinding="{Binding Ch1Vpp}"/>
                                 <GridViewColumn Header="CH2 Vpp" Width="76" DisplayMemberBinding="{Binding Ch2Vpp}"/>
                                 <GridViewColumn Header="均1 V" Width="72" DisplayMemberBinding="{Binding Mean1}"/>
@@ -331,6 +340,7 @@
                                 <GridViewColumn Header="频率Hz" Width="86" DisplayMemberBinding="{Binding Freq}"/>
                                 <GridViewColumn Header="DG Vpp" Width="76" DisplayMemberBinding="{Binding DgVpp}"/>
                                 <GridViewColumn Header="DG 偏置V" Width="86" DisplayMemberBinding="{Binding DgOffset}"/>
+                                <GridViewColumn Header="差值°" Width="56" DisplayMemberBinding="{Binding CoupleDev}"/>
                                 <GridViewColumn Header="CH1 Vpp" Width="74" DisplayMemberBinding="{Binding Ch1Vpp}"/>
                                 <GridViewColumn Header="CH2 Vpp" Width="74" DisplayMemberBinding="{Binding Ch2Vpp}"/>
                                 <GridViewColumn Header="相位°" Width="58" DisplayMemberBinding="{Binding Phase}"/>

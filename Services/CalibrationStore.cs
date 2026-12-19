@@ -46,6 +46,9 @@ public sealed class CalibrationEntry
     public string UpdatedAt { get; set; } = "";
     /// <summary>来源：auto / manual / import。</summary>
     public string Source { get; set; } = "auto";
+
+    /// <summary>[12-19 couple] 双通道耦合的耦合相位差（°）；非 couple 模式为 0（JSON 兼容，旧记录无此字段）。</summary>
+    public double CoupleDevDeg { get; set; }
 }
 
 /// <summary>校准表文件内容（calibration.json）。</summary>

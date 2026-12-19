@@ -5513,6 +5513,29 @@ public partial class MainWindow : Window
             return;
         }
 
+        // [12-19 用户要求] 双通道耦合校准走板子两臂链路，必须板子供电：
+        // 先读 SYST:STAT?——两路没开就开，然后轮询寄存器直到确认开启（最多 20s）才继续；
+        // 确认失败则不开始（绝不在电源未确认的情况下跑校准）。
+        if (calMode == CalibrationMode.Couple)
+        {
+            if (_spd?.IsConnected != true)
+            {
+                AutoCalibPage.SetStatus("电源未连接：双通道耦合校准需要板子供电，请先自动连接电源");
+                Log("[校准] 电源未连接，无法开始双通道耦合校准");
+                _deviceOpGate.Release();
+                return;
+            }
+            bool powerOk = await Task.Run(() => _spd.EnsureOutputsOn(20000));
+            if (!powerOk)
+            {
+                AutoCalibPage.SetStatus("电源输出未能确认开启（SYST:STAT? 轮询超时）：请手动检查电源后重试");
+                Log("[校准] 电源输出确认失败，双通道耦合校准未开始");
+                _deviceOpGate.Release();
+                return;
+            }
+            Log("[校准] 电源两路输出已确认开启（SYST:STAT? 双 ON），开始双通道耦合校准");
+        }
+
         _calRunning = true;
         int genIndex = _genChActive;
         _calCts = new CancellationTokenSource();

@@ -23,6 +23,9 @@ public sealed class CalResultRow
     public string Mean2 { get; set; } = "";
     public string Phase { get; set; } = "";
     public string Score { get; set; } = "";
+    public string Dg2Vpp { get; set; } = "";
+    public string Dg2Offset { get; set; } = "";
+    public string Dev { get; set; } = "";
     public string Result { get; set; } = "";
 }
 
@@ -30,6 +33,8 @@ public sealed class CalResultRow
 public sealed class CalTableRow
 {
     public CalibrationEntry Entry { get; set; } = null!;
+    // [12-19 couple] 双通道耦合的耦合相位差（°；非 couple 显示 —）。
+    public string CoupleDev { get; set; } = "";
     public string Channel { get; set; } = "";
     public string Mode { get; set; } = "";
     public string Nominal { get; set; } = "";
@@ -80,6 +85,12 @@ public partial class AutoCalibrationPage : UserControl
         CalNominalBox.Maximum = 5.0;
 
         CalRunButton.Click += (_, _) => { PersistUiQuietly(); RunRequested?.Invoke(); };
+        // [12-19] 最小容差：一键把五个容差框回填为可达下限（勾选后仍可手动微调）。
+        CalMinTolCheck.Checked += (_, _) => ApplyMinimalTolerances();
+        CalMinTolCheck.Unchecked += (_, _) => { /* 取消勾选不自动恢复默认值，尊重当前框值 */ };
+        // [12-19] 最小容差：一键把五个容差框回填为可达下限（勾选后仍可手动微调）。
+        CalMinTolCheck.Checked += (_, _) => ApplyMinimalTolerances();
+        CalMinTolCheck.Unchecked += (_, _) => { /* 取消勾选不自动恢复默认值，尊重当前框值 */ };
         CalStopButton.Click += (_, _) => StopRequested?.Invoke();
         CalLinkCheck.Checked += (_, _) => OnLinkToggled(true);
         CalLinkCheck.Unchecked += (_, _) => OnLinkToggled(false);
@@ -369,6 +380,23 @@ public partial class AutoCalibrationPage : UserControl
             $"已按自动测试缺失点填入：CH1 标称差分 {nominalVpp:G6} Vpp（每臂 0.5），请点「开始校准」完成信号源自校准"));
     }
 
+    /// <summary>
+    /// [12-19] 最小容差：五个容差框回填为可达下限（页面口径：幅度/不平衡/频率为 %，偏置为 mV，相位为 °）。
+    /// 双通道耦合模式下 CH1/CH2 分别调控，实测收敛能力（1Vpp@1kHz 三轮压测）：幅度差 ~0.014%、
+    /// 偏置 ~0.05mV、**相位差 178.9~179.3°（偏 0.7~1.1°，含测量抖动 ±0.3° 与折叠偏移漂移）**——
+    /// 相位 0.5° 容差实测不可稳定达成，可达下限定为 **1.0°**。
+    /// </summary>
+    private void ApplyMinimalTolerances()
+    {
+        CalTolVppBox.Text = "0.02";        // 幅度误差 ≤ 0.02%
+        CalTolOffsetBox.Text = "0.2";      // 偏置 ≤ 0.2 mV
+        CalTolImbalanceBox.Text = "0.02";  // 不平衡 ≤ 0.02%
+        CalTolPhaseBox.Text = "1.0";       // 相位偏差 ≤ 1.0°（实测可达下限；0.5° 被测量抖动淹没）
+        CalTolFreqBox.Text = "0.05";       // 频率误差 ≤ 0.05%
+        PersistUiQuietly();
+        SetStatus("已回填最小容差：幅度 0.02%、偏置 0.2mV、不平衡 0.02%、相位 1.0°、频率 0.05%（可再手动微调）");
+    }
+
     public void SetStatus(string text)
     {
         CalStatusText.Text = text;
@@ -449,6 +477,10 @@ public partial class AutoCalibrationPage : UserControl
             Iter = (info.Index + 1).ToString(CultureInfo.InvariantCulture),
             DgVpp = F6(info.DgVpp),
             DgOffset = F6(info.DgOffset),
+            // [12-19 couple] DG CH2 与耦合差值（仅 couple 迭代信息有值）。
+            Dg2Vpp = info.Dg2Vpp > 0 ? F6(info.Dg2Vpp) : "—",
+            Dg2Offset = info.Dg2Vpp > 0 ? F6(info.Dg2Offset) : "—",
+            Dev = info.Dg2Vpp > 0 ? F(info.CoupleDevDeg, "0.0") : "—",
             Ch1Vpp = m.Success && show1 ? F5(m.Ch1Vpp) : "—",
             Ch2Vpp = m.Success && show2 ? F5(m.Ch2Vpp) : "—",
             Mean1 = m.Success && show1 ? F4(m.Ch1Mean) : "—",
@@ -478,6 +510,7 @@ public partial class AutoCalibrationPage : UserControl
         if (r.Success && r.Entry != null)
         {
             var e = r.Entry;
+            var e2 = r.ExtraEntries.Count > 0 ? r.ExtraEntries[0] : null;
             UpsertResultRow(key, new CalResultRow
             {
                 Key = key,
@@ -486,6 +519,10 @@ public partial class AutoCalibrationPage : UserControl
                 Iter = e.Iterations.ToString(CultureInfo.InvariantCulture),
                 DgVpp = F6(e.DgVpp),
                 DgOffset = F6(e.DgOffset),
+                // [12-19 couple] DG CH2 与耦合差值（ExtraEntries[0] = DG CH2 记录）。
+                Dg2Vpp = e2 != null ? F6(e2.DgVpp) : "—",
+                Dg2Offset = e2 != null ? F6(e2.DgOffset) : "—",
+                Dev = e2 != null ? F(e2.CoupleDevDeg, "0.0") : "—",
                 Ch1Vpp = show1 ? F5(e.Ch1Vpp) : "—",
                 Ch2Vpp = show2 ? F5(e.Ch2Vpp) : "—",
                 Mean1 = show1 ? F5(e.Ch1Mean) : "—",
@@ -545,21 +582,23 @@ public partial class AutoCalibrationPage : UserControl
         var rows = new List<CalTableRow>();
         foreach (var e in CalibrationStore.Sorted(_table))
         {
-            var mode = CalibrationAdapter.NormalizeMode(e.Mode);
-            bool single = mode == CalibrationMode.Single;
-            int target = CalibrationAdapter.NormalizeTargetChannel(mode, e.TargetScopeChannel);
+        var mode = CalibrationAdapter.NormalizeMode(e.Mode);
+        bool single = mode == CalibrationMode.Single;
+        bool couple = mode == CalibrationMode.Couple;
+        int target = CalibrationAdapter.NormalizeTargetChannel(mode, e.TargetScopeChannel);
             bool show1 = !single || target == 1;
             bool show2 = !single || target == 2;
             rows.Add(new CalTableRow
             {
                 Entry = e,
                 Channel = "CH" + e.Channel.ToString(CultureInfo.InvariantCulture),
-                Mode = single ? "单CH" + target.ToString(CultureInfo.InvariantCulture) : "差分",
+                Mode = couple ? "耦合" : single ? "单CH" + target.ToString(CultureInfo.InvariantCulture) : "差分",
                 Nominal = F6(e.NominalVpp),
                 ArmRatio = F6(CalibrationAdapter.EffectiveArmRatio(mode, e.ArmRatio)),
                 Freq = F6(e.FrequencyHz),
                 DgVpp = F6(e.DgVpp),
                 DgOffset = F6(e.DgOffset),
+                CoupleDev = couple ? F(e.CoupleDevDeg, "0.0") : "—",
                 Ch1Vpp = show1 ? F5(e.Ch1Vpp) : "—",
                 Ch2Vpp = show2 ? F5(e.Ch2Vpp) : "—",
                 Phase = single ? "—" : F(e.PhaseDiffDeg, "0.0"),
