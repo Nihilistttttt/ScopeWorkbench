@@ -25,7 +25,7 @@
                 </Border>
             </Grid>
         </GroupBox.Header>
-        <StackPanel MinWidth="736">
+        <StackPanel MinWidth="344">
             <!-- [12-19] 内容 MinWidth=736（外框 768）：右缘与时基/发生器/测量卡对齐（字段横向铺开）。 -->
             <WrapPanel x:Name="AcqFieldsPanel">
                 <TextBlock Text="模式" Style="{StaticResource Label}" VerticalAlignment="Center" Margin="0,0,4,0"/>

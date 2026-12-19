@@ -11,24 +11,19 @@
 
         ===== 按语义分组重排（本轮） =====
         11 个字段不再按"3 列 × 4 行"硬塞，而是按用户能读懂的语义分 3 行（每行一组）：
-          行 A  基本   ：波形 · 频率 · 相位                      （3 组）
-          行 B  电平   ：Vpp · 偏置 · 高 · 低                     （4 组）
-          行 C  波形参数：占空比 · 脉宽 · 对称度 · 上升沿          （4 组）
+          行 A  基本   ：波形 · 频率 · 相位 · 频率差          （4 组，末列为 [12-19] 耦合频率差）
+          行 B  电平   ：Vpp · 偏置 · 高 · 低 · 相位差        （5 组，末列为 [12-19] 耦合相位差）
+          行 C  波形参数：占空比 · 脉宽 · 对称度 · 上升沿 · 幅度差（5 组，末列为 [12-19] 耦合幅度差）
 
-        网格 = 11 列 × 5 行：
-          列 0/1 · 3/4 · 6/7 · 9/10 是 (标签, 字段) 四组，列 2/5/8 是 12 DIP 空隙；
-          末尾不留尾空隙（与改前 3 列版一致，右侧留白由 CardFrame 的内边距给）。
-          ⚠ 标签列**必须是 Auto**：改前那版把"占空比""对称度"的标签塞进 Width="12" 的空隙列，
-            4 个字被压成 12 宽直接截断——空隙列只放空隙，不放任何文字。
+        网格 = 14 列 × 5 行（[12-19] 扩到第 5 组，行数不变 → 卡片高度不变）：
+          列 0/1 · 3/4 · 6/7 · 9/10 · 12/13 是 (标签, 字段) 五组，列 2/5/8/11 是 8 DIP 空隙；
+          ⚠ 标签列**必须是 Auto**：空隙列只放空隙，不放任何文字（否则截断）。
           行 0/2/4 是字段行（Height=Auto），行 1/3 是 Height=8 的间隔行——
           ⚠ 控件只能落在 0/2/4，落到 1/3 上高度就只有 8（改前那版踩过）。
-          行 A 只有 3 组，第 4 组列空着 → 天然左对齐，不会为了凑满而把"相位"拉开。
 
-        为什么原来挤成 3 列、现在可以铺成 4 列（旧论证已过期，别再引用）：
-        旧版说"4 列要 640 DIP，会把 1440/1920 视口的整行装箱顶散"——那时发生器卡是 PageGrid 的
-        普通子元素，宽度会改变整行装箱的行尾留白。现在它被 GenBand 列组管着（commit ed44b39），
-        列组宽度由 SyncGenBand 按实测卡片宽现算（widthState1 = max(时基+采样, 发生器)），
-        卡变宽只是把列组算宽，不再参与 PageGrid 的整行装箱。所以按语义铺开更值。
+        [12-19 用户定稿] 三个耦合差值放「最后一列」（行 A/B/C 第 5 组上下对齐成一列，高度不变）；
+        三个耦合开关（频率/幅度/相位耦合）在按钮行「实机同步」之后；
+        随「应用」统一下发 :COUPling:FREQuency/PHASe/AMPL:STATe + :DEViation（SetCoupling 六参）。
 
         灰化：哪个波形下哪个字段有效，唯一真源是 Services/DgCommandBuilder.IsUsed（灰化矩阵
         与下发矩阵共用一张表）。MainWindow.UpdateGenFieldEnable() 在 GenWaveCombo.SelectionChanged
@@ -42,10 +37,6 @@
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
                 <TextBlock Text="信号发生器 DG4102" Style="{StaticResource CardHeaderTitle}"/>
                 <Border Grid.Column="1" Style="{StaticResource HeaderChip}" ToolTip="信号源回读">
@@ -56,55 +47,37 @@
                 </Border>
             </Grid>
         </GroupBox.Header>
-        <StackPanel MinWidth="736">
+        <StackPanel MinWidth="780">
             <!--
                 [12-19] 内容 MinWidth=736（外框 768）：右列四卡（时基/采样/发生器/测量）右缘全对齐；
-                行 A 尾部三差值框 + 按钮行三耦合开关铺满宽度。
-                11 列：4 组字段 (标签 Auto, 右对齐 / 字段 Auto) + 3 个空隙列 12。
-                行 A：通道 · 波形 · 频率 · 相位；行 B：Vpp · 偏置 · 高 · 低；
-                行 C：占空比 · 脉宽 · 对称度 · 上升沿 —— 三行同为 4 组、逐列完全对齐。
-                标签列 Auto + 右对齐 → 每个字段的左缘在列内恒定，标签与字段之间永远是 Label 样式的
-                6 DIP；空隙列 12 DIP 是"字段右缘 → 下一组标签"的间距。
-
-                通道选择框（2026-12-15 用户要求：行 A 第一列「通道 [CH1/CH2]」；初版卡头按钮已删。
-                第二版曾把通道组插在最前导致行 B/C 整体缩进一组——用户指正后行 B/C 回到列 0 起，
-                不占额外的列）。DG4102 双通道，卡上一次只编辑一个通道；两通道的波形/全部参数/输出
-                状态在 MainWindow 的 _genCh 快照里分别记忆，切换只换视图不发任何 SCPI——点「读取」
-                才同步仪器真实状态。不新增行、控件高度同其他下拉（高度不变）。
-                CH2 命令集（:SOUR2:* / :OUTP2:STAT）已真机验证与 CH1 同构（见 Services/DgController.cs）。
+                行 A/B/C 第 5 组（耦合三差值）+ 按钮行三耦合开关铺满宽度。
             -->
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>   <!-- 0 标签 A/B/C 组 1 -->
                     <ColumnDefinition Width="Auto"/>   <!-- 1 字段 -->
-                    <ColumnDefinition Width="8"/>      <!-- 2 空隙 -->
+                    <ColumnDefinition Width="2"/>      <!-- 2 空隙 -->
                     <ColumnDefinition Width="Auto"/>   <!-- 3 标签 组 2 -->
                     <ColumnDefinition Width="Auto"/>   <!-- 4 字段 -->
-                    <ColumnDefinition Width="8"/>      <!-- 5 空隙 -->
+                    <ColumnDefinition Width="2"/>      <!-- 5 空隙 -->
                     <ColumnDefinition Width="Auto"/>   <!-- 6 标签 组 3 -->
                     <ColumnDefinition Width="Auto"/>   <!-- 7 字段 -->
-                    <ColumnDefinition Width="8"/>      <!-- 8 空隙 -->
+                    <ColumnDefinition Width="2"/>      <!-- 8 空隙 -->
                     <ColumnDefinition Width="Auto"/>   <!-- 9 标签 组 4 -->
                     <ColumnDefinition Width="Auto"/>   <!-- 10 字段 -->
-                    <ColumnDefinition Width="8"/>      <!-- 11 空隙（12-19 加耦合组） -->
-                    <ColumnDefinition Width="Auto"/>   <!-- 12 标签 耦合频率差 -->
+                    <ColumnDefinition Width="8"/>      <!-- 11 空隙（12-19 第 5 组） -->
+                    <ColumnDefinition Width="Auto"/>   <!-- 12 标签 耦合差值 -->
                     <ColumnDefinition Width="Auto"/>   <!-- 13 字段 -->
-                    <ColumnDefinition Width="Auto"/>   <!-- 14 标签 耦合相位差 -->
-                    <ColumnDefinition Width="Auto"/>   <!-- 15 字段 -->
-                    <ColumnDefinition Width="Auto"/>   <!-- 16 标签 耦合幅度差 -->
-                    <ColumnDefinition Width="Auto"/>   <!-- 17 字段 -->
                 </Grid.ColumnDefinitions>
                 <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto"/>     <!-- 0 行 A：波形 / 频率 / 相位 -->
+                    <RowDefinition Height="Auto"/>     <!-- 0 行 A：波形 / 频率 / 相位 / 频率差 -->
                     <RowDefinition Height="8"/>        <!-- 1 间隔 -->
-                    <RowDefinition Height="Auto"/>     <!-- 2 行 B：Vpp / 偏置 / 高 / 低 -->
+                    <RowDefinition Height="Auto"/>     <!-- 2 行 B：Vpp / 偏置 / 高 / 低 / 相位差 -->
                     <RowDefinition Height="8"/>        <!-- 3 间隔 -->
-                    <RowDefinition Height="Auto"/>     <!-- 4 行 C：占空比 / 脉宽 / 对称度 / 上升沿 -->
-                    <RowDefinition Height="8"/>        <!-- 5 间隔 -->
-                    <RowDefinition Height="Auto"/>     <!-- 6 行 D（12-19）：耦合频率差 / 相位差 / 幅度差 -->
+                    <RowDefinition Height="Auto"/>     <!-- 4 行 C：占空比 / 脉宽 / 对称度 / 上升沿 / 幅度差 -->
                 </Grid.RowDefinitions>
 
-                <!-- ===== 行 A：通道 · 波形 · 频率 · 相位 ===== -->
+                <!-- ===== 行 A：通道 · 波形 · 频率 · 相位 · 频率差 ===== -->
                 <TextBlock Text="通道" Style="{StaticResource Label}" HorizontalAlignment="Right"/>
                 <ComboBox x:Name="GenChannelCombo" Grid.Column="1" SelectedIndex="0"
                           HorizontalAlignment="Left"
@@ -120,7 +93,7 @@
                     宽度不写死：走项目统一口径 UiHelpers.AutoSizeCombo（按最长选项实测，
                     见 TextMetrics.ComboWidth），所以改文案/改界面字号都不会截断。
                 -->
-                <ComboBox x:Name="GenWaveCombo" Grid.Column="4" SelectedIndex="0"
+                <ComboBox x:Name="GenWaveCombo" Grid.Column="4" SelectedIndex="0" MaxWidth="95"
                           ToolTip="波形类型：切换后无效字段会自动变灰">
                     <ComboBoxItem Content="正弦 SIN" Tag="SIN"/>
                     <ComboBoxItem Content="方波 SQU" Tag="SQU"/>
@@ -131,17 +104,20 @@
                 </ComboBox>
 
                 <TextBlock Grid.Column="6" Text="频率" Style="{StaticResource Label}" HorizontalAlignment="Right"/>
-                <ctrl:NumberUnitBox x:Name="GenFreqBox" Grid.Column="7"
+                <ctrl:NumberUnitBox x:Name="GenFreqBox" Grid.Column="7" MaxWidth="100"
                                     Units="Hz,kHz,MHz" BaseUnit="Hz" Unit="Hz" Text="10"/>
 
                 <TextBlock Grid.Column="9" Text="相位" Style="{StaticResource Label}" HorizontalAlignment="Right"/>
-                <ctrl:NumberUnitBox x:Name="GenPhaseBox" Grid.Column="10"
+                <ctrl:NumberUnitBox x:Name="GenPhaseBox" Grid.Column="10" MaxWidth="100"
                                     Units="deg,rad" BaseUnit="deg" Unit="deg" Text="0"/>
 
-                <!-- [12-19] 行 A 尾部留白；耦合频率差 / 相位差 / 幅度差 移至行 D（新增耦合行），
-                     三个开关勾选在按钮行「实机同步」之后；随「应用」统一下发 :COUPling 组。 -->
+                <!-- [12-19 用户定稿] 最后一列第 1 格：耦合频率差 -->
+                <TextBlock Grid.Column="12" Text="频率差" Style="{StaticResource Label}" HorizontalAlignment="Right"/>
+                <ctrl:NumberUnitBox x:Name="GenCoupleFreqDevBox" Grid.Column="13" MaxWidth="100"
+                                    Units="Hz,kHz" BaseUnit="Hz" Unit="Hz" Text="0"
+                                    ToolTip=":COUPling:FREQuency:DEViation — 非基准通道相对基准通道的频率差（0 = 完全跟随）"/>
 
-                <!-- ===== 行 B：电平 = Vpp · 偏置 · 高 · 低 ===== -->
+                <!-- ===== 行 B：电平 = Vpp · 偏置 · 高 · 低 · 相位差 ===== -->
                 <TextBlock Grid.Row="2" Text="Vpp" Style="{StaticResource Label}" HorizontalAlignment="Right"/>
                 <ctrl:NumberUnitBox x:Name="GenVppBox" Grid.Row="2" Grid.Column="1"
                                     Units="V,mV" BaseUnit="V" Unit="V" Text="1.0"/>
@@ -161,7 +137,13 @@
                                     AutoConvert="False"
                                     Units="V,mV,uV" BaseUnit="V" Unit="V" Text="-0.5"/>
 
-                <!-- ===== 行 C：波形参数 = 占空比 · 脉宽 · 对称度 · 上升沿 ===== -->
+                <!-- [12-19 用户定稿] 最后一列第 2 格：耦合相位差（180.6° 标定值，校准器自动矫正） -->
+                <TextBlock Grid.Row="2" Grid.Column="12" Text="相位差" Style="{StaticResource Label}" HorizontalAlignment="Right"/>
+                <ctrl:NumberUnitBox x:Name="GenCouplePhaseDevBox" Grid.Row="2" Grid.Column="13"
+                                    Units="deg,rad" BaseUnit="deg" Unit="deg" Text="180.6"
+                                    ToolTip=":COUPling:PHASe:DEViation — 相位差（180° = 反相构成差分对；双通道耦合校准实测标定 180.6°，校准器自动矫正）"/>
+
+                <!-- ===== 行 C：波形参数 = 占空比 · 脉宽 · 对称度 · 上升沿 · 幅度差 ===== -->
                 <TextBlock Grid.Row="4" Text="占空比" Style="{StaticResource Label}" HorizontalAlignment="Right"/>
                 <!-- 只有单一单位 '%'，AutoConvert 走不到（单位表不是 1000 的幂链） -->
                 <ctrl:NumberUnitBox x:Name="GenDutyBox" Grid.Row="4" Grid.Column="1"
@@ -180,23 +162,12 @@
                 <ctrl:NumberUnitBox x:Name="GenLeadBox" Grid.Row="4" Grid.Column="10"
                                     Units="s,ns" BaseUnit="s" Unit="ns" Text="0.000000001"/>
 
-                <!-- [12-19] 行 D（新增耦合行）：耦合频率差 · 耦合相位差 · 耦合幅度差
-                     （三个开关在按钮行「实机同步」之后；右列四卡右缘全对齐） -->
-                <TextBlock Grid.Row="6" Text="频率差" Style="{StaticResource Label}" HorizontalAlignment="Right"/>
-                <ctrl:NumberUnitBox x:Name="GenCoupleFreqDevBox" Grid.Row="6" Grid.Column="1"
-                                    Units="Hz,kHz" BaseUnit="Hz" Unit="Hz" Text="0"
-                                    ToolTip=":COUPling:FREQuency:DEViation — 非基准通道相对基准通道的频率差（0 = 完全跟随）"/>
-                <TextBlock Grid.Row="6" Grid.Column="3" Text="相位差" Style="{StaticResource Label}" HorizontalAlignment="Right"/>
-                <ctrl:NumberUnitBox x:Name="GenCouplePhaseDevBox" Grid.Row="6" Grid.Column="4"
-                                    Units="deg,rad" BaseUnit="deg" Unit="deg" Text="180.6"
-                                    ToolTip=":COUPling:PHASe:DEViation — 相位差（180° = 反相构成差分对；双通道耦合校准实测标定 180.6°，校准器自动矫正）"/>
-                <TextBlock Grid.Row="6" Grid.Column="6" Text="幅度差" Style="{StaticResource Label}" HorizontalAlignment="Right"/>
-                <ctrl:NumberUnitBox x:Name="GenCoupleAmplDevBox" Grid.Row="6" Grid.Column="7"
+                <!-- [12-19 用户定稿] 最后一列第 3 格：耦合幅度差 -->
+                <TextBlock Grid.Row="4" Grid.Column="12" Text="幅度差" Style="{StaticResource Label}" HorizontalAlignment="Right"/>
+                <ctrl:NumberUnitBox x:Name="GenCoupleAmplDevBox" Grid.Row="4" Grid.Column="13"
                                     Units="Vpp,mVpp" BaseUnit="Vpp" Unit="Vpp" Text="0"
                                     ToolTip=":COUPling:AMPL:DEViation — 幅度差（默认 0；幅度靠实际校准矫正，一般不动）"/>
             </Grid>
-
-
 
             <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
                 <Button x:Name="GenApplyButton" Content="应用" Style="{StaticResource PrimaryButton}"
@@ -217,17 +188,17 @@
                 <CheckBox x:Name="GenLiveSyncCheck" Content="实机同步" IsChecked="True"
                           Margin="16,0,0,0" VerticalAlignment="Center"
                           ToolTip="每 1.5 秒自动回读信号发生器 CH1/CH2：在实机面板上手动改频率/幅度/偏置/相位/输出/波形时，软件读数自动跟上；开了「跟随源」时同步更新时基/挡位/ESP 频率并重新下发示波器。取消勾选后只在点「读取」/「应用」时回读"/>
-                <!-- [12-19] 实机同步之后：三个耦合开关（随「应用」统一下发 :COUPling:xxx:STATe，
-                     三个差值框在行 A 尾部；双通道耦合校准会自动勾选频率/相位并同步差值） -->
+                <!-- [12-19 用户定稿] 实机同步之后：三个耦合开关（随「应用」统一下发 :COUPling:xxx:STATe，
+                     三个差值框在行 A/B/C 最后一列；双通道耦合校准会自动勾选频率/相位并同步差值） -->
                 <CheckBox x:Name="GenCoupleFreqCheck" Content="频率耦合" IsChecked="False"
                           Margin="20,0,0,0" VerticalAlignment="Center"
-                          ToolTip=":COUPling:FREQuency[:STATe] — 开启后非基准通道频率跟随基准通道（差值 = 行 A「耦合频率差」）"/>
+                          ToolTip=":COUPling:FREQuency[:STATe] — 开启后非基准通道频率跟随基准通道（差值 = 行 A「频率差」）"/>
                 <CheckBox x:Name="GenCoupleAmplCheck" Content="幅度耦合" IsChecked="False"
                           Margin="14,0,0,0" VerticalAlignment="Center"
-                          ToolTip=":COUPling:AMPL[:STATe] — 开启后非基准通道幅度跟随基准通道（差值 = 行 A「耦合幅度差」）；幅度一般靠实际校准矫正，保持关闭"/>
+                          ToolTip=":COUPling:AMPL[:STATe] — 开启后非基准通道幅度跟随基准通道（差值 = 行 C「幅度差」）；幅度一般靠实际校准矫正，保持关闭"/>
                 <CheckBox x:Name="GenCouplePhaseCheck" Content="相位耦合" IsChecked="False"
                           Margin="14,0,0,0" VerticalAlignment="Center"
-                          ToolTip=":COUPling:PHASe[:STATe] — 开启后非基准通道相位跟随基准通道（差值 = 行 A「耦合相位差」，差分对用 180.6°）"/>
+                          ToolTip=":COUPling:PHASe[:STATe] — 开启后非基准通道相位跟随基准通道（差值 = 行 B「相位差」，差分对用 180.6°）"/>
             </StackPanel>
         </StackPanel>
     </GroupBox>

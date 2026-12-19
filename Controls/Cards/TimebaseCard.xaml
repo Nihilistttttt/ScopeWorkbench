@@ -24,8 +24,8 @@
                 </Border>
             </Grid>
         </GroupBox.Header>
-        <StackPanel MinWidth="736">
-            <!-- [12-19] MinWidth=736（外框 768）：右缘与时基/采样/发生器/测量四卡统一对齐 -->
+        <StackPanel>
+            <!-- [12-19] 与采样卡并排一行（GenBandTop），宽度自适应 -->
             <!-- 行1：频率（数字框按 TextMetrics 实测定宽） -->
             <Grid>
                 <Grid.ColumnDefinitions>
