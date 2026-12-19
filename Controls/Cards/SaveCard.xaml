@@ -64,6 +64,11 @@
                 <Button x:Name="SaveWaveButton" Content="波形" MinWidth="64"
                         ToolTip="读取 CH1–CH4 波形并绘图预览（读取 1000 点/通道）"/>
                 <Button x:Name="SaveRefreshPrefixButton" Content="刷新名" MinWidth="72" Margin="0"/>
+                <!-- [12-19] RAW/屏幕保存模式开关：勾选=完整 RAW 深度（25M×4 约 35s，精确分析/自动测试用）；
+                     不勾=屏幕 1000 点/通道（几秒，日常快速留证）。作用于「截图 + CSV」与后门 /save（显式参数优先）。 -->
+                <CheckBox x:Name="SaveRawModeCheck" Content="RAW深度" IsChecked="True" Margin="12,0,0,0"
+                          VerticalAlignment="Center"
+                          ToolTip="勾选：保存完整 RAW 深度波形（25M 点×4 通道约 35s）&#x0a;不勾：只存屏幕 1000 点/通道（几秒）&#x0a;自动测试与复位捕获分析始终用 RAW，不受此开关影响"/>
             </StackPanel>
         </StackPanel>
     </GroupBox>

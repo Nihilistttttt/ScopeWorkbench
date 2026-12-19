@@ -223,7 +223,12 @@ public partial class MainWindow
                 string directory = root.TryGetProperty("directory", out var dEl) && dEl.ValueKind == JsonValueKind.String
                     ? dEl.GetString() ?? "" : "";
                 bool waveform = !root.TryGetProperty("waveform", out var wEl) || wEl.ValueKind != JsonValueKind.False;
-                return await TestSaveAsync(prefix, directory, waveform);
+                // [12-19] RAW/屏幕模式：请求显式带 rawMemory 时以请求为准（true=完整深度 / false=屏幕 1000 点）；
+                // 否则跟随保存卡「RAW 深度」开关（SaveRawModeCheck），与界面「截图 + CSV」按钮同一口径。
+                bool? rawMemoryOverride = null;
+                if (root.TryGetProperty("rawMemory", out var rEl))
+                    rawMemoryOverride = rEl.ValueKind == JsonValueKind.True;
+                return await TestSaveAsync(prefix, directory, waveform, rawMemoryOverride);
             }
 
             // [12-18] AI 测试用 SCPI 透传（只走本机回环、只经本进程的 ScopeClient，不另开仪器连接）：
@@ -320,8 +325,9 @@ public partial class MainWindow
         }
     }
 
-    /// <summary>测试后门 /save 实现：不弹对话框，复用界面保存核心（含 STOP→截图→逐通道 CSV→恢复 RUN）。</summary>
-    private async Task<string> TestSaveAsync(string prefix, string directory, bool waveform)
+    /// <summary>测试后门 /save 实现：不弹对话框，复用界面保存核心（含 STOP→截图→逐通道 CSV→恢复 RUN）。
+    /// rawMemoryOverride：显式指定 RAW/屏幕模式；null = 跟随保存卡「RAW 深度」开关。</summary>
+    private async Task<string> TestSaveAsync(string prefix, string directory, bool waveform, bool? rawMemoryOverride = null)
     {
         try
         {
@@ -338,12 +344,15 @@ public partial class MainWindow
             if (string.IsNullOrWhiteSpace(prefix))
                 prefix = await OnUiAsync(BuildPrefix);
             await OnUiAsync(() => SavePrefixBox.Text = Path.GetFileName(prefix));
-            await SaveToPrefixCoreAsync(prefix, waveform, dir);
+            // [12-19] RAW/屏幕：请求显式参数优先，否则跟随界面「RAW 深度」开关。
+            bool rawMemory = rawMemoryOverride ?? await OnUiAsync(() => SaveRawModeCheck.IsChecked == true);
+            await SaveToPrefixCoreAsync(prefix, waveform, dir, rawMemory);
             return JsonSerializer.Serialize(new Dictionary<string, object?>
             {
                 ["ok"] = true,
                 ["prefix"] = Path.GetFileName(prefix),
                 ["directory"] = dir,
+                ["rawMemory"] = rawMemory,
             });
         }
         catch (Exception ex)

@@ -177,6 +177,8 @@ public partial class MainWindow : Window
     private System.Windows.Controls.TextBlock SaveStatusText => SaveCard.SaveStatusText;
     private System.Windows.Controls.TextBox SaveDirBox => SaveCard.SaveDirBox;
     private System.Windows.Controls.TextBox SavePrefixBox => SaveCard.SavePrefixBox;
+    // [12-19] RAW/屏幕保存模式开关（SaveCard 内控件，转发到本类供保存链与后门 /save 读取）。
+    private System.Windows.Controls.CheckBox SaveRawModeCheck => SaveCard.SaveRawModeCheck;
 
     private System.Windows.Controls.TextBlock GenStatusText => GeneratorCard.GenStatusText;
     private System.Windows.Controls.ComboBox GenWaveCombo => GeneratorCard.GenWaveCombo;
@@ -6235,7 +6237,8 @@ public partial class MainWindow : Window
                 Log("保存正在进行中，请等待本次保存完成（重复点击已忽略）");
                 return;
             }
-            await SaveToPrefixCoreAsync(prefix, true);
+            // [12-19] RAW/屏幕由保存卡「RAW 深度」开关决定（勾选=完整深度约 35s；不勾=屏幕 1000 点，几秒）。
+            await SaveToPrefixCoreAsync(prefix, true, rawMemory: SaveRawModeCheck.IsChecked == true);
         });
     }
 
