@@ -25,44 +25,45 @@
                 </Border>
             </Grid>
         </GroupBox.Header>
-        <StackPanel>
+        <StackPanel MinWidth="1008">
+            <!-- [12-19] 内容 MinWidth=1008：右缘与测量卡（1480）对齐；字段横向铺开（美观整齐）。 -->
             <WrapPanel x:Name="AcqFieldsPanel">
-                <TextBlock Text="模式" Style="{StaticResource Label}" VerticalAlignment="Center"/>
+                <TextBlock Text="模式" Style="{StaticResource Label}" VerticalAlignment="Center" Margin="0,0,4,0"/>
                 <!--
                     用户第 11 条：模式选项改中文显示。
                     Content 是给人看的，SCPI 令牌（NORM/HRES/PEAK/AVER）由 MainWindow.AcqModeFull /
                     AcqModeDisplay 双向映射：下发 :ACQ:TYPE 用全称，旧方案 JSON 里存的英文短令牌
                     也能恢复。切文案不影响任何已存方案。
                 -->
-                <ComboBox x:Name="AcqModeBox" SelectedIndex="0" Margin="0,0,8,0">
+                <ComboBox x:Name="AcqModeBox" SelectedIndex="0" MinWidth="120" Margin="0,0,28,0">
                     <ComboBoxItem Content="常规" ToolTip="NORMal"/>
                     <ComboBoxItem Content="高分辨率" ToolTip="HRESolution"/>
                     <ComboBoxItem Content="峰值检测" ToolTip="PEAK"/>
                     <ComboBoxItem Content="平均" ToolTip="AVERages"/>
                 </ComboBox>
-                <TextBlock Text="深度" Style="{StaticResource Label}" VerticalAlignment="Center"/>
-                <ComboBox x:Name="MemoryDepthBox" SelectedIndex="0" Margin="0,0,8,0">
+                <TextBlock Text="深度" Style="{StaticResource Label}" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                <ComboBox x:Name="MemoryDepthBox" SelectedIndex="0" MinWidth="110" Margin="0,0,28,0">
                     <ComboBoxItem Content="AUTO"/><ComboBoxItem Content="1k"/><ComboBoxItem Content="10k"/>
                     <ComboBoxItem Content="100k"/><ComboBoxItem Content="1M"/><ComboBoxItem Content="10M"/><ComboBoxItem Content="25M"/>
                 </ComboBox>
-                <TextBlock Text="显示方式" Style="{StaticResource Label}" VerticalAlignment="Center"/>
+                <TextBlock Text="显示方式" Style="{StaticResource Label}" VerticalAlignment="Center" Margin="0,0,4,0"/>
                 <!--
                     用户第 17 条：显示模式。MSO5000 编程手册 2-174：:TIMebase:MODE {MAIN|XY|ROLL}，
                     MAIN = 常规 YT 模式（默认），XY = 李萨如图，ROLL = 滚动。命令缩写 :TIM:MODE。
                 -->
-                <ComboBox x:Name="AcqDispBox" SelectedIndex="0" Margin="0"
+                <ComboBox x:Name="AcqDispBox" SelectedIndex="0" MinWidth="120" Margin="0"
                           ToolTip="显示方式 :TIMebase:MODE（MAIN = YT / XY / ROLL = 滚动）">
                     <ComboBoxItem Content="YT" ToolTip="MAIN：常规 YT 模式"/>
                     <ComboBoxItem Content="XY" ToolTip="XY 模式（CH1 → X，CH2 → Y，李萨如图）"/>
                     <ComboBoxItem Content="滚动" ToolTip="ROLL：滚动模式（无触发，波形从右向左滚动）"/>
                 </ComboBox>
             </WrapPanel>
-            <WrapPanel x:Name="AcquireFieldsPanel" Margin="0,8,0,0">
-                <TextBlock Text="平均" Style="{StaticResource Label}" VerticalAlignment="Center"/>
-                <TextBox x:Name="AcqAvgBox" Margin="0,0,8,0" Text="8"
+            <WrapPanel x:Name="AcquireFieldsPanel" Margin="0,10,0,0">
+                <TextBlock Text="平均" Style="{StaticResource Label}" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                <TextBox x:Name="AcqAvgBox" Width="80" Margin="0,0,32,0" Text="8"
                          ToolTip="平均次数（仅模式 = 平均 生效，:ACQuire:AVERages）"/>
-                <Button x:Name="AcqReadButton" Content="读取" MinWidth="60" Margin="0,0,8,0"/>
-                <Button x:Name="AcqApplyButton" Content="应用采样" Margin="0"/>
+                <Button x:Name="AcqReadButton" Content="读取" MinWidth="72" Margin="0,0,16,0"/>
+                <Button x:Name="AcqApplyButton" Content="应用采样" MinWidth="88" Margin="0"/>
             </WrapPanel>
         </StackPanel>
     </GroupBox>

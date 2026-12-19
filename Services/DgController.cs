@@ -254,17 +254,29 @@ public sealed class DgController : IDisposable
     /// （:COUPling:CHannel:BASE 仅在耦合全关时可改）。phaseDeviationDeg：相位耦合差值 0–360°
     /// （180° = CH2 相对基准通道反相，构成差分对；校准器按实际迭代改 :COUP:PHAS:DEV）。
     /// </summary>
-    public void SetCoupling(bool freqCoupled, bool phaseCoupled, double phaseDeviationDeg)
+    /// <summary>
+    /// [12-19] 通道耦合全量设置（DG4000 编程手册 COUPling 子系统）：三个耦合开关（频率/相位/幅度）
+    /// 与三个差值（:COUP:FREQ/PHAS/AMPL:DEViation）。基准通道不碰（仅耦合全关时可改）。
+    /// 先发三个开关、再发三个差值（耦合开启时差值同样生效）。
+    /// </summary>
+    public void SetCoupling(bool freqOn, double freqDev, bool phasOn, double phasDev, bool amplOn, double amplDev)
     {
-        var dev = Math.Clamp(double.IsFinite(phaseDeviationDeg) ? phaseDeviationDeg : 180.0, 0, 360);
         WriteSequence(new[]
         {
-            $":COUP:FREQ {(freqCoupled ? "ON" : "OFF")}",
-            $":COUP:PHAS {(phaseCoupled ? "ON" : "OFF")}",
-            $":COUP:PHAS:DEV {DgCommandBuilder.Inv(dev)}",
-            ":COUP:AMPL OFF",
+            ":COUP:FREQ " + (freqOn ? "ON" : "OFF"),
+            ":COUP:PHAS " + (phasOn ? "ON" : "OFF"),
+            ":COUP:AMPL " + (amplOn ? "ON" : "OFF"),
+            ":COUP:FREQ:DEV " + DgCommandBuilder.Inv(freqDev),
+            ":COUP:PHAS:DEV " + DgCommandBuilder.Inv(phasDev),
+            ":COUP:AMPL:DEV " + DgCommandBuilder.Inv(amplDev),
         });
     }
+
+    /// <summary>
+    /// [12-19] 通道耦合（旧三参重载，保持兼容）：频率/相位耦合开关 + 相位差，幅度耦合 OFF。
+    /// </summary>
+    public void SetCoupling(bool freqCoupled, bool phaseCoupled, double phaseDeviationDeg)
+        => SetCoupling(freqCoupled, 0.0, phaseCoupled, phaseDeviationDeg, false, 0.0);
 
     /// <summary>
     /// P1-4：会话级序列事务——整组命令在同一把会话锁内依次写出，不会被其它调用者（信号源窗口 /

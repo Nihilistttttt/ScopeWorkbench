@@ -218,6 +218,11 @@ public partial class MainWindow : Window
     // [12-19] 通道耦合勾选（发生器卡行 A 尾部）：随「应用」统一下发 :COUPling 组。
     private System.Windows.Controls.CheckBox GenCoupleFreqCheck => GeneratorCard.GenCoupleFreqCheck;
     private System.Windows.Controls.CheckBox GenCouplePhaseCheck => GeneratorCard.GenCouplePhaseCheck;
+    // [12-19] 三个耦合差值框与幅度耦合开关（行 A 尾部 + 按钮行）。
+    private System.Windows.Controls.CheckBox GenCoupleAmplCheck => GeneratorCard.GenCoupleAmplCheck;
+    private Controls.NumberUnitBox GenCoupleFreqDevBox => GeneratorCard.GenCoupleFreqDevBox;
+    private Controls.NumberUnitBox GenCouplePhaseDevBox => GeneratorCard.GenCouplePhaseDevBox;
+    private Controls.NumberUnitBox GenCoupleAmplDevBox => GeneratorCard.GenCoupleAmplDevBox;
     private Controls.NumberUnitBox GenDutyBox => GeneratorCard.GenDutyBox;
     private Controls.NumberUnitBox GenPulseWidthBox => GeneratorCard.GenPulseWidthBox;
     private Controls.NumberUnitBox GenSymmetryBox => GeneratorCard.GenSymmetryBox;
@@ -4946,7 +4951,7 @@ public partial class MainWindow : Window
     private async void ApplyGenerator_Click(object sender, RoutedEventArgs e)
     {
         // [12-19] 通道耦合随「应用」统一下发：波形参数下发成功后才发，避免失败时耦合状态残留。
-        // 频率/相位耦合按卡上勾选；相位差默认 180°（反相构成差分对）；幅度耦合强制 OFF（幅度靠实际矫正）。
+        // 三个开关（频率/幅度/相位耦合）+ 三个差值（耦合频率差/相位差/幅度差）一次下发。
         if (await ApplyGeneratorCoreAsync())
         {
             try
@@ -4954,9 +4959,14 @@ public partial class MainWindow : Window
                 var dg = _dg;
                 if (dg?.IsOpen == true)
                 {
-                    bool f = GenCoupleFreqCheck.IsChecked == true, p = GenCouplePhaseCheck.IsChecked == true;
-                    await Task.Run(() => dg.SetCoupling(f, p, 180.0));
-                    Log($"通道耦合已下发: 频率={f} 相位={p}（差值 180°）");
+                    bool f = GenCoupleFreqCheck.IsChecked == true;
+                    bool a = GenCoupleAmplCheck.IsChecked == true;
+                    bool p = GenCouplePhaseCheck.IsChecked == true;
+                    double fd = GenCoupleFreqDevBox.BaseValue();
+                    double pd = GenCouplePhaseDevBox.BaseValue();
+                    double ad = GenCoupleAmplDevBox.BaseValue();
+                    await Task.Run(() => dg.SetCoupling(f, fd, p, pd, a, ad));
+                    Log($"通道耦合已下发: 频率={f}(差 {fd:G6}Hz) 幅度={a}(差 {ad:G6}Vpp) 相位={p}(差 {pd:G6}°)");
                 }
             }
             catch (Exception ex)
@@ -5534,6 +5544,16 @@ public partial class MainWindow : Window
                 return;
             }
             Log("[校准] 电源两路输出已确认开启（SYST:STAT? 双 ON），开始双通道耦合校准");
+            // [12-19] UI 与设备联动：卡片耦合开关/差值框随校准模式同步（频率/相位 ON、幅度 OFF、差值 180.6/0）。
+            await OnUiAsync(() =>
+            {
+                GenCoupleFreqCheck.IsChecked = true;
+                GenCouplePhaseCheck.IsChecked = true;
+                GenCoupleAmplCheck.IsChecked = false;
+                GenCoupleFreqDevBox.SetBaseValue(0.0, silent: true, preferredUnit: "Hz");
+                GenCouplePhaseDevBox.SetBaseValue(180.6, silent: true, preferredUnit: "deg");
+                GenCoupleAmplDevBox.SetBaseValue(0.0, silent: true, preferredUnit: "Vpp");
+            });
         }
 
         _calRunning = true;
@@ -5671,6 +5691,16 @@ public partial class MainWindow : Window
             _calCts = null;
             AutoCalibPage.SetRunning(false);
             SetGenChannelLocked(false);
+            // [12-19 couple] 校准收尾：耦合已恢复全关，卡片三个耦合开关同步回未勾选（UI 与设备一致）。
+            if (calMode == CalibrationMode.Couple)
+            {
+                await OnUiAsync(() =>
+                {
+                    GenCoupleFreqCheck.IsChecked = false;
+                    GenCouplePhaseCheck.IsChecked = false;
+                    GenCoupleAmplCheck.IsChecked = false;
+                });
+            }
             // 校准结束：runner 已把示波器挡位等原设置恢复、CH1/CH2 偏置归 0 —— 回读一次通道表让界面跟上
             try { await ReadChannelsCoreAsync(); } catch (Exception ex) { Log("[校准] 校准后同步示波器通道界面失败：" + ex.Message); }
             _deviceOpGate.Release();
