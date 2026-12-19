@@ -402,4 +402,70 @@ public static class DgCommandBuilder
         if (value > max) return max;
         return value;
     }
+
+    // ---------------- 通道耦合（DG4000 编程手册 COUPling 子系统；2026-12-19 DG4102 真机逐条复核） ----------------
+    // 复核结论（DG4102 fw 00.01.12）：
+    //   :COUP? 返回 "FREQ:ON,PHASE:OFF,AMPL:OFF"；:COUP:FREQ/PHAS/AMPL ON|OFF 单项有效；
+    //   耦合关系：f2 = f1 + FREQ:DEV；p2 = p1 + PHAS:DEV；V2 = V1 + AMPL:DEV（基准 CH1，写 CH1 即带动 CH2）。
+    //   注意：:COUP ON/OFF 是「三项一起开/关」的总开关，会覆盖单项设置，所以下发单项时不发总开关；
+    //   基准通道 :COUPling:CHANnel:BASE 的缩写 :CHAN 在该固件报 -113（不识别），必须写 CHANnel/CHANNEL。
+
+    /// <summary>频率耦合差上限（Hz，手册 0 Hz–160 MHz）。</summary>
+    public const double MaxCoupleFreqDev = 160e6;
+    /// <summary>相位耦合差上限（°，手册 0°–360°）。</summary>
+    public const double MaxCouplePhaseDev = 360.0;
+    /// <summary>幅度耦合差上限（Vpp，手册 0–20 Vpp）。</summary>
+    public const double MaxCoupleAmplDev = 20.0;
+
+    /// <summary>钳位后的耦合状态（NaN 差值按 0；顺序：频率开/差、相位开/差、幅度开/差）。</summary>
+    public static DgCouplingState NormalizeCoupling(bool freqOn, double freqDev, bool phasOn, double phasDev, bool amplOn, double amplDev)
+    {
+        double fd = double.IsNaN(freqDev) ? 0 : Clamp(freqDev, 0, MaxCoupleFreqDev);
+        double pd = double.IsNaN(phasDev) ? 0 : Clamp(phasDev, 0, MaxCouplePhaseDev);
+        double ad = double.IsNaN(amplDev) ? 0 : Clamp(amplDev, 0, MaxCoupleAmplDev);
+        return new DgCouplingState(freqOn, fd, phasOn, pd, amplOn, ad);
+    }
+
+    /// <summary>
+    /// 组装通道耦合命令序列：三差值先行、三开关在后（差值先就位再开耦合，避免先按旧差值把 CH2 拽过去一次）。
+    /// 不包含总开关 :COUP ON/OFF（那会一次性覆盖三项）。
+    /// </summary>
+    public static IReadOnlyList<string> BuildCouplingCommands(bool freqOn, double freqDev, bool phasOn, double phasDev, bool amplOn, double amplDev)
+    {
+        var s = NormalizeCoupling(freqOn, freqDev, phasOn, phasDev, amplOn, amplDev);
+        return new[]
+        {
+            ":COUP:FREQ:DEV " + Inv(s.FreqDev),
+            ":COUP:PHAS:DEV " + Inv(s.PhasDev),
+            ":COUP:AMPL:DEV " + Inv(s.AmplDev),
+            ":COUP:FREQ " + (s.FreqOn ? "ON" : "OFF"),
+            ":COUP:PHAS " + (s.PhasOn ? "ON" : "OFF"),
+            ":COUP:AMPL " + (s.AmplOn ? "ON" : "OFF"),
+        };
+    }
+
+    /// <summary>耦合基准通道命令（仅三项耦合全关时设备才接受；关键字必须写 CHANnel，缩写 CHAN 固件报 -113）。</summary>
+    public static string BuildCouplingBaseCommand(int baseChannel) =>
+        ":COUPling:CHANnel:BASE CH" + (baseChannel == 2 ? "2" : "1");
+
+    /// <summary>解析 :COUP? / :COUPling:STATe? 回包（"FREQ:ON,PHASE:OFF,AMPL:OFF"）。</summary>
+    public static bool TryParseCouplingSummary(string? raw, out bool freqOn, out bool phasOn, out bool amplOn)
+    {
+        freqOn = phasOn = amplOn = false;
+        if (string.IsNullOrWhiteSpace(raw)) return false;
+        bool seenF = false, seenP = false, seenA = false;
+        foreach (var part in raw.Trim().Trim('"')
+                     .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            int k = part.IndexOf(':');
+            if (k <= 0) continue;
+            string key = part[..k].Trim().ToUpperInvariant();
+            string val = part[(k + 1)..].Trim().ToUpperInvariant();
+            bool on = val == "ON" || val == "1";
+            if (key.StartsWith("FREQ", StringComparison.Ordinal)) { freqOn = on; seenF = true; }
+            else if (key.StartsWith("PHAS", StringComparison.Ordinal)) { phasOn = on; seenP = true; }
+            else if (key.StartsWith("AMPL", StringComparison.Ordinal)) { amplOn = on; seenA = true; }
+        }
+        return seenF && seenP && seenA;
+    }
 }

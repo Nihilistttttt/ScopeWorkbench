@@ -194,7 +194,7 @@
                             <CheckBox x:Name="CalMinTolCheck" Grid.Column="9" Content="最小容差" Margin="24,0,0,0"
                                       VerticalAlignment="Center" FontWeight="SemiBold"
                                       AutomationProperties.Name="最小容差"
-                                      ToolTip="勾选：五个容差全部回填为可达下限——幅度 0.02%、偏置 0.2mV、不平衡 0.02%、相位 0.5°、频率 0.05%；双通道耦合模式下 CH1/CH2 分别调控，迭代会继续收敛到远小于默认容差；回填后仍可手动微调"/>
+                                      ToolTip="勾选：五个容差全部回填为可达下限——幅度 0.02%、偏置 0.2mV、不平衡 0.02%、相位 1.0°、频率 0.05%；双通道耦合模式下 CH1/CH2 分别调控，迭代会继续收敛到远小于默认容差；回填后仍可手动微调"/>
                         </Grid>
                         <Grid Margin="0,6,0,0">
                             <Grid.ColumnDefinitions>

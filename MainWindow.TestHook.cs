@@ -263,7 +263,17 @@ public partial class MainWindow
                 // 否则跟随保存卡「RAW 深度」开关（SaveRawModeCheck），与界面「截图 + CSV」按钮同一口径。
                 bool? rawMemoryOverride = null;
                 if (root.TryGetProperty("rawMemory", out var rEl))
-                    rawMemoryOverride = rEl.ValueKind == JsonValueKind.True;
+                {
+                    // [12-19 审计修复] 兼容 bool / "true" 字符串 / 1/0 数字；缺省才跟随界面开关。
+                    rawMemoryOverride = rEl.ValueKind switch
+                    {
+                        JsonValueKind.True => true,
+                        JsonValueKind.False => false,
+                        JsonValueKind.String when bool.TryParse(rEl.GetString(), out var rb) => rb,
+                        JsonValueKind.Number when rEl.TryGetInt32(out var ri) => ri != 0,
+                        _ => null,
+                    };
+                }
                 return await TestSaveAsync(prefix, directory, waveform, rawMemoryOverride);
             }
 
@@ -321,6 +331,44 @@ public partial class MainWindow
                 }
             }
 
+            // [12-19] 信号发生器（DG）后门：排查耦合/回读等 DG 命令用。查询/写均走 DgController 的锁，
+            // 写命令同样过 HookGuard 黑名单与保存 busy 闸门。
+            if (method == "POST" && path == "/dgscpi")
+            {
+                using var dgDoc = JsonDocument.Parse(string.IsNullOrWhiteSpace(bodyText) ? "{}" : bodyText);
+                var dgRoot = dgDoc.RootElement;
+                string dgCmd = dgRoot.TryGetProperty("cmd", out var dcEl) && dcEl.ValueKind == JsonValueKind.String
+                    ? (dcEl.GetString() ?? "").Trim() : "";
+                if (dgCmd.Length == 0)
+                    return "{\"ok\":false,\"error\":\"缺少 cmd\"}";
+                bool dgIsQuery = dgCmd.EndsWith("?");
+                if (!dgIsQuery)
+                {
+                    if (HookGuard.IsForbiddenScpi(dgCmd))
+                        return JsonSerializer.Serialize(new Dictionary<string, object?> { ["ok"] = false, ["code"] = 403, ["error"] = "命令被测试后门黑名单拒绝: " + dgCmd });
+                    if (_saveGate.CurrentCount == 0)
+                        return JsonSerializer.Serialize(new Dictionary<string, object?> { ["ok"] = false, ["code"] = 409, ["error"] = "保存正在进行中，写命令被拒绝" });
+                }
+                try
+                {
+                    var dgDev = _dg;
+                    if (dgDev?.IsOpen != true)
+                        return JsonSerializer.Serialize(new Dictionary<string, object?> { ["ok"] = false, ["error"] = "信号发生器未连接" });
+                    var dgResp = await Task.Run(() =>
+                    {
+                        if (dgIsQuery) return dgDev.Query(dgCmd);
+                        dgDev.Write(dgCmd);
+                        return "";
+                    }).ConfigureAwait(false);
+                    Log($"[后门 DG SCPI] {dgCmd}" + (dgIsQuery ? $" → {dgResp.Trim()}" : ""));
+                    return JsonSerializer.Serialize(new Dictionary<string, object?> { ["ok"] = true, ["cmd"] = dgCmd, ["resp"] = dgResp.Trim() });
+                }
+                catch (Exception ex)
+                {
+                    return JsonSerializer.Serialize(new Dictionary<string, object?> { ["ok"] = false, ["error"] = ex.Message });
+                }
+            }
+
             // [12-19 用户要求] 只读电源状态寄存器：SYST:STAT? → {track,out1,out2,raw}（脚本"先读后动"专用，不碰开关）。
             if (path == "/powerstat")
             {
@@ -356,8 +404,23 @@ public partial class MainWindow
                     App.SetTrayMode(tray);
                     await Dispatcher.InvokeAsync(() =>
                     {
-                        if (tray) { ShowInTaskbar = false; Hide(); }
-                        else { Show(); ShowInTaskbar = true; WindowState = WindowState.Normal; Activate(); }
+                        if (tray)
+                        {
+                            // [12-19 审计修复] 正常模式启动时没有托盘图标：切托盘前先装好，否则窗口隐藏后无图标可恢复。
+                            // 退出方式同步为显式：托盘模式下点 X 只隐藏，不自动退出进程。
+                            EnsureTrayIcon();
+                            Application.Current.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+                            ShowInTaskbar = false;
+                            Hide();
+                        }
+                        else
+                        {
+                            Application.Current.ShutdownMode = ShutdownMode.OnLastWindowClose;
+                            Show();
+                            ShowInTaskbar = true;
+                            WindowState = WindowState.Normal;
+                            Activate();
+                        }
                     });
                 }
                 return JsonSerializer.Serialize(new Dictionary<string, object?> { ["ok"] = true, ["uiMode"] = mode });
@@ -367,6 +430,8 @@ public partial class MainWindow
                 App.SetTrayMode(false);
                 await Dispatcher.InvokeAsync(() =>
                 {
+                    // [12-19 审计修复] --tray 启动时设的 OnExplicitShutdown 切回正常后要复原，否则点 X 关窗进程不退出。
+                    Application.Current.ShutdownMode = ShutdownMode.OnLastWindowClose;
                     Show();
                     ShowInTaskbar = true;
                     WindowState = WindowState.Normal;
@@ -632,7 +697,19 @@ public partial class MainWindow
 
     private string TestClick(string target)
     {
-        // [12-19 M3] 防抖：同一目标 100ms 内重复 /click 忽略（防 AI 重试风暴向 UI 消息队列插队）。
+        var el = FindTestElement(target);
+        if (el == null)
+            return JsonSerializer.Serialize(new Dictionary<string, object?> { ["ok"] = false, ["error"] = $"找不到控件 {target}" });
+        if (el is UIElement ui && !ui.IsEnabled)
+            return JsonSerializer.Serialize(new Dictionary<string, object?> { ["ok"] = false, ["error"] = $"控件 {target} 当前不可用（IsEnabled=false）" });
+        var peer = UIElementAutomationPeer.CreatePeerForElement(el);
+        IInvokeProvider? inv = peer?.GetPattern(PatternInterface.Invoke) as IInvokeProvider;
+        IToggleProvider? tog = inv == null ? peer?.GetPattern(PatternInterface.Toggle) as IToggleProvider : null;
+        bool buttonFallback = inv == null && tog == null && el is ButtonBase;
+        if (!buttonFallback && inv == null && tog == null)
+            return JsonSerializer.Serialize(new Dictionary<string, object?> { ["ok"] = false, ["error"] = $"控件 {target} 不支持点击（{el.GetType().Name}）" });
+
+        // [12-19 审计修复] 防抖放到校验之后：先前找不到/不可用也记时间，100ms 内重试会被 429 掩盖真实错误。
         long now = Environment.TickCount64;
         lock (_testLogLock)
         {
@@ -641,28 +718,12 @@ public partial class MainWindow
                 { ["ok"] = false, ["code"] = 429, ["error"] = $"目标 {target} 在 100ms 内已点击过，本次防抖忽略" });
             _lastClickTicks[target] = now;
         }
-        var el = FindTestElement(target);
-        if (el == null)
-            return JsonSerializer.Serialize(new Dictionary<string, object?> { ["ok"] = false, ["error"] = $"找不到控件 {target}" });
-        if (el is UIElement ui && !ui.IsEnabled)
-            return JsonSerializer.Serialize(new Dictionary<string, object?> { ["ok"] = false, ["error"] = $"控件 {target} 当前不可用（IsEnabled=false）" });
-        var peer = UIElementAutomationPeer.CreatePeerForElement(el);
-        if (peer?.GetPattern(PatternInterface.Invoke) is IInvokeProvider inv)
-        {
+        if (inv != null)
             inv.Invoke();
-        }
-        else if (peer?.GetPattern(PatternInterface.Toggle) is IToggleProvider tog)
-        {
+        else if (tog != null)
             tog.Toggle();
-        }
-        else if (el is ButtonBase bb)
-        {
-            bb.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
-        }
         else
-        {
-            return JsonSerializer.Serialize(new Dictionary<string, object?> { ["ok"] = false, ["error"] = $"控件 {target} 不支持点击（{el.GetType().Name}）" });
-        }
+            ((ButtonBase)el).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
         return JsonSerializer.Serialize(new Dictionary<string, object?>
         {
             ["ok"] = true,
@@ -689,6 +750,9 @@ public partial class MainWindow
         if (el == null) el = FindTestElement(target ?? string.Empty);
         if (el == null)
             return JsonSerializer.Serialize(new Dictionary<string, object?> { ["ok"] = false, ["error"] = $"找不到控件 {target}" });
+        // [12-19 审计修复] 与界面一致：禁用/灰显（生效条件未满足）的控件不允许后门强设值。
+        if (el is UIElement elUi && !elUi.IsEnabled)
+            return JsonSerializer.Serialize(new Dictionary<string, object?> { ["ok"] = false, ["error"] = $"控件 {target} 当前不可用（IsEnabled=false）" });
         if (!hasValue)
             return JsonSerializer.Serialize(new Dictionary<string, object?> { ["ok"] = false, ["error"] = "缺少 value" });
 

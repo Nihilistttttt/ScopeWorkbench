@@ -651,6 +651,14 @@ internal static class Program
         Check(!HookGuard.IsForbiddenScpi(":TRIG:STAT?"), "查询 → 放行");
         Check(!HookGuard.IsForbiddenScpi(":CHANnel1:SCALe 0.17"), "普通挡位写 → 放行");
         Check(!HookGuard.IsForbiddenScpi(""), "空命令 → 放行（调用方已另行校验）");
+        // [12-19 审计修复] 组合/换行注入绕过：SCPI 允许 `;` 拼接多条命令，必须按子命令逐条判定。
+        Check(HookGuard.IsForbiddenScpi(":CHAN1:SCAL 1;*RST"), "分号拼接 *RST → 拦");
+        Check(HookGuard.IsForbiddenScpi(":CHAN1:SCAL 1;:SYST:LOCK ON"), "分号拼接 :SYST:LOCK → 拦");
+        Check(HookGuard.IsForbiddenScpi(":CHAN1:SCAL 1 ; :syst:locked 1"), "分号拼接（带空格/小写）→ 拦");
+        Check(HookGuard.IsForbiddenScpi(":CHAN1:SCAL 1\n*RST"), "换行注入 → 拦");
+        Check(HookGuard.IsForbiddenScpi(":CHAN1:SCAL 1\r\n:SYST:LOCK ON"), "CRLF 注入 → 拦");
+        Check(!HookGuard.IsForbiddenScpi(":CHAN1:SCAL 1;:CHAN2:SCAL 1"), "合法多条普通命令用分号拼接 → 放行");
+        Check(!HookGuard.IsForbiddenScpi("*IDN?"), "*IDN? 查询 → 放行");
     }
 
     // ---------------- 连接失败路径：异常类型与资源回收 ----------------

@@ -6,12 +6,9 @@
         B4-3 卡片拆分：采样卡。
         纯视图：读取/应用采样 两个按钮的 Click 特性已删除，由 MainWindow 构造函数挂接
         （AcqReadButton / AcqApplyButton）。
-
-        [12-19 用户定稿] 恢复旧版 2 行结构（高度对齐时基卡）并精确化为 2 行 × 3 组网格：
-          行 0：模式 · 深度 · 显示方式
-          行 1：平均 · 读取 · 应用采样   ← 读取/应用采样在第三组（第三列）
-        MinWidth=428：与时基卡并排一行（424+间隙+428≈856，右缘对齐测量卡 864）；列 7 拉伸铺满行尾。
-        高度 = 2 行字段 ≈ 时基卡 2 行 → 高度对齐。
+        字段行 WrapPanel（AcqFieldsPanel）：宽视口单行（用户定稿口径）；
+        窄视口由 MainWindow.SyncPageWidth 给它设 MaxWidth=262 触发折行（B4-2）。
+        [12-19] 内容 MinWidth=398 → 右缘对齐测量卡；行 2 右侧空白放「抗混叠」「微调」开关。
     -->
     <GroupBox VerticalAlignment="Top">
         <GroupBox.Header>
@@ -29,25 +26,10 @@
                 </Border>
             </Grid>
         </GroupBox.Header>
-        <StackPanel>
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto"/>   <!-- 0 标签 组 1 -->
-                    <ColumnDefinition Width="Auto"/>   <!-- 1 字段 -->
-                    <ColumnDefinition Width="8"/>      <!-- 2 空隙 -->
-                    <ColumnDefinition Width="Auto"/>   <!-- 3 标签 组 2 -->
-                    <ColumnDefinition Width="Auto"/>   <!-- 4 字段 -->
-                    <ColumnDefinition Width="8"/>      <!-- 5 空隙 -->
-                    <ColumnDefinition Width="Auto"/>   <!-- 6 标签 组 3 -->
-                    <ColumnDefinition Width="*"/>      <!-- 7 字段（拉伸铺满行尾） -->
-                </Grid.ColumnDefinitions>
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto"/>     <!-- 0 行 0：模式 / 深度 / 显示方式 -->
-                    <RowDefinition Height="8"/>        <!-- 1 间隔 -->
-                    <RowDefinition Height="Auto"/>     <!-- 2 行 1：平均 / 读取 / 应用采样 -->
-                </Grid.RowDefinitions>
-
-                <!-- ===== 行 0：模式 · 深度 · 显示方式 ===== -->
+        <StackPanel MinWidth="398">
+            <!-- [12-19] 内容 MinWidth=398：时基卡(408) + 2U 间距 + 采样卡(424) = 右列 864 外框宽，
+                 采样卡右缘与下方发生器卡/测量卡右缘对齐（外框 864 = 测量卡口径）。 -->
+            <WrapPanel x:Name="AcqFieldsPanel">
                 <TextBlock Text="模式" Style="{StaticResource Label}" VerticalAlignment="Center"/>
                 <!--
                     用户第 11 条：模式选项改中文显示。
@@ -55,37 +37,50 @@
                     AcqModeDisplay 双向映射：下发 :ACQ:TYPE 用全称，旧方案 JSON 里存的英文短令牌
                     也能恢复。切文案不影响任何已存方案。
                 -->
-                <ComboBox x:Name="AcqModeBox" Grid.Column="1" SelectedIndex="0" MinWidth="120" Margin="0,0,8,0">
+                <ComboBox x:Name="AcqModeBox" SelectedIndex="0" Margin="0,0,8,0">
                     <ComboBoxItem Content="常规" ToolTip="NORMal"/>
                     <ComboBoxItem Content="高分辨率" ToolTip="HRESolution"/>
                     <ComboBoxItem Content="峰值检测" ToolTip="PEAK"/>
                     <ComboBoxItem Content="平均" ToolTip="AVERages"/>
                 </ComboBox>
-                <TextBlock Grid.Column="2" Text="深度" Style="{StaticResource Label}" VerticalAlignment="Center"/>
-                <ComboBox x:Name="MemoryDepthBox" Grid.Column="3" SelectedIndex="0" MinWidth="110" Margin="0,0,8,0">
+                <TextBlock Text="深度" Style="{StaticResource Label}" VerticalAlignment="Center"/>
+                <ComboBox x:Name="MemoryDepthBox" SelectedIndex="0" Margin="0,0,8,0">
                     <ComboBoxItem Content="AUTO"/><ComboBoxItem Content="1k"/><ComboBoxItem Content="10k"/>
                     <ComboBoxItem Content="100k"/><ComboBoxItem Content="1M"/><ComboBoxItem Content="10M"/><ComboBoxItem Content="25M"/>
                 </ComboBox>
-                <TextBlock Grid.Column="5" Text="显示方式" Style="{StaticResource Label}" VerticalAlignment="Center"/>
+                <TextBlock Text="显示方式" Style="{StaticResource Label}" VerticalAlignment="Center"/>
                 <!--
                     用户第 17 条：显示模式。MSO5000 编程手册 2-174：:TIMebase:MODE {MAIN|XY|ROLL}，
                     MAIN = 常规 YT 模式（默认），XY = 李萨如图，ROLL = 滚动。命令缩写 :TIM:MODE。
                 -->
-                <ComboBox x:Name="AcqDispBox" Grid.Column="7" SelectedIndex="0" Margin="0"
-                          HorizontalAlignment="Stretch"
+                <ComboBox x:Name="AcqDispBox" SelectedIndex="0" Margin="0"
                           ToolTip="显示方式 :TIMebase:MODE（MAIN = YT / XY / ROLL = 滚动）">
                     <ComboBoxItem Content="YT" ToolTip="MAIN：常规 YT 模式"/>
                     <ComboBoxItem Content="XY" ToolTip="XY 模式（CH1 → X，CH2 → Y，李萨如图）"/>
                     <ComboBoxItem Content="滚动" ToolTip="ROLL：滚动模式（无触发，波形从右向左滚动）"/>
                 </ComboBox>
-
-                <!-- ===== 行 1：平均 · 读取 · 应用采样（读取/应用采样在第三列） ===== -->
-                <TextBlock Grid.Row="2" Text="平均" Style="{StaticResource Label}" VerticalAlignment="Center"/>
-                <TextBox x:Name="AcqAvgBox" Grid.Row="2" Grid.Column="1" MinWidth="80" Margin="0,0,8,0" Text="8"
-                         ToolTip="平均次数（仅模式 = 平均 生效，:ACQuire:AVERages）"/>
-                <Button x:Name="AcqReadButton" Grid.Row="2" Grid.Column="3" Content="读取" MinWidth="110" Margin="0,0,8,0"/>
-                <Button x:Name="AcqApplyButton" Grid.Row="2" Grid.Column="7" Content="应用采样" MinWidth="120" Margin="0"
-                        HorizontalAlignment="Stretch"/>
+            </WrapPanel>
+            <!-- 行 2：平均/读取/应用采样 靠左；卡片加宽后右侧多出的空白放「抗混叠」「微调」两个开关（右对齐） -->
+            <Grid Margin="0,8,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <WrapPanel x:Name="AcquireFieldsPanel" Grid.Column="0">
+                    <TextBlock Text="平均" Style="{StaticResource Label}" VerticalAlignment="Center"/>
+                    <TextBox x:Name="AcqAvgBox" Margin="0,0,8,0" Text="8"
+                             ToolTip="平均次数（仅模式 = 平均 生效，:ACQuire:AVERages）"/>
+                    <Button x:Name="AcqReadButton" Content="读取" MinWidth="60" Margin="0,0,8,0"/>
+                    <Button x:Name="AcqApplyButton" Content="应用采样" Margin="0"/>
+                </WrapPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <!-- [12-19] 抗混叠 :ACQuire:AALias ON|OFF（MSO5000 编程手册 :ACQuire:AALias，默认 OFF）；
+                         微调 = 水平时基微调 :TIMebase:VERNier ON|OFF（默认 OFF）。均随「应用采样」下发、读取时回填。 -->
+                    <CheckBox x:Name="AcqAaliasCheck" Content="抗混叠" Margin="0,0,16,0" FontSize="12.5"
+                              ToolTip="抗混叠 :ACQuire:AALias ON/OFF（随「应用采样」下发）"/>
+                    <CheckBox x:Name="AcqVernierCheck" Content="微调" FontSize="12.5"
+                              ToolTip="水平时基微调 :TIMebase:VERNier ON/OFF（随「应用采样」下发）"/>
+                </StackPanel>
             </Grid>
         </StackPanel>
     </GroupBox>

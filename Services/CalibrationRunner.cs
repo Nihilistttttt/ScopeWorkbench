@@ -219,7 +219,8 @@ public sealed class CalibrationRunner
         //（直通差分激励必须两路都输出；幅度耦合保持 OFF——幅度靠实际迭代矫正）。结束后在 finally 恢复。
         if (mode == CalibrationMode.Couple)
         {
-            _dg.SetCoupling(true, true, 180.0);
+            // [12-19 复核] 相位差先就位再开耦合（与 DgController.SetCoupling 同序），并回读确认三项状态。
+            _dg.SetCoupling(true, 0.0, true, 180.0, false, 0.0);
             _dg.SetOutput(true, 1);
             _dg.SetOutput(true, 2);
             // [12-19 读后动] 回读耦合寄存器，确认设备侧真的开了（简写命令可能被固件忽略，读回为准）。
@@ -695,13 +696,17 @@ public sealed class CalibrationRunner
     /// 相位关系完全由 :COUP:PHAS:DEV 控制。</summary>
     private void ApplyDgCouple(double frequencyHz, double ch1Vpp, double ch1Off, double ch2Vpp, double ch2Off, double dev)
     {
+        // [12-19 复核] APPL 会清耦合（实测），所以每轮迭代重发；差值先行、开关在后（真机验证命令有效）：
+        // 频率耦合差显式归 0（否则沿用卡片里可能非 0 的 FREQ:DEV，CH2 频率会偏 f+dev），幅度耦合归 0/关。
         _dg.WriteSequence(new[]
         {
             ":SOUR1:APPL:SIN " + Inv(frequencyHz) + "," + Inv(ch1Vpp) + "," + Inv(ch1Off),
             ":SOUR2:APPL:SIN " + Inv(frequencyHz) + "," + Inv(ch2Vpp) + "," + Inv(ch2Off),
+            ":COUP:FREQ:DEV 0",
+            ":COUP:PHAS:DEV " + Inv(dev),
+            ":COUP:AMPL:DEV 0",
             ":COUP:FREQ ON",
             ":COUP:PHAS ON",
-            ":COUP:PHAS:DEV " + Inv(dev),
             ":COUP:AMPL OFF",
         });
     }

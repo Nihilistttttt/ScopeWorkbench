@@ -36,7 +36,20 @@ public static class HookGuard
     public static bool IsForbiddenScpi(string cmd)
     {
         if (string.IsNullOrWhiteSpace(cmd)) return false;
-        var trimmed = cmd.Trim();
+        // [12-19 审计修复] SCPI 允许 `;` 拼接多条命令、换行也能把第二条命令写到新行：
+        // 只看整串开头会被 `:CHAN1:SCAL 1;*RST` 或 `...\n*RST` 绕过——按子命令逐条判定。
+        if (cmd.IndexOfAny(new[] { '\r', '\n' }) >= 0) return true;
+        foreach (var part in cmd.Split(';'))
+        {
+            if (IsForbiddenSingle(part)) return true;
+        }
+        return false;
+    }
+
+    private static bool IsForbiddenSingle(string part)
+    {
+        var trimmed = part.Trim();
+        if (trimmed.Length == 0) return false;
         if (trimmed.StartsWith("*", StringComparison.Ordinal))
         {
             // 公共前缀命令（*RST / *RCL / *IDN? …）：只拦 *RST（恢复出厂）。

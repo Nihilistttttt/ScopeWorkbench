@@ -88,9 +88,6 @@ public partial class AutoCalibrationPage : UserControl
         // [12-19] 最小容差：一键把五个容差框回填为可达下限（勾选后仍可手动微调）。
         CalMinTolCheck.Checked += (_, _) => ApplyMinimalTolerances();
         CalMinTolCheck.Unchecked += (_, _) => { /* 取消勾选不自动恢复默认值，尊重当前框值 */ };
-        // [12-19] 最小容差：一键把五个容差框回填为可达下限（勾选后仍可手动微调）。
-        CalMinTolCheck.Checked += (_, _) => ApplyMinimalTolerances();
-        CalMinTolCheck.Unchecked += (_, _) => { /* 取消勾选不自动恢复默认值，尊重当前框值 */ };
         CalStopButton.Click += (_, _) => StopRequested?.Invoke();
         CalLinkCheck.Checked += (_, _) => OnLinkToggled(true);
         CalLinkCheck.Unchecked += (_, _) => OnLinkToggled(false);

@@ -45,7 +45,7 @@ WPF 桌面程序，通过 LAN（示波器，默认 `169.254.10.201:5555`）和 U
 | `Themes/Controls.xaml` | 所有样式/模板 | App.xaml 合并顺序 DesignTokens→Palette→Controls 不可调，否则启动即崩 |
 | `Services/ScopeClient.cs` | 示波器 TCP 客户端：`LockExclusive` 排他锁、`TryQuery` 不排队、Ping 心跳、失败计数判离线 | `LockExclusive` 用 Monitor，**using 块内绝不能 await** |
 | `Services/DgController.cs` | 信号源控制，电压钳位（Vpp≤4、高低电平±5、高−低≤4），InvariantCulture 格式化；**支持双通道**：`SetOutput(on, ch)` / `ReadAll(ch)` 走 `:SOUR{n}` / `:OUTP{n}`（默认 `ch=1` 兼容旧调用） | **LAN 模式 Query 前必须排空接收缓冲**（DG4102 应答残留坑，DEVLOG T3）；同一时间只允许一个客户端连 DG；**连续快查必须每条查询间 sleep ≈0.35s**，否则应答"滞后一条"（DEVLOG-12-15 T1） |
-| `Services/DgCommandBuilder.cs` | 纯函数命令组装器（灰化矩阵 + 下发序列 + 回读查询）；方法均带 `int ch = 1` 默认参数：`BuildApplyCommands(..., ch)` / `BuildFunctionCommand(..., ch)` / `QueryFunctionFor(ch)` / `QueryCommandFor(..., ch)`；`QueryFunction` 常量保留为 CH1 | 改命令必须同步跑 `tools/GenCommandSelfTest`（142 项）；新增 `:SOUR2` 前缀断言在 `RunReadbackCommands` 末尾 |
+| `Services/DgCommandBuilder.cs` | 纯函数命令组装器（灰化矩阵 + 下发序列 + 回读查询）；方法均带 `int ch = 1` 默认参数：`BuildApplyCommands(..., ch)` / `BuildFunctionCommand(..., ch)` / `QueryFunctionFor(ch)` / `QueryCommandFor(..., ch)`；`QueryFunction` 常量保留为 CH1 | 改命令必须同步跑 `tools/GenCommandSelfTest`（160 项）；新增 `:SOUR2` 前缀断言在 `RunReadbackCommands` 末尾；通道耦合命令/回读解析在 `RunCouplingCommands`（12-19 真机复核：差值先行开关在后、`COUPling:CHANnel:BASE` 不能缩写 `CHAN`、不含总开关 `:COUP ON/OFF`） |
 | `Controls/Cards/GeneratorCard.xaml(.cs)` | 信号发生器卡：卡头（标题+chip 两列无按钮），字段 Grid **11 列**（0 标签/1 字段/2 空隙，重复四组）三行逐列对齐：行 A 通道·波形·频率·相位；行 B Vpp·偏置·高·低；行 C 占空比·脉宽·对称度·上升沿；按钮行「应用 / 开启输出 … 读取 / 自动校准 / 完整功能…」 | **不新增行**（高度不变）；列定义 0..10 共 11 列，行 B/C 必须从列 0 起（曾插通道组导致多一列，见 d9bef5c）；`GenChannelCombo` 必须 `HorizontalAlignment="Left"`（否则在 126 宽字段列里居中偏右 23px）；`GenCalibButton` 点击只切到第二页（不直接开跑） |
 | `Controls/AutoCalibrationPage.xaml(.cs)` | 第二页自动校准视图（纯视图，不碰仪器）：参数卡（`CalChanBox`（标签 **DG 通道**）/`CalNominalBox`（**标称幅度（差分 Vpp）**）/`CalArmModeBox`+`CalArmRatioBox`（**电路适配/每臂系数**：本电路 ×0.5 / 通用 ×1.0 / 自定义）/`CalFreqsBox`/`CalMaxIterBox`/`CalPointsBox`/5 个容差框/2 个手动阈值框）、联动卡（`CalLinkCheck` + `CalLinkStatusText` + 规则说明）、逐频点结果表 `CalResultsList`（含「每臂目标」列）、校准表 `CalTableList`（含「每臂系数」列）+ 编辑栏（DG 通道/标称差分/每臂系数/频率/DG Vpp/偏置 + 保存修改 + 删除选中 + 刷新 + 导入/导出 CSV）；事件 `RunRequested/StopRequested/LinkChanged`；参数持久化到 `calibration-ui.json`（含 `PerArmRatio`） | 标称口径 = 差分输出峰峰值（= 单端输入幅度），每臂目标 = 标称 × 每臂系数（本电路 0.5）；`PerArmRatio` 属性由模式/系数框得出；参数框改动走 `PersistUiQuietly`（LostFocus）；`Return`/`ApplyUiSettings` 有 `_loading` 守卫 |
 | `Analysis/CalibrationAnalysis.cs` | 校准误差口径与评分：`CalibrationTolerances`、`CalibrationMetrics`、`CalibrationAnalyzer`（RMS 口径 Vpp / RobustVpp、不平衡、差模偏置 `|mean1−mean2|/2`、共模诊断、相位差、频率估计、加权评分与 Pass） | 纯函数，不抛异常；容差 `Normalize()` 夹合法范围 |
@@ -141,7 +141,7 @@ WPF 桌面程序，通过 LAN（示波器，默认 `169.254.10.201:5555`）和 U
 | `fa1b9f6` | **P2 收口**：`Write` 判空进锁 / 连接失败回滚 / `Dispose` 与 IO 串行化 / `_failCount` volatile |
 | `f778d96` | 新增 `tools/ScopeClientSelfTest` 硬件无关自检 + 主工程排除 `tools/**` |
 | `e618178` | **12-13/14 功能批次整体提交**：电源卡、方案组默认方案、DG 网线修复、触发双行制等（33 文件 +6676/-396） |
-| `971815c` | 信号发生器卡双通道：DgCommandBuilder/DgController 通道化（默认 `ch=1`）、`GenChState` 快照、CH2 SCPI 真机验证、自检 +6 条（共 142 项） |
+| `971815c` | 信号发生器卡双通道：DgCommandBuilder/DgController 通道化（默认 `ch=1`）、`GenChState` 快照、CH2 SCPI 真机验证、自检 +6 条（共 142 项；12-19 耦合复核后 160 项） |
 | `cae5ffc` | 通道切换从卡头按钮改为行 A 第一列下拉 `GenChannelCombo`（不新增行，高度不变） |
 | `d9bef5c` | 行 B/C 回到列 0 起逐列对齐（11 列，不多出一列）；`GenChannelCombo` 左对齐（左缘 873 齐平） |
 | （未提交，12-15 晚） | **自动校准**：`Analysis/CalibrationAnalysis|CalibrationPlanner|WaveCsvWriter`、`Services/CalibrationRunner|CalibrationStore`、`Controls/AutoCalibrationPage`、首页 `GenCalibButton`、顶栏页签与 `CalibScroll`、联动状态机、`tools/CalibrationCli`、`AuditFixSelfTest` +6 项（241 项）；详见 `docs/DEVLOG-2026-12-15.md` §5 |
@@ -161,7 +161,7 @@ dotnet build ScopeWorkbench.csproj -v q -nologo -p:OutputPath=objverify-build/bi
 # ScopeClient 自检（不需要真机、不起 WPF，10 项应全绿）
 dotnet run -c Release --project tools/ScopeClientSelfTest
 
-# 信号发生器命令组装自检（不需要真机，142 项应全绿；改 DgCommandBuilder/DgController 后必须跑）
+# 信号发生器命令组装自检（不需要真机，160 项应全绿；改 DgCommandBuilder/DgController 后必须跑）
 dotnet run -c Release --project tools/GenCommandSelfTest
 
 # 启动 + 截图验收（PowerShell Add-Type 截图会被安全拦截，用 Python）
@@ -187,7 +187,7 @@ python -c "from PIL import ImageGrab; ImageGrab.grab().save(r'C:/Users/hp/AppDat
 - **双通道待扩展口径**：完整功能页（`SignalGeneratorWindow`）与方案组里的 DG 段暂仍按 CH1 单通道口径，未接入双通道快照；如需扩展按 `GenChState` 模式补齐。CH2 改频率不会触发 ESP 复位脉冲跟随源（有意限制，见 §3 第 8 条）。
 - **MOFF 菜单收起效果**需用户在示波器屏幕上肉眼确认一次。
 - **六频点差分链路补偿**：`10 Hz` 读数不刷新问题仍待修（2026-12-11 起挂账）；手机端暂缓。
-- **测试**：`ScopeClient` 有硬件无关自检（`tools/ScopeClientSelfTest`，15 项）；信号源命令组装有离线自检（`tools/GenCommandSelfTest`，142 项）；审计修复离线自检 `tools/AuditFixSelfTest`（**351 项**（12-16；12-15 为 251 项），含自动校准分析/融合/规划/存储/每臂系数适配/v1→v2 迁移/CSV `arm_ratio`/UI 参数/`ScopeRanging`）；自动校准另有真机 CLI `tools/CalibrationCli` 与第二页静默 UIA 实测（见 `docs/DEVLOG-2026-12-15.md` §5）。
+- **测试**：`ScopeClient` 有硬件无关自检（`tools/ScopeClientSelfTest`，15 项）；信号源命令组装有离线自检（`tools/GenCommandSelfTest`，160 项）；审计修复离线自检 `tools/AuditFixSelfTest`（**385 项**（12-19；12-16 为 351 项；12-15 为 251 项），含自动校准分析/融合/规划/存储/每臂系数适配/v1→v2 迁移/CSV `arm_ratio`/UI 参数/`ScopeRanging`、HookGuard 分号/换行注入拦截）；自动校准另有真机 CLI `tools/CalibrationCli` 与第二页静默 UIA 实测（见 `docs/DEVLOG-2026-12-15.md` §5）。
 - **自动校准遗留（12-15 晚；12-16 已补单通道，见 §9）**：已实测 CH1 1 Vpp 标称（差分）×0.5 → 每臂 0.5 Vpp @ 1k（新版 1 轮达标）/10k 闭环、联动全部语义、校准表编辑/导入导出/删除（含每臂系数）、取消恢复、v1 旧表迁移（7 条 0.5 每臂 → 1.0 差分 ×0.5，1k 已用新版重测更新）；未实机跑 CH2 标称校准、其他标称幅度（如 0.5 Vpp 差分 → 每臂 0.25）GUI 实跑、通用 ×1.0/自定义系数实机、`GenChannelCombo` 切通道后的联动快照恢复、1280 最小窗口下 `CalibScroll` 横向滚动体验；`calibration.json` 现存 7 条 CH1 实机记录（Version 2，Nominal 1.0 / ArmRatio 0.5，频点 1/10/100/1k/10k/100k/1M），`calibration-ui.json` 已恢复用户测试前参数（Nominal 0.1 等，PerArmRatio 0.5）；新版应用已重新启动并自动连接在运行。
 
 ---
@@ -314,7 +314,7 @@ python -c "from PIL import ImageGrab; ImageGrab.grab().save(r'C:/Users/hp/AppDat
 |---|---|---|
 | **单次源「跟随源」** | `Controls\Cards\TriggerCard.xaml`（`TrigSingleFollowCheck`）、`MainWindow.xaml.cs`（转发属性、`SyncSingleTrigFollow`、`GenVppBox.TextChanged`/`TrigSingleFollowCheck.Checked`/`Single_Click`/`ResetCapture_Click`/`ApplyPresetCoreAsync`） | 勾选后单次触发电平 = `GenVppBox / 4`（UO 高电平≈Vpp/2，取高电平一半落在 CH4 下降沿中段；1 Vpp→0.25 V 与旧默认一致）；`/set GenVppBox` 静默设值不触发 TextChanged，靠三处入口 Sync 兜底；**用户手动键入实时跟随未实测** |
 | **方案组单次源字段** | `Services\PresetStore.cs`（`TrigSingleSource="CH4"`/`TrigSingleEdge="NEG"`/`TrigSingleLevel=0.25`/`TrigSingleFollow=false`）；`MainWindow.xaml.cs` `CaptureCurrentAsPreset`/`ApplyPresetCoreAsync` | 旧 `presets.json` 无字段读默认；应用时 `ApplyTriggerCoreAsync` 后回填，不跟随时才写电平；应用 DG 后 `ApplyFollowAsync(); SyncSingleTrigFollow();`。`PresetEditorWindow` 未收录这 4 项（待办）；往返未验 |
-| **后门 `/scpi`** | `MainWindow.TestHook.cs` `DispatchTestHookAsync`；客户端 `scratch\bd.py` | `POST /scpi {"cmd":"…","query":bool}` → `RequireScope()` → `scope.Query(cmd,4000)`/`scope.Write(cmd)`；日志 `[后门 SCPI] cmd → resp`；返回 `{ok,cmd,resp}`。**查询与后台 1.5 s 轮询并发会串包/回空/`Unable to read data…`**，只宜写命令或少量回读确认；测量读数从 BMP 截屏目读 |
+| **后门 `/scpi`** | `MainWindow.TestHook.cs` `DispatchTestHookAsync`；客户端 `scratch\bd.py` | `POST /scpi {"cmd":"…","query":bool}` → `RequireScope()` → `scope.Query(cmd,4000)`/`scope.Write(cmd)`；日志 `[后门 SCPI] cmd → resp`；返回 `{ok,cmd,resp}`。**信号源专用** `POST /dgscpi {"cmd":"…"}` → `_dg.Query/Write`（同样过 HookGuard 黑名单与保存 busy 闸门，日志 `[后门 DG SCPI]`）；12-19 用它真机复核通道耦合命令。**查询与后台 1.5 s 轮询并发会串包/回空/`Unable to read data…`**，只宜写命令或少量回读确认；测量读数从 BMP 截屏目读 |
 | **测量门限 99/1** | 仅仪器会话态（无代码改动） | 手册 2-106~107 `:MEASure:SETup:MAX/MID/MIN`；默认 90/50/10 → 写 MAX 99 / MIN 1 → 回读 99/1（MID 50、MODE NORM）。仪器重启/`:MEASure:THReshold:DEFault` 即失。**软件内可调门限 + `NORMal/PRECision` 模式入口是待办（用户明确本次不做）** |
 | **复位捕获实测** | `sweep\20261218_094440_…`（1 Hz）、`20261218_094633_…`（1 kHz） | 门限 99/1、初相门开、自动保存开、CH1–4 0.17 V/div、HRES 25M、D=0：1 Hz×1.000000 Vpp（0.5 s/div、`P 10 1` actual 100112 µs）第 1 次通过 φ=−20.7°（480 点/2.4 周期/492.4 mV，释放 2595.112 ms）；1 kHz×1.007799 Vpp（0.5 ms/div、`P 1000 1` actual 1005 µs、跟随源电平 0.25195 V）第 1 次通过 φ=−81.3°（298 点/1.5 周期/497.6 mV，释放 3.506 ms）；1 kHz 截屏：最大值1 556.38 mV、平均值1 178.73 mV、有效值4 424.12 mV、平均值4 368.78 mV、下降时间4 251.23 µs、上升时间4 221.34 µs、峰峰值1 `*****`、顶端值1 863.60 mV、Cnt 1 |
 | **疑点（未结）** | 1 kHz CSV / 截屏 | ① RTIMe4 221.34 µs vs 12-17（10/90%）788.9 µs：1% 下限 5 mV，残压平台≈7 mV 已高于下限，疑从平台早期起算，待 CSV 复算 1%–99% 跨越时刻；② CSV 保持段 ch3 恒 0.9407144 V 与截屏连续正弦矛盾；③ `t=0` CH4=0.257 V 与 NEG 0.25 V 触发点相符 |

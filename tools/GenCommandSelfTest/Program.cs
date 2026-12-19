@@ -33,6 +33,7 @@ internal static class Program
         RunClamping();
         RunInvalids();
         RunReadbackCommands();
+        RunCouplingCommands();
 
         Console.WriteLine();
         Console.WriteLine(new string('-', 60));
@@ -335,6 +336,40 @@ internal static class Program
         {
             Fail($"{what} 抛了非 ArgumentException: {ex.GetType().Name}");
         }
+    }
+
+    // ---------------- 通道耦合（12-19 真机复核） ----------------
+
+    private static void RunCouplingCommands()
+    {
+        Console.WriteLine("=== 通道耦合命令（真机复核：差值先行、开关在后；总开关不混入） ===");
+        var cfg = DgCommandBuilder.BuildCouplingCommands(true, 100, true, 180.6, false, 0);
+        Check("耦合序列 6 条", "6", cfg.Count.ToString());
+        Check("耦合 1/6 频率差", ":COUP:FREQ:DEV 100", cfg[0]);
+        Check("耦合 2/6 相位差(de-DE 小数点)", ":COUP:PHAS:DEV 180.6", cfg[1]);
+        Check("耦合 3/6 幅度差", ":COUP:AMPL:DEV 0", cfg[2]);
+        Check("耦合 4/6 频率开", ":COUP:FREQ ON", cfg[3]);
+        Check("耦合 5/6 相位开", ":COUP:PHAS ON", cfg[4]);
+        Check("耦合 6/6 幅度关", ":COUP:AMPL OFF", cfg[5]);
+        Check("耦合不混入总开关", "false", cfg.Any(x => x == ":COUP ON" || x == ":COUP OFF").ToString().ToLowerInvariant());
+        var cl = DgCommandBuilder.NormalizeCoupling(true, -5, true, 400, true, 99);
+        Check("频差负值钳位 0", "0", DgCommandBuilder.Inv(cl.FreqDev));
+        Check("相差钳位 360", "360", DgCommandBuilder.Inv(cl.PhasDev));
+        Check("幅差钳位 20", "20", DgCommandBuilder.Inv(cl.AmplDev));
+        var nan = DgCommandBuilder.NormalizeCoupling(true, double.NaN, false, double.NaN, false, double.NaN);
+        Check("NaN 差值按 0", "0|0|0", $"{DgCommandBuilder.Inv(nan.FreqDev)}|{DgCommandBuilder.Inv(nan.PhasDev)}|{DgCommandBuilder.Inv(nan.AmplDev)}");
+        Check("解析 :COUP? 全开", "True|True|True", ParseCoupling("FREQ:ON,PHASE:ON,AMPL:ON"));
+        Check("解析 :COUP? 混合", "True|True|False", ParseCoupling("FREQ:ON,PHASE:ON,AMPL:OFF"));
+        Check("解析带引号", "False|False|True", ParseCoupling("\"FREQ:OFF,PHASE:OFF,AMPL:ON\""));
+        Check("解析非法串返回 false", "False", DgCommandBuilder.TryParseCouplingSummary("bogus", out _, out _, out _).ToString());
+        Check("基准通道命令用 CHANnel（CHAN 固件 -113）", ":COUPling:CHANnel:BASE CH2", DgCommandBuilder.BuildCouplingBaseCommand(2));
+        Check("基准通道 CH1", ":COUPling:CHANnel:BASE CH1", DgCommandBuilder.BuildCouplingBaseCommand(1));
+    }
+
+    private static string ParseCoupling(string raw)
+    {
+        bool ok = DgCommandBuilder.TryParseCouplingSummary(raw, out bool f, out bool p, out bool a);
+        return ok ? $"{f}|{p}|{a}" : "ERR";
     }
 
     private static void ExpectNoThrow(string what, Action body)

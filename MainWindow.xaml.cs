@@ -190,20 +190,34 @@ public partial class MainWindow : Window
     {
         Loaded += (_, _) =>
         {
-            _trayIcon = new Controls.TrayIcon();
-            bool ok = _trayIcon.Install(this,
-                showMainWindow: null,
-                quitApplication: () =>
-                {
-                    App.TrayQuitRequested = true;
-                    Application.Current.Shutdown();
-                });
+            bool ok = EnsureTrayIcon();
             Hide();
             if (ok)
-                _trayIcon.ShowBalloon("ScopeWorkbench 已最小化到托盘", "双击托盘图标或调用后门 /show 恢复完整界面。");
+                _trayIcon!.ShowBalloon("ScopeWorkbench 已最小化到托盘", "双击托盘图标或调用后门 /show 恢复完整界面。");
             else
                 Log("托盘图标安装失败（降级）：可用后门 /show 调出主窗口");
         };
+    }
+
+    /// <summary>[12-19 审计修复] 幂等安装托盘图标：正常模式启动后经 /uimode tray 切到托盘也需要它（否则窗口隐藏后无图标可恢复）。</summary>
+    public bool EnsureTrayIcon()
+    {
+        if (_trayIcon != null) return true;
+        var icon = new Controls.TrayIcon();
+        bool ok = icon.Install(this,
+            showMainWindow: null,
+            quitApplication: () =>
+            {
+                App.TrayQuitRequested = true;
+                Application.Current.Shutdown();
+            });
+        if (ok)
+        {
+            _trayIcon = icon;
+            return true;
+        }
+        icon.Dispose();
+        return false;
     }
 
     private System.Windows.Controls.TextBlock GenStatusText => GeneratorCard.GenStatusText;
@@ -244,8 +258,10 @@ public partial class MainWindow : Window
     private System.Windows.Controls.ComboBox AcqDispBox => AcqCard.AcqDispBox;
     private System.Windows.Controls.ComboBox MemoryDepthBox => AcqCard.MemoryDepthBox;
     private System.Windows.Controls.TextBox AcqAvgBox => AcqCard.AcqAvgBox;
-    // [12-19] AcqFieldsPanel（旧版 WrapPanel + 窄视口 MaxWidth=262 折行机制）已随采样卡
-    // 固定 2×3 网格重构移除——高度对齐时基卡，窄视口不再需要折行联动。
+    // [12-19] 采样卡「抗混叠 / 微调」开关（随「应用采样」下发，读取时回填）。
+    private System.Windows.Controls.CheckBox AcqAaliasCheck => AcqCard.AcqAaliasCheck;
+    private System.Windows.Controls.CheckBox AcqVernierCheck => AcqCard.AcqVernierCheck;
+    private System.Windows.Controls.WrapPanel AcqFieldsPanel => AcqCard.AcqFieldsPanel;
 
     private System.Windows.Controls.TextBlock TriggerStatusText => TrigCard.TriggerStatusText;
     private System.Windows.Controls.ComboBox TrigSourceBox => TrigCard.TrigSourceBox;
@@ -441,6 +457,13 @@ public partial class MainWindow : Window
         GeneratorCard.GenChannelCombo.SelectionChanged += GenChannelCombo_SelectionChanged;
         GeneratorCard.GenLiveSyncCheck.Checked += GenLiveSync_Toggled;
         GeneratorCard.GenLiveSyncCheck.Unchecked += GenLiveSync_Toggled;
+        // [12-19] 耦合开关勾选/取消 → 对应差值框启用/置灰（与占空比/脉宽同口径的灰化）。
+        GeneratorCard.GenCoupleFreqCheck.Checked += (_, _) => UpdateGenFieldEnable();
+        GeneratorCard.GenCoupleFreqCheck.Unchecked += (_, _) => UpdateGenFieldEnable();
+        GeneratorCard.GenCouplePhaseCheck.Checked += (_, _) => UpdateGenFieldEnable();
+        GeneratorCard.GenCouplePhaseCheck.Unchecked += (_, _) => UpdateGenFieldEnable();
+        GeneratorCard.GenCoupleAmplCheck.Checked += (_, _) => UpdateGenFieldEnable();
+        GeneratorCard.GenCoupleAmplCheck.Unchecked += (_, _) => UpdateGenFieldEnable();
 
         // 自动校准（第二页）：页面事件与校准表；联动提交钩子挂在 Vpp/偏置/频率框（LostFocus / Enter / 切单位）
         _calTable = CalibrationStore.Load(_calTablePath);
@@ -737,6 +760,9 @@ public partial class MainWindow : Window
 
     private void MainWindow_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
+        // [12-19 审计修复] 托盘模式点 X 只是隐藏：WPF 的 Closing 是广播给所有处理器，e.Cancel=true
+        // 不会阻止后面的 MainWindow_Closing 继续跑——不提前返回会把连接/令牌/定时器全清掉（隐藏即断连）。
+        if (e.Cancel) return;
         // P1-7：先取消应用级令牌并停掉轮询/监视，再释放远程服务、关闭两路输出与设备连接。
         try { _appLifetimeCts.Cancel(); } catch { }
         _statusTimer?.Stop();
@@ -767,6 +793,9 @@ public partial class MainWindow : Window
 
         // P1-7：解除静态存储告警订阅（Lambda 捕获 this，不解除会持有已关闭窗口）。
         JsonFileStore.Notice = null;
+        // [12-19 审计修复] 退出时移除托盘图标（否则进程结束后图标残留到鼠标划过）。
+        try { _trayIcon?.Dispose(); } catch { }
+        _trayIcon = null;
         _dg?.Dispose();
         _spd?.Dispose(); // 电源 VXI-11 连接也要 destroy_link 收尾（设备单线程，残留 link 会卡死服务）
         _scope?.Dispose();
@@ -775,13 +804,15 @@ public partial class MainWindow : Window
 
     private void Log(string message)
     {
-        var line = $"[{DateTime.Now:HH:mm:ss}] {message}";
-        TestLogAppend(line);   // 测试后门 /logs 的环形缓冲（线程安全）
+        // [12-19 审计修复] 先切 UI 线程再写环形缓冲：原来后台线程先 TestLogAppend 一次，
+        // BeginInvoke 回 UI 线程又调用 Log 再 Append 一次 → /logs 每条后台日志都是双份。
         if (!Dispatcher.CheckAccess())
         {
             Dispatcher.BeginInvoke(() => Log(message));
             return;
         }
+        var line = $"[{DateTime.Now:HH:mm:ss}] {message}";
+        TestLogAppend(line);   // 测试后门 /logs 的环形缓冲（线程安全）
         LogBox.AppendText(line + Environment.NewLine);
         LogBox.ScrollToEnd();
     }
@@ -860,6 +891,9 @@ public partial class MainWindow : Window
     }
 
     private static void SetBase(NumberUnitBox box, double value) => box.SetBaseValue(value);
+    /// <summary>[12-19 用户要求] 发生器卡回填显示走紧凑舍入：在输入框标准宽度内尽量保留小数位（不撑宽卡片、不挤乱布局），
+    /// Text/Value 真值保持完整精度，不影响应用/保存实际下发值。</summary>
+    private static void SetGenDisplay(NumberUnitBox box, double value) => box.SetBaseValueCompact(value);
 
     private static bool TryNum(string? raw, out double value)
     {
@@ -2233,9 +2267,19 @@ public partial class MainWindow : Window
         if (genIndex < 0) genIndex = _genChActive;
         int ch = genIndex + 1;
         var dg = RequireDg();
-        var s = await Task.Run(() => dg.ReadAll(ch));
+        // [12-19 复核] 回读波形同时回读设备级通道耦合状态（读取/连接/输出切换/实机同步都会走到这里），
+        // 让卡片三开关+三差值与实机一致，不再是「界面勾选只是摆设」；耦合查询失败不影响波形回读。
+        DgCouplingState? coupling = null;
+        var s = await Task.Run(() =>
+        {
+            var r = dg.ReadAll(ch);
+            try { coupling = dg.ReadCoupling(); }
+            catch { /* 耦合回读失败忽略 */ }
+            return r;
+        });
         await OnUiAsync(() =>
         {
+            if (coupling is { } csBack) ApplyGenCouplingToUi(csBack);
             // 手动读取只回读基础六项（不带 :FUNC?）：基线里保留已有波形令牌，没有则留空（未知，轮询会补学）
             var reading = new DgReading(s.freq, s.vpp, s.offset, s.phase, s.output, s.high, s.low, _dgLastHw[genIndex]?.Func ?? "");
             _dgLastHw[genIndex] = reading;
@@ -2254,12 +2298,12 @@ public partial class MainWindow : Window
             _dgLinking = true;
             try
             {
-                SetBase(GenFreqBox, s.freq);
-                SetBase(GenVppBox, s.vpp);
-                SetBase(GenOffsetBox, s.offset);
-                SetBase(GenPhaseBox, s.phase);
-                SetBase(GenHighBox, s.high);
-                SetBase(GenLowBox, s.low);
+                SetGenDisplay(GenFreqBox, s.freq);
+                SetGenDisplay(GenVppBox, s.vpp);
+                SetGenDisplay(GenOffsetBox, s.offset);
+                SetGenDisplay(GenPhaseBox, s.phase);
+                SetGenDisplay(GenHighBox, s.high);
+                SetGenDisplay(GenLowBox, s.low);
             }
             finally { _dgLinking = false; }
             ApplyDgOutputState(s.output);
@@ -2462,12 +2506,12 @@ public partial class MainWindow : Window
             _dgLinking = true;
             try
             {
-                SetBase(GenFreqBox, cur.Freq);
-                SetBase(GenVppBox, cur.Vpp);
-                SetBase(GenOffsetBox, cur.Offset);
-                SetBase(GenPhaseBox, cur.Phase);
-                SetBase(GenHighBox, cur.High);
-                SetBase(GenLowBox, cur.Low);
+                SetGenDisplay(GenFreqBox, cur.Freq);
+                SetGenDisplay(GenVppBox, cur.Vpp);
+                SetGenDisplay(GenOffsetBox, cur.Offset);
+                SetGenDisplay(GenPhaseBox, cur.Phase);
+                SetGenDisplay(GenHighBox, cur.High);
+                SetGenDisplay(GenLowBox, cur.Low);
             }
             finally { _dgLinking = false; }
             ApplyDgOutputState(cur.Output);
@@ -3404,7 +3448,10 @@ public partial class MainWindow : Window
         // 阈值用实测值推导而不是写死（时基卡宽度也会随单位下拉收紧变）。
         // ⚠ MaxWidth 不能设 NaN（ArgumentException，会在 Loaded 期间的同步布局里打断 Loaded），
         // "不设上限"的正确写法是 PositiveInfinity（MaxWidth 的默认值）。
-        // [12-19] 采样卡已改固定 2×3 网格（高度对齐时基卡），旧的窄视口 MaxWidth=262 折行机制移除。
+        // [12-19] 采样卡恢复基线 WrapPanel 两行结构（与提交 3cb1864 一致），折行联动一并恢复。
+        double packFloor = widestCard + Footprint(TimebaseCard);
+        double acqFieldsMax = viewport < packFloor ? 262 : double.PositiveInfinity;
+        if (!AcqFieldsPanel.MaxWidth.Equals(acqFieldsMax)) AcqFieldsPanel.MaxWidth = acqFieldsMax;
     }
 
     /// <summary>卡片外框宽（含 2U 间距）；卡片尚未布局完时返回 0。</summary>
@@ -3494,11 +3541,10 @@ public partial class MainWindow : Window
         double threshold1 = widestCard + widthState1;   // 616 + 720 = 1336
         double threshold2 = widestCard + widthState2;   // 616 + 424 + 发生器宽
 
-        // 迟滞口径：升档只多留 8 DIP（保证四档常测宽度都落在预期形态，不因迟滞被推到下一档），
-        // 降档要退 24 DIP 才动。为什么上下不对称：形态变化会让页面变高/变矮 → 竖向滚动条出现/消失
-        // → 视口宽一次跳 17 DIP，比 8 DIP 的升档余量还大，若上下都用 8 DIP 就会在临界处来回抖；
-        // 用 8/24 的"宽 32 DIP 死区"覆盖掉滚动条那 17 DIP，单次布局变化跳不过死区，收敛后不再翻转。
-        const double UpSlack = 8;
+        // 迟滞口径：升档多留 4 DIP、降档要退 24 DIP（死区 28 DIP > 滚动条 17 DIP）。
+        // [12-19] 升档余量从 8 收到 4：采样/发生器卡右缘对齐测量卡后列组正好 864（左列 616 + 864 = 1480，
+        // 全屏 1920@125% 视口 ≈1487 只剩 7 DIP），旧的 +8 会把形态 1 挡在门外（1488 > 1487）。
+        const double UpSlack = 4;
         const double DownSlack = 24;
         int target = viewport >= threshold2 + (_genBandState >= 2 ? -DownSlack : UpSlack) ? 2
                    : viewport >= threshold1 + (_genBandState >= 1 ? -DownSlack : UpSlack) ? 1
@@ -3859,12 +3905,14 @@ public partial class MainWindow : Window
     private async Task NudgeTimebaseCoreAsync(int direction)
     {
         var scope = RequireScope();
+        // [12-19] 微调开关（AcqVernierCheck）勾着时，微调步进结束不要把仪器的 :TIM:VERN 关掉。
+        bool keepVernier = AcqVernierCheck.IsChecked == true;
         await Task.Run(() =>
         {
             scope.Write(":TIM:VERN ON");
             // Verified: INCRease reduces the timebase on this firmware.
             scope.Write(direction > 0 ? ":SYST:KEY:DECRease HSCale,1" : ":SYST:KEY:INCRease HSCale,1");
-            scope.Write(":TIM:VERN OFF");
+            if (!keepVernier) scope.Write(":TIM:VERN OFF");
         });
         var readback = await Task.Run(() => scope.Query(":TIM:SCAL?"));
         await OnUiAsync(() =>
@@ -3881,9 +3929,19 @@ public partial class MainWindow : Window
         await RunUiAsync(async () =>
         {
             await ApplyAcquisitionCoreAsync(ComboText(AcqModeBox), ComboText(MemoryDepthBox), ClampAvg(avg),
-                ComboText(AcqDispBox));
+                ComboText(AcqDispBox), AcqAaliasCheck.IsChecked == true, AcqVernierCheck.IsChecked == true);
             await ReadAcquisitionCoreAsync();
         }, "采样设置已下发");
+    }
+
+    // [12-19] 开关量回读（:ACQ:AAL? / :TIM:VERN? 返回 1|0，其它命令可能回 ON|OFF）。
+    private static bool? ParseOnOffReadback(string raw)
+    {
+        var s = (raw ?? string.Empty).Trim();
+        if (s.Length == 0) return null;
+        if (s == "1" || s.StartsWith("ON", StringComparison.OrdinalIgnoreCase)) return true;
+        if (s == "0" || s.StartsWith("OFF", StringComparison.OrdinalIgnoreCase)) return false;
+        return null;
     }
 
     // 平均次数只取 2 的幂（:ACQuire:AVERages 范围 3~1048576，手册 2-4），越界时就近取合法值。
@@ -3905,14 +3963,20 @@ public partial class MainWindow : Window
             scope.Query(":ACQuire:SRATe?", 5000),
             scope.Query(":ACQuire:MDEPth?", 5000),
             scope.Query(":ACQuire:AVERages?", 5000),
-            scope.Query(":TIM:MODE?", 5000)
+            scope.Query(":TIM:MODE?", 5000),
+            scope.Query(":ACQuire:AALias?", 5000),
+            scope.Query(":TIMebase:VERNier?", 5000)
         });
         // 采样卡原本有一条常驻的「采样率 / 实际深度 / 平均次数」提示行，用户删掉了（省高度），
         // 读数改为只进运行日志；平均次数仍回填到输入框。
-        Log($"采样读取：采样率 {SiNum(r[0], "Sa/s")} · 实际深度 {SiNum(r[1], "pts")} · 平均 {FmtNum(r[2])} · 显示方式 {TimebaseModeDisplay(r[3])}");
+        Log($"采样读取：采样率 {SiNum(r[0], "Sa/s")} · 实际深度 {SiNum(r[1], "pts")} · 平均 {FmtNum(r[2])} · 显示方式 {TimebaseModeDisplay(r[3])}" +
+            $" · 抗混叠 {(ParseOnOffReadback(r[4]) == true ? "开" : "关")} · 微调 {(ParseOnOffReadback(r[5]) == true ? "开" : "关")}");
         if (TryNum(r[2], out var avg)) AcqAvgBox.Text = ((int)Math.Round(avg)).ToString();
         // 显示方式回填（MAIN/XY/ROLL → YT/XY/滚动）
         SetComboText(AcqDispBox, TimebaseModeDisplay(r[3]));
+        // 抗混叠 / 微调开关回填
+        if (ParseOnOffReadback(r[4]) is bool aal) AcqAaliasCheck.IsChecked = aal;
+        if (ParseOnOffReadback(r[5]) is bool vern) AcqVernierCheck.IsChecked = vern;
     }
 
     // 把 2E+09 这种读数换成 2 GSa/s 这类工程写法。
@@ -3926,7 +3990,8 @@ public partial class MainWindow : Window
         return FmtNum(raw) + " " + unit;
     }
 
-    private async Task ApplyAcquisitionCoreAsync(string mode, string depth, int averages = 0, string? dispMode = null)
+    private async Task ApplyAcquisitionCoreAsync(string mode, string depth, int averages = 0, string? dispMode = null,
+        bool? aalias = null, bool? vernier = null)
     {
         var scope = RequireScope();
         var before = await Task.Run(() => scope.Query(":TRIG:STAT?"));
@@ -3953,14 +4018,36 @@ public partial class MainWindow : Window
             await Task.Delay(100);
             tmReadback = await Task.Run(() => scope.Query(":TIM:MODE?"));
         }
+        // [12-19] 抗混叠（:ACQuire:AALias）/ 微调（水平时基 :TIMebase:VERNier）：null = 旧调用方不涉及，保持仪器现状。
+        string? aalReadback = null;
+        string? vernReadback = null;
+        if (aalias.HasValue)
+        {
+            await Task.Run(() => scope.Write(":ACQuire:AALias " + (aalias.Value ? "ON" : "OFF")));
+            await Task.Delay(80);
+            aalReadback = await Task.Run(() => scope.Query(":ACQuire:AALias?"));
+        }
+        if (vernier.HasValue)
+        {
+            await Task.Run(() => scope.Write(":TIMebase:VERNier " + (vernier.Value ? "ON" : "OFF")));
+            await Task.Delay(80);
+            vernReadback = await Task.Run(() => scope.Query(":TIMebase:VERNier?"));
+        }
         var type = await Task.Run(() => scope.Query(":ACQ:TYPE?"));
         var md = await Task.Run(() => scope.Query(":ACQ:MDEP?"));
         if (before.Equals("STOP", StringComparison.OrdinalIgnoreCase))
             await Task.Run(() => scope.Write(":STOP"));
-        await OnUiAsync(() => AcqStatusText.Text = $"{type} / {md}");
+        await OnUiAsync(() =>
+        {
+            AcqStatusText.Text = $"{type} / {md}";
+            if (aalReadback != null && ParseOnOffReadback(aalReadback) is bool aal) AcqAaliasCheck.IsChecked = aal;
+            if (vernReadback != null && ParseOnOffReadback(vernReadback) is bool vern) AcqVernierCheck.IsChecked = vern;
+        });
+        var extra = (aalReadback == null ? "" : $" · 抗混叠 {(ParseOnOffReadback(aalReadback) == true ? "开" : "关")}") +
+                    (vernReadback == null ? "" : $" · 微调 {(ParseOnOffReadback(vernReadback) == true ? "开" : "关")}");
         Log(tmReadback == null
-            ? $"采样设置: {type}, 深度 {md}"
-            : $"采样设置: {type}, 深度 {md}, 显示方式 {TimebaseModeDisplay(tmReadback)}（回读 {tmReadback.Trim()}）");
+            ? $"采样设置: {type}, 深度 {md}{extra}"
+            : $"采样设置: {type}, 深度 {md}, 显示方式 {TimebaseModeDisplay(tmReadback)}（回读 {tmReadback.Trim()}）{extra}");
     }
 
     // ---------------- Trigger / single ----------------
@@ -4456,7 +4543,8 @@ public partial class MainWindow : Window
 
     // 联动只改数值、保留目标框当前单位，避免两边单位来回跳导致读数和下发对不上。
     private static void LinkSet(NumberUnitBox box, double baseValue)
-        => box.SetBaseValue(baseValue, silent: true, preferredUnit: box.Unit);
+        // [12-19 用户要求] 高/低电平联动回填同走紧凑显示舍入（不撑宽输入框），真值不变。
+        => box.SetBaseValueCompact(baseValue, silent: true, preferredUnit: box.Unit);
 
     /// <summary>
     /// ESP 回复压成单行并截断（用户 12-13 条：点「自动捕获复位」后布局塌单列）。
@@ -4686,7 +4774,56 @@ public partial class MainWindow : Window
         SetGenField(GenPulseWidthBox, DgCommandBuilder.IsUsed(shape, GenField.PulseWidth), "仅在脉冲下有效");
         SetGenField(GenSymmetryBox, DgCommandBuilder.IsUsed(shape, GenField.Symmetry), "仅在锯齿下有效");
         SetGenField(GenLeadBox, DgCommandBuilder.IsUsed(shape, GenField.Lead), "仅在脉冲下有效");
+        // [12-19] 耦合差值框：只有对应耦合开关勾上才可编辑（未勾选时与占空比/脉宽一样置灰）。
+        SetGenField(GenCoupleFreqDevBox, GenCoupleFreqCheck.IsChecked == true, "勾选「频率耦合」后生效");
+        SetGenField(GenCouplePhaseDevBox, GenCouplePhaseCheck.IsChecked == true, "勾选「相位耦合」后生效");
+        SetGenField(GenCoupleAmplDevBox, GenCoupleAmplCheck.IsChecked == true, "勾选「幅度耦合」后生效");
     }
+
+    // ---------------- 通道耦合（[12-19 复核] 真机命令已验证：差值先行、开关在后；随应用原子下发并回读校验） ----------------
+
+    /// <summary>读卡片三耦合开关与差值框，得到按手册范围钳位后的目标耦合状态。</summary>
+    private DgCouplingState ReadGenCouplingUi()
+    {
+        bool f = GenCoupleFreqCheck.IsChecked == true;
+        bool p = GenCouplePhaseCheck.IsChecked == true;
+        bool a = GenCoupleAmplCheck.IsChecked == true;
+        double fd = GenCoupleFreqDevBox.BaseValue();
+        double pd = GenCouplePhaseDevBox.BaseValue();
+        double ad = GenCoupleAmplDevBox.BaseValue();
+        return DgCommandBuilder.NormalizeCoupling(f, fd, p, pd, a, ad);
+    }
+
+    /// <summary>把设备回读的耦合状态写回卡片（静默；耦合是设备级状态，与当前编辑通道无关）。</summary>
+    private void ApplyGenCouplingToUi(DgCouplingState s)
+    {
+        bool prev = _dgLinking;
+        _dgLinking = true;
+        try
+        {
+            GenCoupleFreqCheck.IsChecked = s.FreqOn;
+            GenCouplePhaseCheck.IsChecked = s.PhasOn;
+            GenCoupleAmplCheck.IsChecked = s.AmplOn;
+            GenCoupleFreqDevBox.SetBaseValueCompact(s.FreqDev, silent: true, preferredUnit: GenCoupleFreqDevBox.Unit);
+            GenCouplePhaseDevBox.SetBaseValueCompact(s.PhasDev, silent: true, preferredUnit: GenCouplePhaseDevBox.Unit);
+            GenCoupleAmplDevBox.SetBaseValueCompact(s.AmplDev, silent: true, preferredUnit: GenCoupleAmplDevBox.Unit);
+        }
+        finally { _dgLinking = prev; }
+        UpdateGenFieldEnable();
+    }
+
+    private static bool NearCoupleValue(double actual, double target)
+        => Math.Abs(actual - target) <= Math.Max(1e-5, Math.Abs(target) * 1e-5);
+
+    private static bool SameCoupling(DgCouplingState a, DgCouplingState b)
+        => a.FreqOn == b.FreqOn && a.PhasOn == b.PhasOn && a.AmplOn == b.AmplOn
+           && NearCoupleValue(a.FreqDev, b.FreqDev)
+           && NearCoupleValue(a.PhasDev, b.PhasDev)
+           && NearCoupleValue(a.AmplDev, b.AmplDev);
+
+    private static string DescribeCoupling(DgCouplingState s)
+        => string.Create(CultureInfo.InvariantCulture,
+            $"频率={(s.FreqOn ? "ON" : "OFF")}(差 {s.FreqDev:G6} Hz) 幅度={(s.AmplOn ? "ON" : "OFF")}(差 {s.AmplDev:G6} Vpp) 相位={(s.PhasOn ? "ON" : "OFF")}(差 {s.PhasDev:G6}°)");
 
     /// <summary>置灰/启用单个字段，并在灰掉时挂上原因提示。</summary>
     /// <param name="box">目标控件。</param>
@@ -4788,14 +4925,20 @@ public partial class MainWindow : Window
         IReadOnlyList<string> cmds;
         double appliedFreq;
         double appliedVpp, appliedOffset;
+        DgCouplingState coupling;
         try
         {
             var (freq, phase, vpp, offset, high, low, duty, width, sym, lead) = CollectGenInputs(shape);
             appliedFreq = freq;
             appliedVpp = vpp;
             appliedOffset = offset;
+            // [12-19 复核] 耦合与波形参数并入同一 WriteSequence 事务：差值先就位、开关随后，写完统一回读校验。
+            coupling = ReadGenCouplingUi();
             cmds = DgCommandBuilder.BuildApplyCommands(
-                shape, freq, phase, vpp, offset, high, low, duty, width, sym, lead, ch);
+                    shape, freq, phase, vpp, offset, high, low, duty, width, sym, lead, ch)
+                .Concat(DgCommandBuilder.BuildCouplingCommands(
+                    coupling.FreqOn, coupling.FreqDev, coupling.PhasOn, coupling.PhasDev, coupling.AmplOn, coupling.AmplDev))
+                .ToList();
         }
         catch (Exception ex)
         {
@@ -4872,6 +5015,20 @@ public partial class MainWindow : Window
             st.LastAppliedVpp = appliedVpp;
             st.LastAppliedOffset = appliedOffset;
             await ReadDgWaveCoreAsync(genIndex);
+            // [12-19 复核] 耦合回读校验：开关/差值以实机为准写回卡片；不一致只记日志（可能被固件钳位或面板改动）。
+            try
+            {
+                var back = await Task.Run(() => dg.ReadCoupling());
+                ApplyGenCouplingToUi(back);
+                if (SameCoupling(back, coupling))
+                    Log("通道耦合已下发并回读一致：" + DescribeCoupling(back));
+                else
+                    Log($"通道耦合回读不一致（目标 {DescribeCoupling(coupling)} / 实机 {DescribeCoupling(back)}）");
+            }
+            catch (Exception exCouple)
+            {
+                Log("通道耦合回读失败: " + exCouple.Message);
+            }
             Log($"信号源 CH{ch} 已应用（{shape}）：{string.Join(" | ", cmds)}");
             await ApplyFollowAsync();
             return true;
@@ -4949,30 +5106,9 @@ public partial class MainWindow : Window
 
     private async void ApplyGenerator_Click(object sender, RoutedEventArgs e)
     {
-        // [12-19] 通道耦合随「应用」统一下发：波形参数下发成功后才发，避免失败时耦合状态残留。
-        // 三个开关（频率/幅度/相位耦合）+ 三个差值（耦合频率差/相位差/幅度差）一次下发。
-        if (await ApplyGeneratorCoreAsync())
-        {
-            try
-            {
-                var dg = _dg;
-                if (dg?.IsOpen == true)
-                {
-                    bool f = GenCoupleFreqCheck.IsChecked == true;
-                    bool a = GenCoupleAmplCheck.IsChecked == true;
-                    bool p = GenCouplePhaseCheck.IsChecked == true;
-                    double fd = GenCoupleFreqDevBox.BaseValue();
-                    double pd = GenCouplePhaseDevBox.BaseValue();
-                    double ad = GenCoupleAmplDevBox.BaseValue();
-                    await Task.Run(() => dg.SetCoupling(f, fd, p, pd, a, ad));
-                    Log($"通道耦合已下发: 频率={f}(差 {fd:G6}Hz) 幅度={a}(差 {ad:G6}Vpp) 相位={p}(差 {pd:G6}°)");
-                }
-            }
-            catch (Exception ex)
-            {
-                Log("通道耦合下发失败: " + ex.Message);
-            }
-        }
+        // [12-19 复核] 通道耦合（三开关 + 三差值）已并入 ApplyGeneratorCoreInnerAsync 的同一 WriteSequence 事务，
+        // 与波形参数一起下发、一起回读校验；此处不再单独补发，避免「参数失败但耦合残留」和两次事务之间被插队。
+        await ApplyGeneratorCoreAsync();
     }
 
     /// <summary>「读取」：回读波形 + 该波形下有效的参数，并回填界面（离线只报错不崩）。</summary>
@@ -5140,12 +5276,12 @@ public partial class MainWindow : Window
         try
         {
             SelectGenShape(st.Wave);
-            SetBase(GenFreqBox, st.Freq);
-            SetBase(GenPhaseBox, st.Phase);
-            SetBase(GenVppBox, st.Vpp);
-            SetBase(GenOffsetBox, st.Offset);
-            SetBase(GenHighBox, st.High);
-            SetBase(GenLowBox, st.Low);
+            SetGenDisplay(GenFreqBox, st.Freq);
+            SetGenDisplay(GenPhaseBox, st.Phase);
+            SetGenDisplay(GenVppBox, st.Vpp);
+            SetGenDisplay(GenOffsetBox, st.Offset);
+            SetGenDisplay(GenHighBox, st.High);
+            SetGenDisplay(GenLowBox, st.Low);
             SetBase(GenDutyBox, st.Duty ?? 50);
             SetBase(GenPulseWidthBox, st.PulseWidth ?? 0.0005);
             SetBase(GenSymmetryBox, st.Symmetry ?? 50);
@@ -5317,9 +5453,9 @@ public partial class MainWindow : Window
         _calApplying = true;
         try
         {
-            SetBase(GenVppBox, vpp);
+            SetGenDisplay(GenVppBox, vpp);
             ApplyDgOffsetRange(vpp);   // 先按新 Vpp 收窄/放宽偏置范围，避免偏置被旧范围夹掉
-            SetBase(GenOffsetBox, Math.Clamp(hit.DgOffset, -5.0, 5.0));
+            SetGenDisplay(GenOffsetBox, Math.Clamp(hit.DgOffset, -5.0, 5.0));
         }
         finally { _calApplying = false; }
         DgLinkFromVppOffset();         // 由新 Vpp/偏置重算高/低电平
@@ -5527,32 +5663,47 @@ public partial class MainWindow : Window
         // 确认失败则不开始（绝不在电源未确认的情况下跑校准）。
         if (calMode == CalibrationMode.Couple)
         {
-            if (_spd?.IsConnected != true)
+            // [12-19 审计修复] 前置段任何异常都必须释放 _deviceOpGate（原来只在 false 分支手动 Release，
+            // EnsureOutputsOn/OnUiAsync 抛异常会把闸门永久占住，之后所有设备操作都提示“设备操作进行中”）。
+            bool gateHeld = true;
+            try
             {
-                AutoCalibPage.SetStatus("电源未连接：双通道耦合校准需要板子供电，请先自动连接电源");
-                Log("[校准] 电源未连接，无法开始双通道耦合校准");
-                _deviceOpGate.Release();
+                if (_spd?.IsConnected != true)
+                {
+                    AutoCalibPage.SetStatus("电源未连接：双通道耦合校准需要板子供电，请先自动连接电源");
+                    Log("[校准] 电源未连接，无法开始双通道耦合校准");
+                    return;
+                }
+                bool powerOk = await Task.Run(() => _spd.EnsureOutputsOn(20000));
+                if (!powerOk)
+                {
+                    AutoCalibPage.SetStatus("电源输出未能确认开启（SYST:STAT? 轮询超时）：请手动检查电源后重试");
+                    Log("[校准] 电源输出确认失败，双通道耦合校准未开始");
+                    return;
+                }
+                Log("[校准] 电源两路输出已确认开启（SYST:STAT? 双 ON），开始双通道耦合校准");
+                // [12-19] UI 与设备联动：卡片耦合开关/差值框随校准模式同步（频率/相位 ON、幅度 OFF、差值 180.6/0）。
+                await OnUiAsync(() =>
+                {
+                    GenCoupleFreqCheck.IsChecked = true;
+                    GenCouplePhaseCheck.IsChecked = true;
+                    GenCoupleAmplCheck.IsChecked = false;
+                    GenCoupleFreqDevBox.SetBaseValue(0.0, silent: true, preferredUnit: "Hz");
+                    GenCouplePhaseDevBox.SetBaseValue(180.6, silent: true, preferredUnit: "deg");
+                    GenCoupleAmplDevBox.SetBaseValue(0.0, silent: true, preferredUnit: "Vpp");
+                });
+                gateHeld = false; // 走到这里由主流程的 finally 统一释放
+            }
+            catch (Exception ex)
+            {
+                AutoCalibPage.SetStatus("双通道耦合校准前置失败：" + ex.Message);
+                Log("[校准] 双通道耦合前置失败：" + ex.Message);
                 return;
             }
-            bool powerOk = await Task.Run(() => _spd.EnsureOutputsOn(20000));
-            if (!powerOk)
+            finally
             {
-                AutoCalibPage.SetStatus("电源输出未能确认开启（SYST:STAT? 轮询超时）：请手动检查电源后重试");
-                Log("[校准] 电源输出确认失败，双通道耦合校准未开始");
-                _deviceOpGate.Release();
-                return;
+                if (gateHeld) _deviceOpGate.Release();
             }
-            Log("[校准] 电源两路输出已确认开启（SYST:STAT? 双 ON），开始双通道耦合校准");
-            // [12-19] UI 与设备联动：卡片耦合开关/差值框随校准模式同步（频率/相位 ON、幅度 OFF、差值 180.6/0）。
-            await OnUiAsync(() =>
-            {
-                GenCoupleFreqCheck.IsChecked = true;
-                GenCouplePhaseCheck.IsChecked = true;
-                GenCoupleAmplCheck.IsChecked = false;
-                GenCoupleFreqDevBox.SetBaseValue(0.0, silent: true, preferredUnit: "Hz");
-                GenCouplePhaseDevBox.SetBaseValue(180.6, silent: true, preferredUnit: "deg");
-                GenCoupleAmplDevBox.SetBaseValue(0.0, silent: true, preferredUnit: "Vpp");
-            });
         }
 
         _calRunning = true;
@@ -5563,9 +5714,13 @@ public partial class MainWindow : Window
         AutoCalibPage.ClearResults();
         string calStatusLabel = calMode == CalibrationMode.Single
             ? string.Create(CultureInfo.InvariantCulture, $"单通道 CH{calScope} 标称 {nominal:G6} Vpp（均值目标 0V）")
+            : calMode == CalibrationMode.Couple
+            ? string.Create(CultureInfo.InvariantCulture, $"双通道耦合 标称 {nominal:G6} Vpp（每臂目标 {CalibrationAdapter.PerArmTarget(nominal, armRatio):G6} Vpp，DG CH1/CH2 直通）")
             : string.Create(CultureInfo.InvariantCulture, $"标称差分 {nominal:G6} Vpp × {armRatio:G6}（每臂目标 {CalibrationAdapter.PerArmTarget(nominal, armRatio):G6} Vpp）");
+        string calModeLabel = calMode == CalibrationMode.Single ? "单通道"
+            : calMode == CalibrationMode.Couple ? "双通道耦合" : "差分双通道";
         AutoCalibPage.SetRunning(true, string.Create(CultureInfo.InvariantCulture,
-            $"校准中（{(calMode == CalibrationMode.Single ? "单通道" : "差分双通道")}）：DG CH{ch} {(amps.Count > 1 ? $"{amps.Count} 档幅度（{amps[0]:G4}~{amps[^1]:G4} Vpp）× {freqs.Count} 个频点" : $"{calStatusLabel}，{freqs.Count} 个频点")}（每点最多 {options.MaxIterations} 次）…"));
+            $"校准中（{calModeLabel}）：DG CH{ch} {(amps.Count > 1 ? $"{amps.Count} 档幅度（{amps[0]:G4}~{amps[^1]:G4} Vpp）× {freqs.Count} 个频点" : $"{calStatusLabel}，{freqs.Count} 个频点")}（每点最多 {options.MaxIterations} 次）…"));
 
         try
         {
@@ -5698,6 +5853,10 @@ public partial class MainWindow : Window
                     GenCoupleFreqCheck.IsChecked = false;
                     GenCouplePhaseCheck.IsChecked = false;
                     GenCoupleAmplCheck.IsChecked = false;
+                    // 设备侧 runner 收尾下发 SetCoupling(false,false,180.0)：界面差值框同步回设备真实值（0/180.0/0）。
+                    GenCoupleFreqDevBox.SetBaseValue(0.0, silent: true, preferredUnit: "Hz");
+                    GenCouplePhaseDevBox.SetBaseValue(180.0, silent: true, preferredUnit: "deg");
+                    GenCoupleAmplDevBox.SetBaseValue(0.0, silent: true, preferredUnit: "Vpp");
                 });
             }
             // 校准结束：runner 已把示波器挡位等原设置恢复、CH1/CH2 偏置归 0 —— 回读一次通道表让界面跟上
@@ -6057,10 +6216,10 @@ public partial class MainWindow : Window
         if (p.HasDg && _dg?.IsOpen == true)
         {
             var vpp = Math.Min(DgController.MaxVpp, Math.Max(0.001, p.DgVpp));
-            GenFreqBox.SetBaseValue(p.DgFreq);
-            GenPhaseBox.SetBaseValue(p.DgPhase);
-            GenVppBox.SetBaseValue(vpp);
-            GenOffsetBox.SetBaseValue(p.DgOffset);
+            GenFreqBox.SetBaseValueCompact(p.DgFreq);
+            GenPhaseBox.SetBaseValueCompact(p.DgPhase);
+            GenVppBox.SetBaseValueCompact(vpp);
+            GenOffsetBox.SetBaseValueCompact(p.DgOffset);
             DgLinkFromVppOffset();
             var freq = p.DgFreq;
             var phase = p.DgPhase;

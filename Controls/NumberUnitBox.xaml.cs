@@ -146,6 +146,10 @@ public partial class NumberUnitBox : UserControl
     // 防止 UnitChanged → 联动 → SetBaseValue → UnitProperty → UnitChanged 形成无限递归导致栈溢出闪退。
     private int _reentry;
     private string _lastUnit = "V";
+    // [12-19 用户要求] 仅显示紧凑舍入：开启时 NumberBox.Text 在不撑宽输入框（5 字标准宽）的前提下
+    // 尽量保留小数位（放不下才逐位减少）；Text/Value 真值保持完整精度（应用/保存仍下发真值）。
+    // 自动校准联动/回读回填时启用，用户手动编辑该框自动恢复完整显示。
+    private bool _compactDisplay;
 
     private bool Enter()
     {
@@ -272,7 +276,7 @@ public partial class NumberUnitBox : UserControl
         {
             double truth = ValueOf(Text);
             // Text 是基准单位的值；显示要按当前单位换算后再填入。
-            var shown = Format(truth / Factor(Unit));
+            var shown = FormatShown(truth / Factor(Unit));
             _internal = true;
             if (!string.Equals(NumberBox.Text, shown, StringComparison.Ordinal)) NumberBox.Text = shown;
             if (!Value.Equals(truth)) SetCurrentValue(ValueProperty, truth);
@@ -290,7 +294,7 @@ public partial class NumberUnitBox : UserControl
             _internal = true;
             var text = Format(value);
             if (!string.Equals(Text, text, StringComparison.Ordinal)) SetCurrentValue(TextProperty, text);
-            var shown = Format(value / Factor(Unit));
+            var shown = FormatShown(value / Factor(Unit));
             if (!string.Equals(NumberBox.Text, shown, StringComparison.Ordinal)) NumberBox.Text = shown;
             _internal = false;
         }
@@ -326,6 +330,7 @@ public partial class NumberUnitBox : UserControl
         try
         {
             _typing = true;
+            _compactDisplay = false; // 用户手动输入 → 恢复完整精度显示（真值按输入值正常更新）
             try
             {
                 // NumberBox 里是当前单位下的显示值，必须先换算成基准单位再存入 Text。
@@ -355,15 +360,19 @@ public partial class NumberUnitBox : UserControl
     /// <param name="newUnit">目标单位。</param>
     private void ApplyUnitSwitch(string newUnit)
     {
+        // [12-19] 显示被舍入且用户没改过数字：按完整真值换单位（否则把显示串当数值会放大/缩小真值）。
+        bool roundedUntouched = _compactDisplay
+            && string.Equals(NumberBox.Text, FormatShown(Value / Factor(Unit)), StringComparison.Ordinal);
         double shown = ValueOf(NumberBox.Text);           // 数字保持不动
-        double truth = shown * Factor(newUnit);           // 真值跟着单位重算（不变式）
+        double truth = roundedUntouched ? Value : shown * Factor(newUnit); // 真值跟着单位重算（不变式）
+        if (!roundedUntouched) _compactDisplay = false;  // 用户自己改的数字按完整精度显示
         double clampedTruth = ClampToRange(truth);
         bool hitLimit = !NearlyEqual(truth, clampedTruth);
 
         _internal = true;
         try
         {
-            if (hitLimit) NumberBox.Text = Format(clampedTruth / Factor(newUnit));
+            if (hitLimit) NumberBox.Text = FormatShown(clampedTruth / Factor(newUnit));
             if (!string.Equals(Text, Format(clampedTruth), StringComparison.Ordinal))
                 SetCurrentValue(TextProperty, Format(clampedTruth));
             if (!Value.Equals(clampedTruth)) SetCurrentValue(ValueProperty, clampedTruth);
@@ -405,6 +414,16 @@ public partial class NumberUnitBox : UserControl
                 MarkValid(false, "不是合法数字");
                 return;
             }
+
+            // [12-19] 仅显示舍入且用户没改显示串：保持真值不动（显示 "0.5" 不能把回填的 0.503789 真值抹成 0.5）。
+            if (_compactDisplay
+                && string.Equals(NumberBox.Text, FormatShown(Value / Factor(Unit)), StringComparison.Ordinal))
+            {
+                bool ok0 = NearlyEqual(Value, ClampToRange(Value));
+                MarkValid(ok0, ok0 ? null : RangeHint());
+                return;
+            }
+            _compactDisplay = false; // 用户手动改过 → 之后按完整精度显示
 
             double truth = shown * Factor(Unit);
             double clamped = ClampToRange(truth);
@@ -582,6 +601,62 @@ public partial class NumberUnitBox : UserControl
     /// <remarks>B2 起原 <c>Value(double)</c> 方法改名 <c>BaseValue()</c>，避免与 <see cref="Value"/> 依赖属性重名。</remarks>
     public double BaseValue() => Value;
 
+    /// <summary>
+    /// [12-19 用户要求] 仅显示紧凑舍入设值：按当前文本框的标准宽度（5 字）自动决定小数位数——
+    /// 放得下就保留更多位，放不下才逐位四舍五入减少，保证不把输入框撑宽；
+    /// <see cref="Text"/>/<see cref="Value"/> 真值保持完整精度（应用/保存仍用真值）；用户手动编辑该框时恢复完整显示。
+    /// </summary>
+    public void SetBaseValueCompact(double baseValue, bool silent = true, string? preferredUnit = null)
+    {
+        _compactDisplay = true;
+        SetBaseValue(baseValue, silent, preferredUnit);
+    }
+
+    /// <summary>[12-19] 取消仅显示紧凑舍入（不改真值）。</summary>
+    public void ClearDisplayRounding()
+    {
+        if (!_compactDisplay) return;
+        _compactDisplay = false;
+        if (NumberBox != null && !_internal)
+        {
+            var shown = Format(Value / Factor(Unit));
+            if (!string.Equals(NumberBox.Text, shown, StringComparison.Ordinal)) NumberBox.Text = shown;
+        }
+        InvalidateMeasure();
+    }
+
+    /// <summary>
+    /// 按当前显示模式格式化"显示值"（当前单位下的数值）：
+    /// 紧凑模式 = 完整精度放得下就用完整精度，放不下从 5 位小数往下试到刚好放得进标准宽度；
+    /// 未启用时走完整精度 <see cref="Format"/>。
+    /// </summary>
+    private string FormatShown(double shown)
+    {
+        string full = Format(shown);
+        if (!_compactDisplay) return full;
+        double abs = Math.Abs(shown);
+        if (abs < 0.0001 || abs >= 1e7) return full; // 科学计数区间沿用原格式化
+        if (FitsStandardWidth(full)) return full;
+        for (int d = 5; d >= 0; d--)
+        {
+            double rounded = Math.Round(shown, d, MidpointRounding.AwayFromZero);
+            if (rounded == 0) rounded = 0; // 去掉 -0
+            string s = rounded.ToString(d == 0 ? "0" : "0." + new string('#', d), CultureInfo.InvariantCulture);
+            if (FitsStandardWidth(s)) return s;
+        }
+        double r0 = Math.Round(shown, 0, MidpointRounding.AwayFromZero);
+        return (r0 == 0 ? 0 : r0).ToString("0", CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>该显示串是否不超过输入框标准宽度（= 5 字宽口径，超过即会触发 MeasureInputWidth 扩宽）。</summary>
+    private bool FitsStandardWidth(string s)
+    {
+        if (NumberBox == null) return true;
+        double allowed = TextMetrics.InputWidth(TextMetrics.InputChars, NumberBox) - TextMetrics.InputChrome;
+        double w = TextMetrics.TextWidth(s, TextMetrics.TypefaceOf(NumberBox), NumberBox.FontSize, TextMetrics.Dpi(NumberBox));
+        return w <= allowed + 0.01;
+    }
+
     /// <summary>用基准单位的值设置显示，自动挑选合适的单位。</summary>
     /// <param name="baseValue">基准单位真值。</param>
     /// <param name="silent">true 时不触发 TextChanged/UnitChanged。</param>
@@ -608,7 +683,7 @@ public partial class NumberUnitBox : UserControl
         double clamped = ClampToRange(baseValue);
         bool hitLimit = !NearlyEqual(baseValue, clamped);
 
-        var shown = Format(clamped / Factor(unit));
+        var shown = FormatShown(clamped / Factor(unit));
         var unitChanged = !string.Equals(Unit, unit, StringComparison.OrdinalIgnoreCase);
         var textChanged = !string.Equals(Text, Format(clamped), StringComparison.Ordinal);
         if (!Enter()) return;

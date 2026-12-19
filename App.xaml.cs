@@ -22,6 +22,8 @@ public partial class App : Application
     public static bool TrayQuitRequested { get; set; }
 
     private static EventWaitHandle? _showMainEvent;
+    // [12-19 审计修复] 必须保活：局部 Mutex 被 GC 回收时终结器会释放句柄，单实例锁随之失效。
+    private static Mutex? _singleInstanceMutex;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -30,11 +32,23 @@ public partial class App : Application
         // [12-19 M2] 单实例互斥：防双开抢 SCPI 连接（ScopeClient 独占连接）。
         // 已有实例时唤醒其主窗口（命名事件）并退出本实例。
         bool createdNew;
-        var mutex = new Mutex(true, @"Local\ScopeWorkbench.SingleInstance", out createdNew);
+        _singleInstanceMutex = new Mutex(true, @"Local\ScopeWorkbench.SingleInstance", out createdNew);
         if (!createdNew)
         {
-            try { EventWaitHandle.OpenExisting(@"Local\ScopeWorkbench.ShowMain").Set(); } catch { }
+            // 等第一个实例把命名事件建好（启动瞬间可能还没建）；最多重试 600ms。
+            for (int i = 0; i < 6; i++)
+            {
+                try
+                {
+                    EventWaitHandle.OpenExisting(@"Local\ScopeWorkbench.ShowMain").Set();
+                    break;
+                }
+                catch { Thread.Sleep(100); }
+            }
+            // [12-19 审计修复] Shutdown() 在 OnStartup 阶段（消息循环尚未启动、无窗口）不会结束进程，
+            // 实测第二实例会变成无窗口僵尸进程常驻；这里显式退出进程。
             Shutdown();
+            Environment.Exit(0);
             return;
         }
         _showMainEvent = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\ScopeWorkbench.ShowMain");
@@ -54,10 +68,14 @@ public partial class App : Application
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
             win.ShowInTaskbar = false;
             win.EnableTrayHide();
-            var evt = _showMainEvent;
-            Task.Run(() =>
+        }
+        // [12-19 审计修复] 唤醒已有实例的监听对所有模式生效：正常模式最小化时再次双击程序也会恢复主窗。
+        var evt = _showMainEvent;
+        Task.Run(() =>
+        {
+            while (evt.WaitOne())
             {
-                while (evt.WaitOne())
+                try
                 {
                     Dispatcher.Invoke(() =>
                     {
@@ -67,8 +85,9 @@ public partial class App : Application
                         win.Activate();
                     });
                 }
-            });
-        }
+                catch { /* 退出途中忽略 */ }
+            }
+        });
         win.Show();
         if (!TrayMode) win.Activate();
     }

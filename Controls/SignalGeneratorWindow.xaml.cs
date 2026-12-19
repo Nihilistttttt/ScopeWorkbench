@@ -32,14 +32,90 @@ public partial class SignalGeneratorWindow : Window
         AmpBox.UnitChanged += (_, _) => ApplyOffsetRange(D(AmpBox, 1));
 
         UpdateTopStatus();
+        // [12-19 复核] 耦合区：「启用通道耦合」总开关 = 三项全开/全关的快捷勾选；单项勾选联动总开关。
+        CouplingCheck.Checked += (_, _) => SetCoupleItems(true);
+        CouplingCheck.Unchecked += (_, _) => SetCoupleItems(false);
+        CoupleFreqCheck.Checked += (_, _) => SyncCoupleMaster();
+        CoupleFreqCheck.Unchecked += (_, _) => SyncCoupleMaster();
+        CoupleAmpCheck.Checked += (_, _) => SyncCoupleMaster();
+        CoupleAmpCheck.Unchecked += (_, _) => SyncCoupleMaster();
+        CouplePhaseCheck.Checked += (_, _) => SyncCoupleMaster();
+        CouplePhaseCheck.Unchecked += (_, _) => SyncCoupleMaster();
         Loaded += (_, _) =>
         {
             ApplyModLabels();
             // 打开即回读一次，避免界面默认值与仪器实际状态不一致。
             ReadBasic_Click(this, new RoutedEventArgs());
             ReadOutput_Click(this, new RoutedEventArgs());
+            ReadCouplingIntoUi();
             UiHelpers.ApplyTo(this, UiSettings.Load());
         };
+    }
+
+    // ---------- 通道耦合（[12-19 复核] DG4102 真机逐条验证） ----------
+
+    /// <summary>总开关联动三项单项勾选（_uiSyncing 防止互相触发递归）。</summary>
+    private void SetCoupleItems(bool on)
+    {
+        if (_uiSyncing) return;
+        _uiSyncing = true;
+        try
+        {
+            CoupleFreqCheck.IsChecked = on;
+            CoupleAmpCheck.IsChecked = on;
+            CouplePhaseCheck.IsChecked = on;
+        }
+        finally { _uiSyncing = false; }
+    }
+
+    /// <summary>三项全勾时总开关也勾上，否则取消（三项全不勾时总开关也取消）。</summary>
+    private void SyncCoupleMaster()
+    {
+        if (_uiSyncing) return;
+        _uiSyncing = true;
+        try
+        {
+            CouplingCheck.IsChecked = CoupleFreqCheck.IsChecked == true
+                                      && CoupleAmpCheck.IsChecked == true
+                                      && CouplePhaseCheck.IsChecked == true;
+        }
+        finally { _uiSyncing = false; }
+    }
+
+    /// <summary>把回读的耦合开关状态写进界面（总开关 = 三项全 ON）。</summary>
+    private void ApplyCouplingUi(bool freqOn, bool amplOn, bool phasOn)
+    {
+        _uiSyncing = true;
+        try
+        {
+            CoupleFreqCheck.IsChecked = freqOn;
+            CoupleAmpCheck.IsChecked = amplOn;
+            CouplePhaseCheck.IsChecked = phasOn;
+            CouplingCheck.IsChecked = freqOn && amplOn && phasOn;
+        }
+        finally { _uiSyncing = false; }
+    }
+
+    /// <summary>从设备回读耦合开关（:COUP?）；失败只写提示，不弹框。</summary>
+    private void ReadCouplingIntoUi()
+    {
+        try
+        {
+            string raw = Q(":COUP?").Trim();
+            if (DgCommandBuilder.TryParseCouplingSummary(raw, out bool f, out bool p, out bool a))
+            {
+                ApplyCouplingUi(f, a, p);
+                ChanMsg.Text = $"耦合已读回: {raw}";
+            }
+            else
+            {
+                ChanMsg.Text = "耦合状态回读无法解析: " + raw;
+            }
+        }
+        catch (Exception ex)
+        {
+            ChanMsg.Text = "耦合读回失败: " + ex.Message;
+        }
     }
 
     // ---------- 基础设施 ----------
@@ -575,17 +651,30 @@ public partial class SignalGeneratorWindow : Window
     {
         Safe(ChanMsg, "耦合设置", () =>
         {
-            // 基准通道只能在耦合 OFF 时修改；COUP ON 会自动打开全部三项。
-            if (CouplingCheck.IsChecked != true)
-                W(":COUP:CHAN:BASE " + Key(CouplingBaseBox));
+            // [12-19 复核] 真机命令口径：
+            //  1) :COUP ON|OFF 是「三项一起开/关」的总开关，必须在单项之前发，不能放最后（放最后会把三项单项选择全部覆盖 → 以前勾单项等于摆设）；
+            //  2) 基准通道只能在三项耦合全关时改，且缩写 :CHAN 在 DG4102 固件报 -113，必须写 :COUPling:CHANnel:BASE；
+            //  3) 耦合是设备级状态：三项单独生效，不需要总开关为 ON（总开关只是快捷方式）。
+            bool master = CouplingCheck.IsChecked == true;
+            if (master) SetCoupleItems(true);
+            W(":COUP " + (master ? "ON" : "OFF"));
+            if (!master)
+                W(DgCommandBuilder.BuildCouplingBaseCommand(CouplingBaseBox.SelectedIndex == 1 ? 2 : 1));
             W(":COUP:FREQ " + (CoupleFreqCheck.IsChecked == true ? "ON" : "OFF"));
             W(":COUP:AMPL " + (CoupleAmpCheck.IsChecked == true ? "ON" : "OFF"));
             W(":COUP:PHAS " + (CouplePhaseCheck.IsChecked == true ? "ON" : "OFF"));
-            W(":COUP " + (CouplingCheck.IsChecked == true ? "ON" : "OFF"));
             W(":COUN " + (CounterCheck.IsChecked == true ? "ON" : "OFF"));
             W(":COUN:GATE " + Inv(D(CounterGateTb, 1)));
             W(":COUN:SENS " + Inv(D(CounterSensTb, 50)));
         });
+        // 下发后以实机回读为准刷新耦合开关（避免界面与实际不一致）
+        try
+        {
+            string raw = Q(":COUP?").Trim();
+            if (DgCommandBuilder.TryParseCouplingSummary(raw, out bool f, out bool p, out bool a))
+                ApplyCouplingUi(f, a, p);
+        }
+        catch { /* 回读失败保留原提示 */ }
     }
 
     private void ReadCounter_Click(object sender, RoutedEventArgs e)

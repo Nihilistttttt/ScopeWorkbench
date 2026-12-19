@@ -6,6 +6,12 @@ using System.Text;
 
 namespace ScopeWorkbench.Services;
 
+/// <summary>[12-19] 通道耦合真实状态（顺序：频率开/差、相位开/差、幅度开/差；差值单位 Hz / deg / Vpp）。</summary>
+public readonly record struct DgCouplingState(
+    bool FreqOn, double FreqDev,
+    bool PhasOn, double PhasDev,
+    bool AmplOn, double AmplDev);
+
 /// <summary>RIGOL DG4102 control through NI-VISA visa32.dll (USB) or raw TCP 5555 (LAN).</summary>
 /// <remarks>
 /// 2026-12-14 用户要求：信号源加上网线连接支持。
@@ -249,27 +255,26 @@ public sealed class DgController : IDisposable
     }
 
     /// <summary>
-    /// [12-19] 通道耦合（DG4000 编程手册 COUPling 子系统）：频率耦合 + 相位耦合开关与相位差。
-    /// 幅度耦合显式 OFF（用户口径：幅度靠实际不断矫正，不靠耦合）；基准通道不碰
-    /// （:COUPling:CHannel:BASE 仅在耦合全关时可改）。phaseDeviationDeg：相位耦合差值 0–360°
-    /// （180° = CH2 相对基准通道反相，构成差分对；校准器按实际迭代改 :COUP:PHAS:DEV）。
-    /// </summary>
-    /// <summary>
-    /// [12-19] 通道耦合全量设置（DG4000 编程手册 COUPling 子系统）：三个耦合开关（频率/相位/幅度）
-    /// 与三个差值（:COUP:FREQ/PHAS/AMPL:DEViation）。基准通道不碰（仅耦合全关时可改）。
-    /// 先发三个开关、再发三个差值（耦合开启时差值同样生效）。
+    /// [12-19 复核] 通道耦合全量设置（DG4000 编程手册 COUPling 子系统）：三个耦合开关（频率/相位/幅度）
+    /// 与三个差值（:COUP:FREQ/PHAS/AMPL:DEViation）。差值先发、开关后发；基准通道不在此处碰
+    /// （:COUPling:CHANnel:BASE 仅耦合全关时可改）。真机复核：f2=f1+FREQ:DEV、p2=p1+PHAS:DEV、V2=V1+AMPL:DEV。
     /// </summary>
     public void SetCoupling(bool freqOn, double freqDev, bool phasOn, double phasDev, bool amplOn, double amplDev)
+        => WriteSequence(DgCommandBuilder.BuildCouplingCommands(freqOn, freqDev, phasOn, phasDev, amplOn, amplDev));
+
+    /// <summary>[12-19 复核] 回读通道耦合真实状态（:COUP? + 三个差值，同一把会话锁内完成避免与下发交错）。</summary>
+    public DgCouplingState ReadCoupling()
     {
-        WriteSequence(new[]
+        lock (_sync)
         {
-            ":COUP:FREQ " + (freqOn ? "ON" : "OFF"),
-            ":COUP:PHAS " + (phasOn ? "ON" : "OFF"),
-            ":COUP:AMPL " + (amplOn ? "ON" : "OFF"),
-            ":COUP:FREQ:DEV " + DgCommandBuilder.Inv(freqDev),
-            ":COUP:PHAS:DEV " + DgCommandBuilder.Inv(phasDev),
-            ":COUP:AMPL:DEV " + DgCommandBuilder.Inv(amplDev),
-        });
+            string summary = Query(":COUP?").Trim();
+            if (!DgCommandBuilder.TryParseCouplingSummary(summary, out bool freqOn, out bool phasOn, out bool amplOn))
+                throw new InvalidDataException($"信号发生器耦合状态回读无法解析: \"{summary}\"");
+            double fd = Parse(Query(":COUP:FREQ:DEV?"), "COUP:FREQ:DEV");
+            double pd = Parse(Query(":COUP:PHAS:DEV?"), "COUP:PHAS:DEV");
+            double ad = Parse(Query(":COUP:AMPL:DEV?"), "COUP:AMPL:DEV");
+            return new DgCouplingState(freqOn, fd, phasOn, pd, amplOn, ad);
+        }
     }
 
     /// <summary>

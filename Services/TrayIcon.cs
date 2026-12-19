@@ -61,6 +61,9 @@ public sealed class TrayIcon : IDisposable
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr ExtractAssociatedIconW(IntPtr hInst, string lpIconPath, out ushort piIcon);
 
+    [DllImport("user32.dll")]
+    private static extern bool DestroyIcon(IntPtr hIcon);
+
     private NOTIFYICONDATA NewData(string tip) => new()
     {
         cbSize = (uint)Marshal.SizeOf<NOTIFYICONDATA>(),
@@ -166,7 +169,7 @@ public sealed class TrayIcon : IDisposable
         if (!_iconAdded) return;
         try
         {
-            var data = NewData("ScopeWorkbench");
+            var data = NewData("ScopeWorkbench（AI 自动化托盘模式）");
             data.uFlags |= NIF_INFO;
             data.szInfo = text;
             data.szInfoTitle = title;
@@ -185,12 +188,18 @@ public sealed class TrayIcon : IDisposable
         {
             try
             {
-                var data = NewData("ScopeWorkbench");
+                var data = NewData("ScopeWorkbench（AI 自动化托盘模式）");
                 Shell_NotifyIconW(NIM_DELETE, ref data);
             }
             catch { }
             _iconAdded = false;
         }
+        if (_iconHandle != IntPtr.Zero)
+        {
+            try { DestroyIcon(_iconHandle); } catch { }
+            _iconHandle = IntPtr.Zero;
+        }
+        try { _menu = null; } catch { }
         _source?.RemoveHook(WndProc);
         _source = null;
     }
