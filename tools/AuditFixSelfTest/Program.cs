@@ -47,6 +47,9 @@ internal static class Program
         RunSingleChannelCalibrationCore();
         RunSpdController();
         RunPresetProfileNormalize();
+        RunSaveStateMachine();
+        RunSaveErrorArtifacts();
+        RunScpiBlocklist();
         RunConnectionFailures();
         await RunRemoteServerAsync();
 
@@ -588,6 +591,47 @@ internal static class Program
         Check(clonedMem.Channels != null && clonedMem.Measures != null && clonedMem.MathRows != null
               && clonedMem.NormalizedMeasures().Count == 0,
             "Clone() 对内存中的 null 列表也做规范化");
+    }
+
+    // ---------------- 保存链：入口状态机 / 失败说明文件 / SCPI 黑名单（12-19 M1） ----------------
+
+    private static void RunSaveStateMachine()
+    {
+        Console.WriteLine("=== 保存链入口状态机（12-19 M1） ===");
+        Check(SaveEntryPlanner.Plan("STOP") == SaveEntryPlanner.ReadDirect, "STOP → 直接读取");
+        Check(SaveEntryPlanner.Plan("TD") == SaveEntryPlanner.SingleThenStop,
+            "TD → 单次归一（12-18 09:54 崩溃场景：TD 曾被放行直接进 RAW）");
+        Check(SaveEntryPlanner.Plan("WAIT") == SaveEntryPlanner.SingleThenStop, "WAIT → 单次归一");
+        Check(SaveEntryPlanner.Plan("AUTO") == SaveEntryPlanner.SingleThenStop, "AUTO → 单次归一");
+        Check(SaveEntryPlanner.Plan("") == SaveEntryPlanner.SingleThenStop, "空/未知状态 → 单次归一");
+        Check(SaveEntryPlanner.Plan("stop ") == SaveEntryPlanner.ReadDirect, "大小写/空白容错（:TRIG:STAT? 返回形式）");
+    }
+
+    private static void RunSaveErrorArtifacts()
+    {
+        Console.WriteLine("=== CSV 失败降级说明文件（12-19 M1） ===");
+        var txt = SaveDiagnostics.BuildErrorText(
+            new DateTime(2026, 12, 19, 12, 0, 0, DateTimeKind.Local),
+            new InvalidOperationException("RAW 读取内存波形要求示波器处于 STOP 状态（当前触发状态 WAIT）"),
+            123456);
+        Check(txt.Contains("仅截图"), "说明文件标明已降级为仅截图");
+        Check(txt.Contains("InvalidOperationException"), "说明文件含异常类型");
+        Check(txt.Contains("STOP 状态（当前触发状态 WAIT）"), "说明文件含原始异常消息");
+        Check(txt.Contains("2026-12-19 12:00:00.000"), "时间用 InvariantCulture（de-DE 区域下不漂移）");
+        Check(txt.Contains("123456"), "说明文件含截图字节数");
+    }
+
+    private static void RunScpiBlocklist()
+    {
+        Console.WriteLine("=== /scpi 写命令黑名单（12-19 M1，手册 2-75 / 2-157） ===");
+        Check(HookGuard.IsForbiddenScpi("*RST"), "*RST 恢复出厂 → 拦");
+        Check(HookGuard.IsForbiddenScpi(":SYSTem:LOCKed ON"), ":SYSTem:LOCKed 全写 → 拦");
+        Check(HookGuard.IsForbiddenScpi(":SYST:LOCK ON"), ":SYST:LOCK 缩写 → 拦");
+        Check(HookGuard.IsForbiddenScpi(":syst:lock on"), "小写 → 拦");
+        Check(!HookGuard.IsForbiddenScpi(":MEASure:SETup:MAX 99"), "测量门限写命令 → 放行");
+        Check(!HookGuard.IsForbiddenScpi(":TRIG:STAT?"), "查询 → 放行");
+        Check(!HookGuard.IsForbiddenScpi(":CHANnel1:SCALe 0.17"), "普通挡位写 → 放行");
+        Check(!HookGuard.IsForbiddenScpi(""), "空命令 → 放行（调用方已另行校验）");
     }
 
     // ---------------- 连接失败路径：异常类型与资源回收 ----------------

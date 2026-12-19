@@ -150,6 +150,11 @@
                                     AutoConvert="False" HorizontalAlignment="Stretch"
                                     Units="V,mV,uV" BaseUnit="V" Unit="mV" Text="0.25"
                                     ToolTip="SINGLE / 自动捕获复位 的触发电平；默认 250 mV ≈ 保持线静态值 0.5 V 的一半"/>
+                <!-- [12-18 用户要求] 单次源行末加「跟随源」：勾选后电平时时 = 信号源幅度(Vpp)/4
+                     （UO 高电平≈Vpp/2，即高电平的一半，落在 CH4 下降沿中段；Vpp 改了自动跟）。 -->
+                <CheckBox x:Name="TrigSingleFollowCheck" Grid.Row="2" Grid.Column="6" Grid.ColumnSpan="2"
+                          Content="跟随源" FontSize="12.5" VerticalAlignment="Center" Margin="10,0,0,0"
+                          ToolTip="勾选后单次触发电平自动 = 信号源幅度(Vpp) / 4（Vpp=1 V → 0.25 V；UO 高电平约 Vpp/2，即高电平一半），随发生器幅度同步"/>
             </Grid>
             <Grid Margin="0,8,0,0">
                 <Grid.ColumnDefinitions>

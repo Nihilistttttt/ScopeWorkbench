@@ -22,6 +22,13 @@ public sealed class ScopeClient : IDisposable
     // 最近一次成功 IO 的时间（UTC），供调试/后续判据使用。
     private DateTime _lastIoOkUtc = DateTime.MinValue;
 
+    // [12-18] 长任务独占（保存期间）：SaveToPrefixCoreAsync 进入时占独占，同一异步上下文（AsyncLocal=true）
+    // 内的 IO 放行；其它线程/界面/后门的仪器操作立即抛中文异常，不再插到两段 :WAV:DATA? 之间把帧改掉。
+    // 用 AsyncLocal 而不是线程号：保存链路 await 后会换线程，Task.Run 也会继承执行上下文。
+    private readonly AsyncLocal<bool> _exclusiveScope = new();
+    private volatile bool _exclusiveActive;
+    private volatile string _exclusiveReason = "";
+
     public string Host { get; private set; } = "";
     /// <summary>
     /// SW-07: 原来只看 TcpClient.Connected（拔线后内核仍报 true）→ 界面长期"假在线"，
@@ -85,6 +92,7 @@ public sealed class ScopeClient : IDisposable
     {
         lock (_sync)
         {
+            EnsureIoAllowed();
             // P2: 判空必须在锁内。放在锁外时，Ensure() 通过之后、进锁之前
             // 另一线程 Dispose 会把 _stream 置空 → NullReferenceException（不是预期的异常类型）
             Ensure();
@@ -113,6 +121,7 @@ public sealed class ScopeClient : IDisposable
     {
         lock (_sync)
         {
+            EnsureIoAllowed();
             // P1-5：只对无副作用的查询自动重试；:SYST:ERR? / *OPC? 这类会消费错误队列或阻塞等待的
             // 查询若被重发，第一次的真实错误会被第二次的 "0,No error" 掩盖。
             bool retryable = IsRetryableQuery(command);
@@ -219,6 +228,42 @@ public sealed class ScopeClient : IDisposable
         }
     }
 
+    /// <summary>
+    /// [12-18] 长任务独占（保存专用）：进入后只有本异步上下文（含其 Task.Run / await 后续）能读写示波器，
+    /// 其它线程（界面按钮、状态轮询、测试后门 /scpi 等）的写/查询立即抛中文异常或直接跳过。
+    /// 目的：保存 25M×4 通道约 1 分钟，期间用户点“运行/改时基/改挡位”不会插进读取过程把帧改掉，
+    /// 也就不会触发“重来一遍 + 重拍截图覆盖旧图”。Dispose 可在任意线程（无 Monitor 线程亲和）。
+    /// </summary>
+    public IDisposable BeginExclusive(string reason)
+    {
+        if (_exclusiveActive && !_exclusiveScope.Value)
+            throw new InvalidOperationException($"示波器正在{_exclusiveReason}，请稍候再操作");
+        _exclusiveActive = true;
+        _exclusiveReason = reason;
+        _exclusiveScope.Value = true;
+        return new ExclusiveHandle(this);
+    }
+
+    private void EnsureIoAllowed()
+    {
+        if (_exclusiveActive && !_exclusiveScope.Value)
+            throw new InvalidOperationException($"示波器正在{_exclusiveReason}，请稍候再操作");
+    }
+
+    private sealed class ExclusiveHandle : IDisposable
+    {
+        private ScopeClient? _owner;
+        public ExclusiveHandle(ScopeClient owner) => _owner = owner;
+        public void Dispose()
+        {
+            var o = Interlocked.Exchange(ref _owner, null);
+            if (o == null) return;
+            o._exclusiveScope.Value = false;
+            o._exclusiveActive = false;
+            o._exclusiveReason = "";
+        }
+    }
+
     /// <summary>记录一次成功 IO：刷新时间戳并清零心跳失败计数（SW-07 自愈用）。</summary>
     private void MarkIoOk()
     {
@@ -249,6 +294,8 @@ public sealed class ScopeClient : IDisposable
         result = null;
         if (_stream == null)
             return false;
+        if (_exclusiveActive && !_exclusiveScope.Value)
+            return false; // 保存等长任务独占中：不插队，也不计心跳失败
 
         if (!Monitor.TryEnter(_sync, 0))
             return false; // 有长任务在跑：不排队，直接放弃本轮
@@ -302,6 +349,8 @@ public sealed class ScopeClient : IDisposable
             _failCount++;
             return "";
         }
+        if (_exclusiveActive && !_exclusiveScope.Value)
+            return ""; // 本地保存独占中：本轮跳过，不计失败
 
         if (!Monitor.TryEnter(_sync, 0))
             return ""; // 本地正忙，本轮跳过，不计失败
@@ -378,6 +427,7 @@ public sealed class ScopeClient : IDisposable
     {
         lock (_sync)
         {
+            EnsureIoAllowed();
             PreDrain();
             try
             {

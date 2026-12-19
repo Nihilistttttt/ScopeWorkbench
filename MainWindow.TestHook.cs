@@ -11,6 +11,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using ScopeWorkbench.Controls;
+using ScopeWorkbench.Services;
 
 namespace ScopeWorkbench;
 
@@ -181,6 +182,15 @@ public partial class MainWindow
 
             if (method == "POST" && (path == "/click" || path == "/set"))
             {
+                // [12-19 M1] 保存独占期间拒绝控件操作（busy 409）：/click 会真实触发事件下发设备，
+                // 插进 RAW 分段读取会把帧改掉（这正是独占要防的）；/state /logs 不受影响。
+                if (_saveGate.CurrentCount == 0)
+                    return JsonSerializer.Serialize(new Dictionary<string, object?>
+                    {
+                        ["ok"] = false,
+                        ["code"] = 409,
+                        ["error"] = "保存正在进行中（仪器被保存任务独占），请稍候再操作；GET /state 的 busy.save 可查询进度",
+                    });
                 using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(bodyText) ? "{}" : bodyText);
                 var root = doc.RootElement;
                 string target = root.TryGetProperty("target", out var t) && t.ValueKind == JsonValueKind.String
@@ -214,6 +224,60 @@ public partial class MainWindow
                     ? dEl.GetString() ?? "" : "";
                 bool waveform = !root.TryGetProperty("waveform", out var wEl) || wEl.ValueKind != JsonValueKind.False;
                 return await TestSaveAsync(prefix, directory, waveform);
+            }
+
+            // [12-18] AI 测试用 SCPI 透传（只走本机回环、只经本进程的 ScopeClient，不另开仪器连接）：
+            // body: {"cmd":":MEASure:SETup:MAX 99"} 写；{"cmd":":MEASure:SETup:MAX?","query":true}（或 cmd 以 ? 结尾）读。
+            // 用于临时设测量门限 99%/1%、读 :CURSor 等尚无界面选项的参数。
+            if (method == "POST" && path == "/scpi")
+            {
+                using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(bodyText) ? "{}" : bodyText);
+                var root = doc.RootElement;
+                string cmd = root.TryGetProperty("cmd", out var cEl) && cEl.ValueKind == JsonValueKind.String
+                    ? (cEl.GetString() ?? "").Trim() : "";
+                if (cmd.Length == 0)
+                    return "{\"ok\":false,\"error\":\"缺少 cmd\"}";
+                bool isQuery = cmd.EndsWith("?") || (root.TryGetProperty("query", out var qEl) && qEl.ValueKind == JsonValueKind.True);
+                // [12-19 M1] 写命令双重防护：黑名单（只拦手册里实际存在的破坏性命令，见 HookGuard）+ busy（保存独占期间拒绝插队）。
+                // 查询命令一律放行（AI 需要随时读 :TRIG:STAT? / :MEASure:ITEM? 等判断现场）。
+                if (!isQuery)
+                {
+                    if (HookGuard.IsForbiddenScpi(cmd))
+                        return JsonSerializer.Serialize(new Dictionary<string, object?>
+                        {
+                            ["ok"] = false,
+                            ["code"] = 403,
+                            ["error"] = "命令被测试后门黑名单拒绝（会破坏现场）: " + cmd,
+                        });
+                    if (_saveGate.CurrentCount == 0)
+                        return JsonSerializer.Serialize(new Dictionary<string, object?>
+                        {
+                            ["ok"] = false,
+                            ["code"] = 409,
+                            ["error"] = "保存正在进行中，写命令被拒绝（查询不受影响）；GET /state 的 busy.save 可查询进度",
+                        });
+                }
+                try
+                {
+                    var scope = RequireScope();
+                    var r = await Task.Run(() =>
+                    {
+                        if (isQuery) return scope.Query(cmd, 4000);
+                        scope.Write(cmd);
+                        return "";
+                    }).ConfigureAwait(false);
+                    Log($"[后门 SCPI] {cmd}" + (isQuery ? $" → {r.Trim()}" : ""));
+                    return JsonSerializer.Serialize(new Dictionary<string, object?>
+                    {
+                        ["ok"] = true,
+                        ["cmd"] = cmd,
+                        ["resp"] = r.Trim(),
+                    });
+                }
+                catch (Exception ex)
+                {
+                    return JsonSerializer.Serialize(new Dictionary<string, object?> { ["ok"] = false, ["error"] = ex.Message });
+                }
             }
 
             // [12-16 晚] 只下发单个 CH 行（供把 CH4 的 UO 读数细调挡位/偏置：先 /set CH4.ScaleBox、CH4.OffsetBox，
@@ -261,6 +325,13 @@ public partial class MainWindow
     {
         try
         {
+            // [12-18] 保存进行中再收到 /save 直接拒绝，不排队第二遍（防止同一帧被保存两次/互相覆盖）
+            if (_saveGate.CurrentCount == 0)
+                return JsonSerializer.Serialize(new Dictionary<string, object?>
+                {
+                    ["ok"] = false,
+                    ["error"] = "保存正在进行中，请等待本次保存完成后再调用 /save",
+                });
             string dir = string.IsNullOrWhiteSpace(directory)
                 ? await OnUiAsync(() => string.IsNullOrWhiteSpace(SaveDirBox.Text) ? _settings.SaveDirectory : SaveDirBox.Text.Trim())
                 : ResolveRemoteSaveDirectory(directory, _settings.SaveDirectory);
@@ -343,6 +414,12 @@ public partial class MainWindow
                 ["pointsValid"] = _autoTestPoints.Count(p => p.Frames > 0),
                 ["exportXlsx"] = _autoTestExportXlsx,
                 ["exportPng"] = _autoTestExportPng,
+            },
+            // [12-19 M1] 忙标志：save=true 时 /click /set /save /scpi(写) 一律 409 拒绝；/state /logs 永远可用。
+            ["busy"] = new Dictionary<string, object?>
+            {
+                ["save"] = _saveGate.CurrentCount == 0,
+                ["autoTest"] = _autoTestRunning,
             },
             ["controls"] = controls,
         };

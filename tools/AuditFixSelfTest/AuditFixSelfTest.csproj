@@ -33,6 +33,7 @@
     <Compile Include="..\..\Services\SpdController.cs" Link="Services\SpdController.cs" />
     <Compile Include="..\..\Services\ScopeClient.cs" Link="Services\ScopeClient.cs" />
     <Compile Include="..\..\Services\PresetStore.cs" Link="Services\PresetStore.cs" />
+    <Compile Include="..\..\Services\SaveEntryPlanner.cs" Link="Services\SaveEntryPlanner.cs" />
   </ItemGroup>
 
 </Project>

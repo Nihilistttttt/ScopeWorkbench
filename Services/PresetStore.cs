@@ -49,6 +49,12 @@ public sealed class PresetProfile
     public string TrigSource { get; set; } = "CH4";  // CH1..CH4
     public string TrigEdge { get; set; } = "POS";    // POS / NEG
     public double TrigLevel { get; set; } = 0;       // V
+    // [12-18 用户要求] 方案组把「单次源」这一行（SINGLE / 自动捕获复位专用）也存进来：
+    // 之前只有默认源一行，每次换方案都得手动重调单次源。旧 presets.json 没这些字段 → 用默认值。
+    public string TrigSingleSource { get; set; } = "CH4";  // CH1..CH4
+    public string TrigSingleEdge { get; set; } = "NEG";    // POS / NEG
+    public double TrigSingleLevel { get; set; } = 0.25;    // V
+    public bool TrigSingleFollow { get; set; } = false;     // 跟随源：电平 = 信号源 Vpp/4
     public bool HasDg { get; set; } = true;          // 是否包含信号发生器参数
     public double DgFreq { get; set; } = 10;         // Hz
     public double DgPhase { get; set; } = 0;         // deg

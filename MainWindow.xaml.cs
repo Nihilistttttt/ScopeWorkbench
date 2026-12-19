@@ -218,6 +218,7 @@ public partial class MainWindow : Window
     private System.Windows.Controls.ComboBox TrigSingleSourceBox => TrigCard.TrigSingleSourceBox;
     private System.Windows.Controls.ComboBox TrigSingleEdgeBox => TrigCard.TrigSingleEdgeBox;
     private Controls.NumberUnitBox TrigSingleLevelBox => TrigCard.TrigSingleLevelBox;
+    private System.Windows.Controls.CheckBox TrigSingleFollowCheck => TrigCard.TrigSingleFollowCheck;
     private System.Windows.Controls.Button RunStopButton => TrigCard.RunStopButton;
     private System.Windows.Controls.TextBlock RunStopHint => TrigCard.RunStopHint;
     private System.Windows.Shapes.Ellipse EspLevelDot => TrigCard.EspLevelDot;
@@ -313,7 +314,7 @@ public partial class MainWindow : Window
             card.SizeChanged += (_, _) => SyncPageWidth();
 
         // DG：Vpp/偏置 与 高/低电平双向联动，任意一侧改动都同步另一侧。
-        GenVppBox.TextChanged += (_, _) => DgLinkFromVppOffset();
+        GenVppBox.TextChanged += (_, _) => { DgLinkFromVppOffset(); SyncSingleTrigFollow(); };
         GenOffsetBox.TextChanged += (_, _) => DgLinkFromVppOffset();
         GenHighBox.TextChanged += (_, _) => DgLinkFromHighLow(GenHighBox);
         GenLowBox.TextChanged += (_, _) => DgLinkFromHighLow(GenLowBox);
@@ -350,6 +351,8 @@ public partial class MainWindow : Window
         GenFreqBox.TextChanged += (_, _) => { SyncFollowFreq(); SyncEspFollowFreq(); };
         FollowDgFreqCheck.Checked += (_, _) => { SyncFollowFreq(); Fire(ApplyFollowAsync); };
         EspFollowFreqCheck.Checked += (_, _) => SyncEspFollowFreq();
+        // 单次源「跟随源」：勾选后单次触发电平 = 信号源 Vpp / 4（Vpp 改变由 GenVppBox.TextChanged 跟）。
+        TrigSingleFollowCheck.Checked += (_, _) => SyncSingleTrigFollow();
         EspFreqBox.TextChanged += (_, _) => UpdateEspIntervalPreview();
         EspCycleBox.TextChanged += (_, _) => UpdateEspIntervalPreview();
         EspIntervalBox.TextChanged += (_, _) => UpdateEspIntervalPreview();
@@ -2523,6 +2526,16 @@ public partial class MainWindow : Window
         if (freq > 0) EspFreqBox.SetBaseValue(freq);
     }
 
+    // 单次源（SINGLE / 自动捕获复位专用）触发电平跟随信号源幅度：电平 = Vpp / 4。
+    // 依据：UO 高电平 ≈ Vpp/2（峰值检测输出），Vpp/4 正好落在高电平一半，CH4 下降沿最稳；
+    // 1 Vpp → 0.25 V（与默认值一致），3.7 Vpp → 0.925 V，2.9 Vpp → 0.725 V。
+    private void SyncSingleTrigFollow()
+    {
+        if (TrigSingleFollowCheck?.IsChecked != true || TrigSingleLevelBox == null) return;
+        var vpp = D(GenVppBox, 0);
+        if (vpp > 0) TrigSingleLevelBox.SetBaseValue(vpp / 4.0);
+    }
+
     private const double EspMinIntervalMs = 0.005;         // ESP.ino: MIN_INTERVAL_US = 5
     private const double EspMaxIntervalMs = 3_600_000;     // ESP.ino: MAX_INTERVAL_US = 1 h
 
@@ -3950,6 +3963,7 @@ public partial class MainWindow : Window
         {
             // [12-13 用户要求] SINGLE 用第二行（单次/复位专用）的通道/边沿/电平，
             // 不再取第一行常规触发，也不再有"默认回退"。
+            SyncSingleTrigFollow();   // 跟随源：用当前 Vpp 再对齐一次电平（Vpp 经方案/实机同步改动是静默的）
             var status = await ArmSingleCoreAsync(
                 ComboText(TrigSingleSourceBox), ComboText(TrigSingleEdgeBox), D(TrigSingleLevelBox, 0));
             SetTriggerNotice(status == "WAIT"
@@ -4105,6 +4119,7 @@ public partial class MainWindow : Window
             // ESP 端一次 P 命令就完成「翻转-保持-翻回」一个脉冲，不需要外部循环。
             var pulseCmd = BuildEspPulseCommand(out var pulseMs);
             // [12-13 用户要求] 触发参数取第二行（单次/复位专用），不再自动放置、不再取第一行
+            SyncSingleTrigFollow();   // 跟随源：用当前 Vpp 再对齐一次电平
             var singleSrc = ComboText(TrigSingleSourceBox);
             var singleEdge = ComboText(TrigSingleEdgeBox);
             var singleLevel = D(TrigSingleLevelBox, 0);
@@ -5664,6 +5679,11 @@ public partial class MainWindow : Window
         p.TrigSource = ComboText(TrigSourceBox);
         p.TrigEdge = ComboText(TrigEdgeBox);
         p.TrigLevel = D(TrigLevelBox, 0);
+        // 单次源行（SINGLE / 自动捕获复位专用）也存进方案，换方案不用再手动调
+        p.TrigSingleSource = ComboText(TrigSingleSourceBox);
+        p.TrigSingleEdge = ComboText(TrigSingleEdgeBox);
+        p.TrigSingleLevel = D(TrigSingleLevelBox, 0);
+        p.TrigSingleFollow = TrigSingleFollowCheck.IsChecked == true;
         // 数学通道（MATH1–MATH4）也是方案的一部分：之前漏了，导致「存了方案却恢复不出 CH1−CH2」。
         foreach (var r in _chanRows)
         {
@@ -5906,6 +5926,13 @@ public partial class MainWindow : Window
         SetComboText(TrigEdgeBox, p.TrigEdge);
         TrigLevelBox.SetBaseValue(p.TrigLevel);
         await ApplyTriggerCoreAsync(p.TrigSource, p.TrigEdge, p.TrigLevel);
+        // 单次源行随方案恢复（只回填界面；它在 SINGLE / 自动捕获复位时才下发，不动常规触发）。
+        // 顺序：先源/边沿 → 再跟源开关（勾选事件会先按当前 Vpp 算一次）→ 不跟源才写方案里的电平；
+        // 后面应用 DG 时 GenVppBox 变化会再次 SyncSingleTrigFollow，电平按新 Vpp/4 对齐。
+        SetComboText(TrigSingleSourceBox, p.TrigSingleSource);
+        SetComboText(TrigSingleEdgeBox, p.TrigSingleEdge);
+        TrigSingleFollowCheck.IsChecked = p.TrigSingleFollow;
+        if (!p.TrigSingleFollow) TrigSingleLevelBox.SetBaseValue(p.TrigSingleLevel);
         // 信号发生器（仅设波形，不改输出开关，守住安全）
         if (p.HasDg && _dg?.IsOpen == true)
         {
@@ -5921,6 +5948,7 @@ public partial class MainWindow : Window
             await Task.Run(() => _dg!.SetSine(freq, vpp, offs, phase));
             await ReadDgStatusCoreAsync();
             await ApplyFollowAsync();
+            SyncSingleTrigFollow();   // 方案里的 Vpp 已生效：单次源跟随电平时再对齐到 新 Vpp/4
         }
         // 电源（2026-12-14 纳入方案组）：仅设模式与电压/电流。模式不变时不碰输出开关；
         // 模式变化时设备联动（串联/并联），带输出切换不安全——先关两路输出并提示用户手动开。
@@ -6192,20 +6220,41 @@ public partial class MainWindow : Window
 
     private async void SaveAll_Click(object sender, RoutedEventArgs e)
     {
+        // [12-18] 保存 25M×4 通道要几十秒，期间再点保存不再排队第二次（否则同一帧保存两遍、日志像“前后保存两次”）
+        if (_saveGate.CurrentCount == 0)
+        {
+            Log("保存正在进行中，请等待本次保存完成（重复点击已忽略）");
+            return;
+        }
         await RunUiAsync(async () =>
         {
             var prefix = PromptSavePrefix();
             if (prefix == null) return;
+            if (_saveGate.CurrentCount == 0)
+            {
+                Log("保存正在进行中，请等待本次保存完成（重复点击已忽略）");
+                return;
+            }
             await SaveToPrefixCoreAsync(prefix, true);
         });
     }
 
     private async void SaveScreenshot_Click(object sender, RoutedEventArgs e)
     {
+        if (_saveGate.CurrentCount == 0)
+        {
+            Log("保存正在进行中，请等待本次保存完成（重复点击已忽略）");
+            return;
+        }
         await RunUiAsync(async () =>
         {
             var prefix = PromptSavePrefix();
             if (prefix == null) return;
+            if (_saveGate.CurrentCount == 0)
+            {
+                Log("保存正在进行中，请等待本次保存完成（重复点击已忽略）");
+                return;
+            }
             await SaveToPrefixCoreAsync(prefix, false);
         });
     }
@@ -6312,6 +6361,20 @@ public partial class MainWindow : Window
         await _saveGate.WaitAsync();
         try
         {
+            // [12-18] 保存全程独占示波器：期间其它入口的仪器操作直接拒绝（见 ScopeClient.BeginExclusive），
+            // 不会插进 4 通道 RAW 分段读取中间把帧/挡位改掉；按钮置灰 + 状态栏显示进度。
+            // [12-19 M1] 回滚开关（v1.1 方案 5.4）：设环境变量 SWB_SAVE_EXCLUSIVE=0 旁路保存独占。
+            // 正常绝不要设——旁路后后台轮询/用户操作会插进 RAW 分段读取，回到 12-18 的串包/覆盖问题。
+            using var ioLease = Environment.GetEnvironmentVariable("SWB_SAVE_EXCLUSIVE") == "0"
+                ? (IDisposable?)null
+                : scope.BeginExclusive("保存数据");
+            await OnUiAsync(() =>
+            {
+                SaveCard.SaveAllButton.IsEnabled = false;
+                SaveCard.SaveShotButton.IsEnabled = false;
+                SaveStatusText.Text = "保存中: 准备…";
+                SaveStatusText.ToolTip = "保存进行中，请勿操作示波器";
+            });
             // [12-13 用户要求] 保存前自动刷新时间戳：自动时间戳开头的前缀换成当前时刻并回写输入框；
             // 自定义前缀原样保存。统一放在入口处，UI 按钮 / 远端脚本 / 复位捕获自动保存全部覆盖。
             prefix = RefreshPrefixTimestamp(prefix);
@@ -6331,6 +6394,7 @@ public partial class MainWindow : Window
 
             string? shotPath = null;
             string? csvPath = null;
+            string? csvTmp = null;
             WaveCsvCapture? csvCap = null;
             string? beforeCursor = null;
             bool wasRunning = false;
@@ -6341,7 +6405,9 @@ public partial class MainWindow : Window
             {
                 var before = await Task.Run(() => scope.Query(":TRIG:STAT?"));
                 App.WriteDiagnostic($"save begin before={before}", "SaveCsv");
-                wasRunning = before != "STOP";
+                // [12-19 M1] 入口状态机（SaveEntryPlanner，自检覆盖）：只有 STOP 直接读；
+                // TD/WAIT/AUTO/未知一律先单次归一（12-18 09:54 事故中 TD 被放行进 RAW 是根因之一）。
+                wasRunning = SaveEntryPlanner.Plan(before) != SaveEntryPlanner.ReadDirect;
                 // 帧时间口径与单次布防一致（≈14 格 × s/div），单次等待预算按时基伸缩
                 double frameSec = await OnUiAsync(TimebaseFrameSeconds);
                 string stopState = before;
@@ -6415,11 +6481,8 @@ public partial class MainWindow : Window
 
                 var shot = await Task.Run(() => scope.QueryBinary(":DISP:DATA?"));
                 App.WriteDiagnostic($"save bmp ok len={shot.Length}", "SaveCsv");
-                var ext = shot.Length > 1 && shot[0] == (byte)'B' && shot[1] == (byte)'M' ? ".bmp" : ".png";
-                var shotFile = basePath + ext;
-                shotPath = shotFile;
-                await WriteBytesAtomicAsync(shotFile, shot);
-
+                // [12-18] 截图先留在内存，整次保存成功后再落盘：读取失败重试/重新单次期间只换内存里的 shot，
+                // 不会用重试帧的截图覆盖磁盘上已存在的 BMP（旧实现先把 shot 写到正式名，rescue 时再覆盖一次）。
                 string? csvFile = null;
                 if (withWaveform)
                 {
@@ -6430,11 +6493,16 @@ public partial class MainWindow : Window
                     csvFile = basePath + ".csv";
                     csvPath = csvFile;
                     Exception? csvError = null;
-                    for (int attempt = 0; attempt < 4; attempt++)
+                    // [12-19 M1] 重试上限 4→2（v1.1 审计：rescue 风暴会把状态越救越乱——12-18 09:54 现场就是
+                    // 4 次 attempt×单次重采×rescue 截图一路拖到断连）。2 次都失败即降级为「截图+错误说明」。
+                    for (int attempt = 0; attempt < 2; attempt++)
                     {
                         try
                         {
-                            csvCap = await SaveWaveformCsvAsync(scope, csvFile, rawMemory);
+                            ReportSaveProgress(attempt == 0 ? "读取波形…" : $"读取波形（第 {attempt + 1}/2 次）…");
+                            var (cap, tmp) = await SaveWaveformCsvAsync(scope, csvFile, rawMemory, ReportSaveProgress);
+                            csvCap = cap;
+                            csvTmp = tmp;
                             csvError = null;
                             break;
                         }
@@ -6443,7 +6511,8 @@ public partial class MainWindow : Window
                             csvError = ex;
                             App.WriteDiagnostic($"csv attempt {attempt + 1} failed: {ex.Message}", "SaveCsv");
                         }
-                        if (attempt == 3) break;
+                        if (attempt == 1) break;
+                        ReportSaveProgress($"波形读取失败，重新单次采集（第 {attempt + 2}/2 次）…");
                         await Task.Delay(500);
                         var rescueState = await TrySingleCompleteStopAsync(scope, frameSec);
                         App.WriteDiagnostic($"csv rescue single -> {rescueState}", "SaveCsv");
@@ -6451,9 +6520,9 @@ public partial class MainWindow : Window
                         {
                             try
                             {
-                                var shot2 = await Task.Run(() => scope.QueryBinary(":DISP:DATA?"));
-                                await WriteBytesAtomicAsync(shotFile, shot2);
-                                App.WriteDiagnostic($"rescue shot ok len={shot2.Length}", "SaveCsv");
+                                // 只更新内存截图，磁盘文件等整次保存成功后统一写（绝不在此覆盖已保存图片）
+                                shot = await Task.Run(() => scope.QueryBinary(":DISP:DATA?"));
+                                App.WriteDiagnostic($"rescue shot ok len={shot.Length}", "SaveCsv");
                             }
                             catch (Exception ex2)
                             {
@@ -6462,8 +6531,27 @@ public partial class MainWindow : Window
                         }
                     }
                     if (csvError != null)
-                        throw csvError;
+                    {
+                        // [12-19 M1] 两次都失败：按 v1.1 拍板降级为「BMP + 错误说明文件」，不让整次保存失败
+                        //（磁盘上不会出现半截 CSV——临时文件已在 SaveWaveformCsvAsync 内删除并校验过行数）。
+                        await WriteTextAtomicAsync(basePath + ".csv.error.txt",
+                            SaveDiagnostics.BuildErrorText(DateTime.Now, csvError, shot.Length));
+                        App.WriteDiagnostic("save degraded: csv failed, bmp-only with error file", "SaveCsv");
+                        Log("警告: 波形读取失败，本次只保存截图并写入 " + Path.GetFileName(basePath)
+                            + ".csv.error.txt（无 CSV）: " + csvError.Message);
+                        csvError = null;
+                        csvFile = null;
+                        csvPath = null;
+                    }
                 }
+
+                // [12-18] 整次采集全部成功后才提交文件：截图 → JSON → CSV 临时名换正式名。
+                // 中途失败时磁盘上不留半套文件，也不会出现“已保存的截图被重试帧覆盖”。
+                ReportSaveProgress("写入文件…");
+                var ext = shot.Length > 1 && shot[0] == (byte)'B' && shot[1] == (byte)'M' ? ".bmp" : ".png";
+                var shotFile = basePath + ext;
+                shotPath = shotFile;
+                await WriteBytesAtomicAsync(shotFile, shot);
 
                 // P1-2：元数据与仪器字段先回 UI 线程取值，再整份原子落盘。
                 var metaUi = await OnUiAsync(() =>
@@ -6499,7 +6587,7 @@ public partial class MainWindow : Window
                     ["scale_v_per_div"] = metaUi.Scale,
                     ["bandwidth"] = metaUi.Bw,
                     ["acquisition"] = metaUi.Acq,
-                    ["files"] = new JsonArray(shotFile, csvFile ?? "")
+                    ["files"] = csvFile == null ? new JsonArray(shotFile) : new JsonArray(shotFile, csvFile)
                 };
                 if (csvCap != null)
                 {
@@ -6514,10 +6602,20 @@ public partial class MainWindow : Window
                 }
                 await WriteTextAtomicAsync(basePath + ".json",
                     meta.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+                if (csvTmp != null && csvFile != null)
+                {
+                    File.Move(csvTmp, csvFile, overwrite: true);
+                    csvTmp = null;
+                }
             }
             catch (Exception ex)
             {
                 primaryFailure = ex;
+                if (csvTmp != null)
+                {
+                    try { if (File.Exists(csvTmp)) File.Delete(csvTmp); } catch { }
+                    csvTmp = null;
+                }
             }
             finally
             {
@@ -6539,6 +6637,14 @@ public partial class MainWindow : Window
 
             if (primaryFailure != null)
             {
+                // [12-19 M1] 顶层兜底（v1.1 方案 1.2c）：保存链失败必须落 crash.log——UI 路径的 async void
+                // 异常只会被全局处理器吞掉，这里不记就查不到；进程任何路径不退出。
+                App.WriteCrashLog(primaryFailure, "SaveToPrefixCoreAsync");
+                await OnUiAsync(() =>
+                {
+                    SaveStatusText.Text = "保存失败";
+                    SaveStatusText.ToolTip = primaryFailure.Message;
+                });
                 if (restoreFailure != null)
                     throw new InvalidOperationException(
                         primaryFailure.Message + "；另外，保存后恢复仪器运行状态失败: " + restoreFailure.Message,
@@ -6562,12 +6668,35 @@ public partial class MainWindow : Window
         }
         finally
         {
+            try
+            {
+                await OnUiAsync(() =>
+                {
+                    SaveCard.SaveAllButton.IsEnabled = true;
+                    SaveCard.SaveShotButton.IsEnabled = true;
+                });
+            }
+            catch { /* 窗口关闭途中忽略 */ }
             _saveGate.Release();
         }
     }
 
-    /// <summary>RAW 分段读取的每段点数（BYTE 格式 = 250 kB/段，远低于 ScopeClient 64 MB 块上限）。</summary>
-    private const int RawChunkPoints = 250_000;
+    /// <summary>保存状态栏进度（可从任意线程调用；只更新保存卡状态文本，不阻塞采集）。</summary>
+    private void ReportSaveProgress(string text)
+    {
+        try
+        {
+            void Apply() { try { SaveStatusText.Text = "保存中: " + text; } catch { } }
+            if (Dispatcher.CheckAccess()) Apply();
+            else _ = Dispatcher.InvokeAsync(Apply);
+        }
+        catch { /* 窗口关闭途中忽略 */ }
+    }
+
+    /// <summary>RAW 分段读取的每段点数：BYTE 格式 1 MB/段（旧值 250_000 点要 100 段/通道，切段与每段查询占了不少时间）。
+    /// 某段若超时/传输失败，CaptureRawWaveform 自动回退到 <see cref="RawChunkFallbackPoints"/> 重点该段（不降深度、不丢点）。</summary>
+    private const int RawChunkPoints = 1_000_000;
+    private const int RawChunkFallbackPoints = 250_000;
 
     /// <summary>保存 CSV 的行数上限；RAW 点数超过时按等步长抽取（仅 CSV 记录，分析用内存完整 RAW）。</summary>
     private const int RawCsvMaxRows = 1_000_000;
@@ -6575,28 +6704,49 @@ public partial class MainWindow : Window
     /// <summary>一次保存的波形抓取结果：内存波形（CH1~CH4）+ CSV 抽取信息。Mode = "RAW"（内存完整深度）或 "NORM"（屏显 1000 点）。</summary>
     private sealed record WaveCsvCapture(List<WaveformData> Waves, int RawPoints, int CsvRows, int Stride, string Mode);
 
-    private async Task<WaveCsvCapture> SaveWaveformCsvAsync(ScopeClient scope, string path, bool rawMemory = true)
+    /// <summary>
+    /// [12-18] 采 4 通道波形并写出 CSV 临时文件（不换正式名，由调用方在整次保存成功后才提交）。
+    /// 返回 (抓取结果, CSV 临时路径)。任何一步失败会删掉临时文件再抛出；progress 用于状态栏进度（任意线程）。
+    /// </summary>
+    private async Task<(WaveCsvCapture Cap, string TmpPath)> SaveWaveformCsvAsync(
+        ScopeClient scope, string path, bool rawMemory = true, Action<string>? progress = null)
     {
         var waves = new List<WaveformData>();
         double[]? sharedTimes = null;
+        // 12-13 实测：关闭显示的通道 :WAV:DATA? 永不响应 → 整个 CSV 传输挂死并拖垮 socket。
+        // 读之前先查一次 DISPlay（4 个通道只查 1 轮），关闭的通道填空数据（CSV 列结构不变）。
+        var disp = new bool[5];
         for (int ch = 1; ch <= 4; ch++)
         {
-            // 12-13 实测：关闭显示的通道 :WAV:DATA? 永不响应 → 整个 CSV 传输挂死并拖垮 socket。
-            // 读之前先查 DISPlay，关闭的通道填空数据（CSV 列结构不变）。
-            bool disp;
-            try { disp = scope.Query($":CHANnel{ch}:DISPlay?").Trim() == "1"; }
-            catch { disp = true; }
-            if (!disp)
+            try { disp[ch] = scope.Query($":CHANnel{ch}:DISPlay?").Trim() == "1"; }
+            catch { disp[ch] = true; }
+        }
+        int shownCount = Math.Max(1, Enumerable.Range(1, 4).Count(c => disp[c]));
+        int shownDone = 0;
+        for (int ch = 1; ch <= 4; ch++)
+        {
+            if (!disp[ch])
             {
                 App.WriteDiagnostic($"csv ch{ch} skipped (display off)", "SaveCsv");
                 waves.Add(new WaveformData(Array.Empty<double>(), Array.Empty<double>()));
                 continue;
             }
+            shownDone++;
             App.WriteDiagnostic($"csv ch{ch} begin ({(rawMemory ? "RAW" : "NORM")})", "SaveCsv");
             // 采波方式：RAW = 读内存完整深度波形（STOP 状态；保存链在调用前已用 :SINGle/:STOP 停稳）；
             // NORM = 只读屏显 1000 点（快速）。各通道同一帧、同一时间网格：RAW 时第 2~4 通道复用
             // 第 1 个通道的时间数组，省 3 份内存。
-            var w = await CaptureWaveformAsync(scope, ch, rawMode: rawMemory, sharedTimes: rawMemory ? sharedTimes : null);
+            int chNo = ch;
+            int chDoneBase = shownDone - 1;
+            Action<int>? onPct = progress == null || !rawMemory
+                ? null
+                : pct =>
+                {
+                    double overall = (chDoneBase + Math.Clamp(pct, 0, 100) / 100.0) / shownCount * 100.0;
+                    progress($"读取波形 CH{chNo}/4 {overall:0}%（本通道 {Math.Clamp(pct, 0, 100)}%）");
+                };
+            var w = await CaptureWaveformAsync(scope, ch, rawMode: rawMemory,
+                sharedTimes: rawMemory ? sharedTimes : null, onRawPercent: onPct);
             if (sharedTimes == null && w.Times.Length > 0) sharedTimes = w.Times;
             waves.Add(w);
             App.WriteDiagnostic($"csv ch{ch} ok pts={w.Times.Length}", "SaveCsv");
@@ -6611,39 +6761,44 @@ public partial class MainWindow : Window
         // 自动测试的误差分析直接用内存里的完整 RAW（SaveToPrefixCoreAsync 返回值），不读 CSV。
         int stride = n > RawCsvMaxRows ? (int)Math.Ceiling(n / (double)RawCsvMaxRows) : 1;
         int outRows = (n + stride - 1) / stride;
-        // P1-2：先写临时文件并校验行数，成功后再原子换入正式名（中断不会留下半截 CSV）。
+        // P1-2：先写临时文件并校验行数；正式名由调用方在整次保存成功后统一 File.Move（中断不会留下半截 CSV）。
         var tmp = path + ".tmp-" + Guid.NewGuid().ToString("N");
-        int rows = 0;
+        progress?.Invoke($"写出 CSV（{outRows} 行）…");
         try
         {
-            await using (var writer = new StreamWriter(tmp, false, new UTF8Encoding(false)))
+            // 行格式化与写盘放后台线程：25M 抽 1M 行的 ToString 循环若留在 UI 线程会让界面卡 ~1.5 s
+            int rows = await Task.Run(() =>
             {
-                await writer.WriteLineAsync("time_s,ch1_v,ch2_v,ch3_v,ch4_v");
-                for (int i = 0; i < n; i += stride)
+                int written = 0;
+                using (var writer = new StreamWriter(tmp, false, new UTF8Encoding(false)))
                 {
-                    static string Cell(WaveformData w, int idx) =>
-                        idx < w.Volts.Length && idx < w.Times.Length
-                            ? w.Volts[idx].ToString("G9", CultureInfo.InvariantCulture)
+                    writer.WriteLine("time_s,ch1_v,ch2_v,ch3_v,ch4_v");
+                    for (int i = 0; i < n; i += stride)
+                    {
+                        string Cell(WaveformData w, int idx) =>
+                            idx < w.Volts.Length && idx < w.Times.Length
+                                ? w.Volts[idx].ToString("G9", CultureInfo.InvariantCulture)
+                                : "";
+                        var t = i < timeRef.Times.Length
+                            ? timeRef.Times[i].ToString("G9", CultureInfo.InvariantCulture)
                             : "";
-                    var t = i < timeRef.Times.Length
-                        ? timeRef.Times[i].ToString("G9", CultureInfo.InvariantCulture)
-                        : "";
-                    await writer.WriteLineAsync(string.Join(",",
-                        t, Cell(waves[0], i), Cell(waves[1], i), Cell(waves[2], i), Cell(waves[3], i)));
-                    rows++;
+                        writer.WriteLine(string.Join(",",
+                            t, Cell(waves[0], i), Cell(waves[1], i), Cell(waves[2], i), Cell(waves[3], i)));
+                        written++;
+                    }
                 }
-            }
+                return written;
+            });
             if (rows != outRows)
                 throw new IOException($"CSV 行数校验失败：期望 {outRows} 行，实际写入 {rows} 行");
-            File.Move(tmp, path, overwrite: true);
         }
         catch
         {
             try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
             throw;
         }
-        App.WriteDiagnostic($"csv saved mode={(rawMemory ? "RAW" : "NORM")} rows={outRows} raw={n} stride={stride}", "SaveCsv");
-        return new WaveCsvCapture(waves, n, outRows, stride, rawMemory ? "RAW" : "NORM");
+        App.WriteDiagnostic($"csv staged mode={(rawMemory ? "RAW" : "NORM")} rows={outRows} raw={n} stride={stride}", "SaveCsv");
+        return (new WaveCsvCapture(waves, n, outRows, stride, rawMemory ? "RAW" : "NORM"), tmp);
     }
 
     /// <summary>P1-2：产物（截图/元数据）先写同目录临时文件，成功后再原子换入正式名。</summary>
@@ -6856,12 +7011,12 @@ public partial class MainWindow : Window
         catch { return (null, null); }
     }
 
-    private async Task<WaveformData> CaptureWaveformAsync(ScopeClient scope, int channel, bool rawMode = false, double[]? sharedTimes = null)
+    private async Task<WaveformData> CaptureWaveformAsync(ScopeClient scope, int channel, bool rawMode = false, double[]? sharedTimes = null, Action<int>? onRawPercent = null)
     {
         return await Task.Run(() =>
         {
             if (rawMode)
-                return CaptureRawWaveform(scope, channel, sharedTimes);
+                return CaptureRawWaveform(scope, channel, sharedTimes, onRawPercent);
             // 预览/实时刷新用 NORM（屏显 1000 点，可在运行中读；RAW 要求 STOP）。
             scope.Write($":WAV:SOUR CHAN{channel}");
             scope.Write(":WAV:MODE NORM");
@@ -6892,13 +7047,17 @@ public partial class MainWindow : Window
     /// <summary>
     /// 读取示波器采集内存的原始采样（<c>:WAV:MODE RAW</c>，BYTE 格式，必须 STOP 状态）：
     /// 用 <c>:WAV:STARt/:WAV:STOPt</c> 分段（每段 ≤ <see cref="RawChunkPoints"/> 点）逐段 <c>:WAV:DATA?</c>，
-    /// 某段读回点数 &lt; 请求段长（或 :WAV:STOP? 回读被夹紧）即视为到达实际内存末尾。
+    /// 某段读回点数 &lt; 请求段长即视为到达实际内存末尾（不再逐段查 :WAV:STOP?）。
     /// <para>RAW 下 XINCrement = 1/SampleRate（与 NORM 的 TimeScale/100 不同），时间 = xorig + 全局序号·xinc；
     /// 电压仍按 (raw − YORigin − YREFerence)·YINCrement。手册未给 YREFerence 时按 128（固定值）。</para>
     /// <para>:WAV:POIN 在 RAW 下同样设为当前段长（手册范围 1~最大存储深度）：有的固件按 POIN 决定
     /// 单次返回点数、有的按 STAR/STOP 区间，两个都设才能同时兼容。</para>
+    /// <para>[12-18] 慢/覆盖修复：① 段长 1M 点（旧 250k 要 100 段/通道），段内不再查 :WAV:STOP?；
+    /// ② 每段前查 :TRIG:STAT? 必须仍是 STOP、并比对 :WAV:PRE? 的 xinc/yinc/xorig/yorig/yref，若用户中途动过示波器
+    /// （运行/停止/改时基/改挡位）立刻抛“状态已变化”，由上层重新单次采集，绝不把两帧数据拼进同一 CSV；
+    /// ③ 单段 IO 失败先在本段重试（最多 2 次，必要时把段长回退到 250k），不必整次保存从头再来。</para>
     /// </summary>
-    private static WaveformData CaptureRawWaveform(ScopeClient scope, int channel, double[]? sharedTimes)
+    private static WaveformData CaptureRawWaveform(ScopeClient scope, int channel, double[]? sharedTimes, Action<int>? onPercent = null)
     {
         var state = scope.Query(":TRIG:STAT?", 3000).Trim();
         if (!string.Equals(state, "STOP", StringComparison.OrdinalIgnoreCase))
@@ -6921,47 +7080,67 @@ public partial class MainWindow : Window
         using var ms = new MemoryStream();
         bool haveParams = false;
         double xinc = 0, xorig = 0, yinc = 0, yorig = 0, yref = 0;
-        int start = 1, blocks = 0;
+        int chunk = RawChunkPoints;
+        int start = 1, blocks = 0, blockRetries = 0;
         while (start <= cap)
         {
-            int reqStop = (int)Math.Min(cap, (long)start + RawChunkPoints - 1);
-            scope.Write($":WAV:STAR {start}");
-            scope.Write($":WAV:STOP {reqStop}");
-            // 回读 STOP：请求区间超过实际内存时仪器可能夹紧
-            int aStop = reqStop;
+            int reqStop = (int)Math.Min(cap, (long)start + chunk - 1);
+            int rangeLen = reqStop - start + 1;
             try
             {
-                if (TryNum(scope.Query(":WAV:STOP?", 3000).Trim(), out var sv) && sv >= 1)
-                    aStop = Math.Min(reqStop, (int)Math.Floor(sv));
-            }
-            catch { /* 回读失败按请求段长处理，靠 DATA 实际长度兜底 */ }
-            if (aStop < start) break;
-            int rangeLen = aStop - start + 1;
-            scope.Write($":WAV:POIN {rangeLen}");
+                // 每段前确认示波器仍在 STOP：保存期间被切到 RUN/TD/WAIT（软件按钮已被独占拒绝，这里防前面板操作）
+                var st = scope.Query(":TRIG:STAT?", 3000).Trim();
+                if (!string.Equals(st, "STOP", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException($"保存期间示波器状态已变化（当前 {st}），需重新单次采集");
 
-            var pre = scope.Query(":WAV:PRE?", 3000);
-            var vals = pre.Split(',').Select(x => TryNum(x, out var v) ? v : 0).ToArray();
-            if (vals.Length < 10)
-                throw new InvalidOperationException("RAW 波形前导信息解析失败: " + pre);
-            int prePts = (int)Math.Max(0, vals[2]);
-            if (!haveParams)
+                scope.Write($":WAV:STAR {start}");
+                scope.Write($":WAV:STOP {reqStop}");
+                scope.Write($":WAV:POIN {rangeLen}");
+
+                var pre = scope.Query(":WAV:PRE?", 3000);
+                var vals = pre.Split(',').Select(x => TryNum(x, out var v) ? v : 0).ToArray();
+                if (vals.Length < 10)
+                    throw new InvalidOperationException("RAW 波形前导信息解析失败: " + pre);
+                int prePts = (int)Math.Max(0, vals[2]);
+                if (!haveParams)
+                {
+                    xinc = vals[4]; xorig = vals[5]; yinc = vals[7]; yorig = vals[8]; yref = vals[9];
+                    haveParams = true;
+                }
+                else if (!SameRawParams(xinc, xorig, yinc, yorig, yref, vals[4], vals[5], vals[7], vals[8], vals[9]))
+                    throw new InvalidOperationException("保存期间示波器时基/挡位被改动（波形前导参数变化），需重新单次采集");
+
+                var raw = scope.QueryBinary(":WAV:DATA?");
+                int n = Math.Min(raw.Length, rangeLen);
+                if (prePts > 0) n = Math.Min(n, prePts);
+                App.WriteDiagnostic(
+                    $"raw ch{channel} blk{blocks + 1} [{start},{reqStop}] chunk={chunk} pre={prePts} data={raw.Length} take={n}", "SaveCsv");
+                if (n <= 0) break;
+                ms.Write(raw, 0, n);
+                blocks++;
+                blockRetries = 0;
+                long got = start + (long)n - 1;
+                onPercent?.Invoke((int)Math.Min(100, got * 100 / cap));
+                // 读回点数不足请求段长 = 已经读到实际内存末尾（或回读的 STOP 被夹紧）
+                bool reachedEnd = n < rangeLen || (prePts > 0 && prePts < rangeLen);
+                start += n;
+                if (reachedEnd) break;
+            }
+            catch (Exception ex) when ((ex is IOException or TimeoutException or System.Net.Sockets.SocketException) && blockRetries < 2)
             {
-                xinc = vals[4]; xorig = vals[5]; yinc = vals[7]; yorig = vals[8]; yref = vals[9];
-                haveParams = true;
+                blockRetries++;
+                App.WriteDiagnostic(
+                    $"raw ch{channel} 段@{start} 失败（第 {blockRetries} 次重试，chunk={chunk}）: {ex.Message}", "SaveCsv");
+                Thread.Sleep(300);
+                var st2 = scope.Query(":TRIG:STAT?", 3000).Trim();
+                if (!string.Equals(st2, "STOP", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException($"保存期间示波器状态已变化（当前 {st2}），需重新单次采集");
+                if (chunk > RawChunkFallbackPoints)
+                {
+                    chunk = RawChunkFallbackPoints;
+                    App.WriteDiagnostic($"raw ch{channel} 段长回退到 {chunk} 点", "SaveCsv");
+                }
             }
-
-            var raw = scope.QueryBinary(":WAV:DATA?");
-            int n = Math.Min(raw.Length, rangeLen);
-            if (prePts > 0) n = Math.Min(n, prePts);
-            App.WriteDiagnostic(
-                $"raw ch{channel} blk{blocks + 1} [{start},{aStop}] pre={prePts} data={raw.Length} take={n}", "SaveCsv");
-            if (n <= 0) break;
-            ms.Write(raw, 0, n);
-            blocks++;
-            // 读回点数不足请求段长 = 已经读到实际内存末尾（或回读的 STOP 被夹紧）
-            bool reachedEnd = n < rangeLen || (prePts > 0 && prePts < rangeLen);
-            start = aStop + 1;
-            if (reachedEnd) break;
         }
 
         int total = (int)ms.Length;
@@ -6989,6 +7168,16 @@ public partial class MainWindow : Window
             for (int i = 0; i < total; i++) times[i] = xorig + i * xinc;
         }
         return new WaveformData(times, volts);
+    }
+
+    /// <summary>RAW 波形前导参数是否一致（xinc/xorig/yinc/yorig/yref；相对误差 1e-9）。</summary>
+    private static bool SameRawParams(
+        double xinc0, double xorig0, double yinc0, double yorig0, double yref0,
+        double xinc, double xorig, double yinc, double yorig, double yref)
+    {
+        static bool Eq(double a, double b) =>
+            Math.Abs(a - b) <= 1e-9 * Math.Max(1.0, Math.Max(Math.Abs(a), Math.Abs(b)));
+        return Eq(xinc0, xinc) && Eq(xorig0, xorig) && Eq(yinc0, yinc) && Eq(yorig0, yorig) && Eq(yref0, yref);
     }
 
     /// <summary>判断已有时间数组是否与 (xorig, xinc, n) 生成的网格一致（首尾点比对，容忍浮点累加误差）。</summary>

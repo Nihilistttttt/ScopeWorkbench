@@ -233,7 +233,7 @@ python -c "from PIL import ImageGrab; ImageGrab.grab().save(r'C:/Users/hp/AppDat
 - **证据优先**：知识库的审计结论基于只读静态证据（基线 master `0911b09`）；真机时序、固件差异、可利用性标注为“未能验证的假设”，不要把静态推断写成实测。
 - **真机纪律**：任何仪器功能先旁路 SCPI 真机验证再改代码；验证静默（不置前、不点击、被遮挡不截图）——与本文 §0 / §4 / §6 一致。
 - **更新顺序**：先改对应主题笔记（02 仪器 / 04 数据 / 05 测试 / 08 索引的行号），再更新 06 审计报告的日期/结论、09 行动清单的状态，最后回填 00 总览的基线与自检数字；不要把知识库里的 fix 描述当成已改源码。
-- **当前口径（2026-12-16）**：master/分支同前；工作区另有 12-15 晚–12-16 未提交改动（单通道校准 Version 3、`Services/DgLiveFollow.cs`、`Services/PowerLiveFollow.cs`、`MainWindow.TestHook.cs`、实机同步/心跳/测试后门、第二页与卡片改动、`AuditFixSelfTest` 351 项全过）。详见下面 §9 与 `docs/DEVLOG-2026-12-16.md`。
+- **当前口径（2026-12-16）**：master/分支同前；工作区另有 12-15 晚–12-16 未提交改动（单通道校准 Version 3、`Services/DgLiveFollow.cs`、`Services/PowerLiveFollow.cs`、`MainWindow.TestHook.cs`、实机同步/心跳/测试后门、第二页与卡片改动、`AuditFixSelfTest` 351 项全过）。详见下面 §9 与 `docs/DEVLOG-2026-12-16.md`。（**2026-12-18 更新**：上述 12-15 晚–12-16 改动已随 `3cb1864` 提交并推送；当前 HEAD `3cb1864`，工作区另有 12-18 未提交 4 文件，见 §9.7。）
 - **旧口径（2026-12-15，留档）**：master `0911b09`；修复分支 `fix/audit-2026-12-15` @ `d21b9be`（未合并、未推送）；其上工作区另有**自动校准**一整批未提交改动（新文件 `Analysis/Calibration*.cs`、`Services/CalibrationRunner|CalibrationStore|ScopeRanging.cs`、`Controls/AutoCalibrationPage.*`、`tools/CalibrationCli/`，改 `MainWindow.xaml(.cs)`、`GeneratorCard.xaml`、`AuditFixSelfTest`、`HANDOVER.md`）。离线自检 `ScopeClientSelfTest` 15/15、`GenCommandSelfTest` 142/142、`AuditFixSelfTest` 241/241；自动校准 CH1 1k/10k 闭环与联动已真机验证（两份 CSV 融合与时基/挡位公式修订已编译+自检，待在重启后的新版上真机复测一次）；CH2/第二档标称幅度/通道切换联动待实机补测。
 - **版本管理**：vault 根目录本身有 git，但 `ScopeWorkbench/` 文件夹目前未被跟踪；知识库更新不进入源码仓库的提交，按用户指示单独处理。
 ---
@@ -305,3 +305,53 @@ python -c "from PIL import ImageGrab; ImageGrab.grab().save(r'C:/Users/hp/AppDat
 | **12-16 晚实测（对调接线）** | `sweep\autotest\AT_20261216_183737\` | 1k/10k/100k ×2 帧：系统 +7.71/+9.42/+11.10 mV；S1 −21.10/−22.30/−27.40；S2 +5.85/+6.66/+10.63；S3 +1.87/+2.75/+0.47；xlsx/PNG 正常；结束时信号源与电源均 OFF 确认；编译 0/0；`scratch\pdanalysis_test` 201/201 |
 
 **自动化入口**：项目根 `AGENTS.md`（§6 本轮结论）、`docs/DEVLOG-2026-12-16.md` §12、本文件 §9.6。
+
+### 9.7 12-18 增量（未提交）：复位测试增强 / 单次源跟随源 / 方案组单次源字段 / 后门 `/scpi` / 门限 99-1
+
+> 详细记录见 `docs/DEVLOG-2026-12-16.md` 末尾 12-18 节；用户 09:52 要求暂缓并交接。工作区 `git status`：4 文件 modified（`Controls/Cards/TriggerCard.xaml`、`MainWindow.TestHook.cs`、`MainWindow.xaml.cs`、`Services/PresetStore.cs`，`+75/−1` 行），HEAD 仍 `3cb1864`；Release 编译 0/0，离线自检未重跑。
+
+| 主题 | 改动位置 | 要点 |
+|---|---|---|
+| **单次源「跟随源」** | `Controls\Cards\TriggerCard.xaml`（`TrigSingleFollowCheck`）、`MainWindow.xaml.cs`（转发属性、`SyncSingleTrigFollow`、`GenVppBox.TextChanged`/`TrigSingleFollowCheck.Checked`/`Single_Click`/`ResetCapture_Click`/`ApplyPresetCoreAsync`） | 勾选后单次触发电平 = `GenVppBox / 4`（UO 高电平≈Vpp/2，取高电平一半落在 CH4 下降沿中段；1 Vpp→0.25 V 与旧默认一致）；`/set GenVppBox` 静默设值不触发 TextChanged，靠三处入口 Sync 兜底；**用户手动键入实时跟随未实测** |
+| **方案组单次源字段** | `Services\PresetStore.cs`（`TrigSingleSource="CH4"`/`TrigSingleEdge="NEG"`/`TrigSingleLevel=0.25`/`TrigSingleFollow=false`）；`MainWindow.xaml.cs` `CaptureCurrentAsPreset`/`ApplyPresetCoreAsync` | 旧 `presets.json` 无字段读默认；应用时 `ApplyTriggerCoreAsync` 后回填，不跟随时才写电平；应用 DG 后 `ApplyFollowAsync(); SyncSingleTrigFollow();`。`PresetEditorWindow` 未收录这 4 项（待办）；往返未验 |
+| **后门 `/scpi`** | `MainWindow.TestHook.cs` `DispatchTestHookAsync`；客户端 `scratch\bd.py` | `POST /scpi {"cmd":"…","query":bool}` → `RequireScope()` → `scope.Query(cmd,4000)`/`scope.Write(cmd)`；日志 `[后门 SCPI] cmd → resp`；返回 `{ok,cmd,resp}`。**查询与后台 1.5 s 轮询并发会串包/回空/`Unable to read data…`**，只宜写命令或少量回读确认；测量读数从 BMP 截屏目读 |
+| **测量门限 99/1** | 仅仪器会话态（无代码改动） | 手册 2-106~107 `:MEASure:SETup:MAX/MID/MIN`；默认 90/50/10 → 写 MAX 99 / MIN 1 → 回读 99/1（MID 50、MODE NORM）。仪器重启/`:MEASure:THReshold:DEFault` 即失。**软件内可调门限 + `NORMal/PRECision` 模式入口是待办（用户明确本次不做）** |
+| **复位捕获实测** | `sweep\20261218_094440_…`（1 Hz）、`20261218_094633_…`（1 kHz） | 门限 99/1、初相门开、自动保存开、CH1–4 0.17 V/div、HRES 25M、D=0：1 Hz×1.000000 Vpp（0.5 s/div、`P 10 1` actual 100112 µs）第 1 次通过 φ=−20.7°（480 点/2.4 周期/492.4 mV，释放 2595.112 ms）；1 kHz×1.007799 Vpp（0.5 ms/div、`P 1000 1` actual 1005 µs、跟随源电平 0.25195 V）第 1 次通过 φ=−81.3°（298 点/1.5 周期/497.6 mV，释放 3.506 ms）；1 kHz 截屏：最大值1 556.38 mV、平均值1 178.73 mV、有效值4 424.12 mV、平均值4 368.78 mV、下降时间4 251.23 µs、上升时间4 221.34 µs、峰峰值1 `*****`、顶端值1 863.60 mV、Cnt 1 |
+| **疑点（未结）** | 1 kHz CSV / 截屏 | ① RTIMe4 221.34 µs vs 12-17（10/90%）788.9 µs：1% 下限 5 mV，残压平台≈7 mV 已高于下限，疑从平台早期起算，待 CSV 复算 1%–99% 跨越时刻；② CSV 保持段 ch3 恒 0.9407144 V 与截屏连续正弦矛盾；③ `t=0` CH4=0.257 V 与 NEG 0.25 V 触发点相符 |
+| **未完成（暂缓）** | — | 100 kHz×1.0 Vpp 复位捕获（手动 100 µs/div、`EspIntervalBox=0.2`）；光标自动定位（`:CURSOR:MODE MANual` + `:CURSor:MANual:TYPE TIME` + `SOURce CHANnel4` + `CAX/CBX`/`CXDELta?`，手册 2-52~57，保存前会关光标）；方案组往返；手动输入跟随；`/scpi` 并发；门限/模式 UI |
+| **09:54–10:00 100 kHz 保存异常** | `crash.log` tag `SaveCsv`；`sweep\20261218_095454/095627/095820_…bmp` | 三次自动保存只有 BMP；RAW 读取反复 `Unable to read data…` / `RAW 读取内存波形要求示波器处于 STOP 状态（当前触发状态 WAIT）` 与多次 rescue；09:58:20 那次（before=TD）跑到 ch1/ch2/ch3 RAW ok（09:59:29/09:59:44/10:00:00）后 10:00:01 `示波器未连接`（ch4/restore 失败）→ 进程退出（tasklist 无 ScopeWorkbench）。09:58:20 BMP：100 µs/div、25 Mpts、2 GSa/s、D 0.00 s、WAIT、四通道 510 mV/div、测量栏 Cnt 16/17 疑旧统计（未据其出结论） |
+| **现场未收尾（接手先做）** | — | 应用已退出；关窗只关 DG CH1+CH2 输出、**不关电源**（P1-7）；示波器停在 WAIT/100 µs/div/510 mV/div/D=0；电源与 DG 输出状态未知 → 启动软件后 `/state` 查 `gen`/`power`，用按钮关闭并回读确认（间隔 ≥1.5 s，勿频繁开关）。`sweep\~$复位响应测试点表_20261218.xlsx`（165 B）为 Excel 锁文件残留 |
+
+**自动化入口**：`AGENTS.md` §4.6、`docs/DEVLOG-2026-12-16.md` 12-18 节、Obsidian `09 行动清单` 顶部待办与 12-18 callout、`04/05/08/10` 的 12-18 节、`scratch\bd.py`。
+
+### 9.8 12-18 测试报告整理（完善版已交付）
+
+> 详细记录见 `docs/DEVLOG-2026-12-16.md` 12-18 报告整理节、Obsidian `10 实验日志` 对应节。
+
+- **交付物**（`D:\Libraries\Documents\`；原报告 `峰值检测测试报告_20261217.docx` 未改动）：`峰值检测测试报告_20261217_完善版.docx`（**45 页、47 图、33 表**，7,674,662 B）、`峰值检测测试报告_20261217_完善版_预览.pdf`（6,154,275 B）。
+- **数据与口径**：报告待测板1/2/3 = `autotest6/autotest8/autotest7` = 此前板①/③/②；通俗命名（差分转单端误差 = 单端正峰 − 差分正峰，原 S2；单端峰值检测误差 = UO 均值 − 单端正峰，原 S3；系统误差 = UO 均值 − 差分正峰，原 Sys，等于前两者之和；系统误差/% = 系统误差 / 差分正峰 × 100%）；正常区 86 公共点（0.1–2.9 Vpp × 3 频去 1.0 Vpp@500 Hz）；结构：一 配置与环境 / 二三四 各板（x.1–x.4 指标、x.5 复位测试占位、x.6 小结）/ 五 对比与结论（表 30 + 8 幅对比图）/ 六 整理说明 / 附录 A–C（表 31–33）。
+- **结论**：可用上限 待测板1 **3.7 Vpp**（仅 3.8 Vpp@100 kHz 下垂）、待测板2 **3.7 Vpp**（3.8 Vpp@500 Hz/100 kHz 塌陷，与保持复位比较器阈值≈1.92 V 相符）、待测板3 **2.9 Vpp**（3.0 Vpp 三频同时塌陷、1 Hz 下垂明显）；**不再统一按 3.7 Vpp**；推荐 100 kHz、0.8–1.8 Vpp（三板 |系统误差| ≤ 2.9 mV）。
+- **脚本/流程**（`C:\Users\hp\WorkBuddy\2026-12-15-16-06-10\scratch\report_build\`）：`charts.py`（38 张曲线 PNG：17.0×8.2 cm、300 dpi、图名在上、图例在下、频率轴至 100 kHz、幅度轴 0.2 V 主刻度/0.1 V 次网格）→ `build.py`（BLOCKS → docx，模板 `scratch\report_inspect\src_copy.docx`，直写完善版路径）→ 复制 `out_check.docx` → `topdf.ps1`（Word COM 导出 PDF、统计页数）→ pymupdf 渲染 `pages\pNN.png` 抽查 → 复制预览 PDF。只改文字/题注时只需重跑 `build.py`。
+- **版式要点**：图题在图下、表题在表下（图片段/表格末行 keepNext 与题注同页，表题段无 keepNext，小表整体不跨页）；负号统一 U+2212（`docx_kit.esc()` 正则，保护日期/型号中的 ASCII 连字符）；校验：47 个图题紧随图片段、33 个表题紧随表格、无 ASCII 负号残留。
+- **待交接**：① 三块板复位测试未做（报告 2.5/3.5/4.5 为占位）；② 报告 1.2 节「±2.5 V 经 100 Ω 电阻分压得 ±1 V 复位信号」「ESP8266 由示波器单独供电」待用户核对；③ 原报告 10:40 Word 保存是否并入待确认；④ `D:\Libraries\Documents\~$检测测试报告_20261217.docx` 为残留锁文件；⑤ p41 一处 U+2212 负号在行末断行，未处理。
+
+**自动化入口**：`AGENTS.md` §4.6、`docs/DEVLOG-2026-12-16.md` 12-18 报告整理节、Obsidian `00/02/05/07/08/09/10`。
+
+### 9.9 12-18 下午：复位响应测试分析并入报告（报告 58 页 / 58 图 / 38 表）
+
+> 详细记录见 `docs/DEVLOG-2026-12-16.md` 末尾「12-18 15:20~16:10」节、Obsidian `10 实验日志` 对应节。只做离线分析与文档更新，未碰仪器、未改源码。
+
+- **输入**：`C:/Users/hp/Documents/ScopeWorkbench/sweep/复位响应测试点表_20261218.xlsx`（26 测点：板① 9、板② 8、板③ 9；**板归属以测点表 B 列为准**，编号前缀/文件名时间戳/JSON 不可信）；`sweep\` 下 12-18 13:40–15:30 的 BMP/CSV/JSON 帧。报告板号：待测板1=板①（场效应管复位，autotest6）、待测板2=板③（TMUX7219RQXR，autotest8）、待测板3=板②（上一版三极管，autotest7）。
+- **分析脚本/数据**（本工作区 `C:\Users\hp\WorkBuddy\2026-12-18-15-31-28\analysis\`）：`analyze5.py`（`reset_points.json`，27 项：24 OK / 3 BAD_CSV / 1 NO_CSV_SCREEN）→ `mk_reset_data.py`（`reset_data.json`，已拷到 `report_build\`）。
+- **口径**（报告新增 1.6 节）：`t_rel` = CH3 钳位（>0.62 V 或 >1.88 V）最长连续游程终点；`tf` = CH4 下降沿 50% 穿越；`V_res` = 钳位区间 CH4 末 20% 均值（报告只用绝对残压 mV；16:2x 起不用残压比）；`V_hi` = 前 8% 中值；`t_dis` = 90%→10%；`t_chg(99%)` = 释放到 UO 升到 V_res+0.99(V_hi−V_res)；φ = 释放后 CH3 拟合 `A·sin(ω(t−t_rel)+φ)+DC`（skip 0.5T @≥10 kHz / max(30 µs, 0.02T) @≤1 kHz，φ≤0 过初相门）。1 Hz 组只看放电/残压；充电考核点 100 kHz（B/C/E），t_chg(99%) < 1 ms 通过。CSV 时间轴可信（实测频率/幅度与设定一致）；**JSON 的 generator/timebase/scale 与文件名前缀取自界面输入框，不可用**。
+- **异常帧**：`142003`（板① E 100 kHz 2.9 Vpp）CSV 坏块 → 截图读数（V_hi 1.426 V、V_res 33.33 mV、t_dis 2.208 µs、10–90% 1311.3 µs）；`140819`（板③ D 10 kHz 1.0 Vpp）无 CSV → 截图（0.496 V、5.0 mV、t_dis 209.29 µs、10–90% 322.20 µs、hold 2.45 ms 估读）；`135655`（板③ B 3.7 Vpp）、`141202`（板③ D 1 Hz 1.0 Vpp）CSV 错帧（实为 10 kHz 稳态 / 1 Hz 2.9 Vpp 稳态）且截图无复位段 → 缺测待重测；备用帧 `133222`（疑板③ B 早期、100 kHz 3.715 Vpp）仅作 3.5 节参考注未计统计（残压 18.4 mV、t_dis 114.5 µs、t_chg 1571.1 µs、φ +170.2°）。
+- **结果**：待测板1 t_dis 0.827–1.261 µs（1 Hz 7.95 µs 仅上限）、残压 14.5–21.9 mV（3.7 Vpp 组 21.1–21.9 mV，1.0 Vpp 组 14.5–17.5 mV；E 点截图 33.33 mV）、100 kHz t_chg：1.0 Vpp 399.2 µs 过 / 3.7 Vpp 1782.3 µs 不过 / 2.9 Vpp 截图 10–90% 1311.3 µs 不过；待测板2 残压最低 0.02–9.35 mV（高幅）、4.23–5.61 mV（1.0 Vpp 组 4.23–5.00 mV，D 10 kHz 截图 5.0 mV；E 点 5.61 mV）、t_dis 106–120 µs、t_chg：1.0 Vpp 440.9 µs 过 / 2.9 Vpp 1225.7 µs 不过（B、D 1 Hz 缺测）；待测板3 残压最高 18.5–25.0 mV（2.9 Vpp 组 18.5–22.0 mV；1.0 Vpp 组 20.4–25.0 mV，C 100 kHz 24.98 mV 最高）、t_dis 30.9–50.4 µs、t_chg 6318.9 µs（1.0 Vpp）/ 22984.6 µs（2.9 Vpp）全部不过（约另两板 13–16 倍）。22 个 CSV 测点 13 个过初相门（59%）。
+- **交付物**（`D:\Libraries\Documents\`；原报告未改；上一版备份在 `report_build\backup_1211\`）：`峰值检测测试报告_20261217_完善版.docx` **58 页、58 图、38 表**（9,627,191 B）+ `…_预览.pdf`（7,996,862 B）。`build.py` 新增 `RESET/RP/rp/rv`、`tab_reset`/`tab_shot`/`reset_section`、1.6 节、5.3 复位响应对比；`charts_reset.py` 新增 `wave_fig/metric_fig/cmp_fig/to_png`（r1/r2/r3_wave、r1/r2/r3_metric、cmp_reset、shot_*.png）。新图号 16/17/18、31–35、48/49、58；新表号 12/13、23/24、34。
+- **待办**：① 重测待测板2（板③）B 点 100 kHz 3.7 Vpp、D 点 1 Hz 1.0 Vpp；② 是否用 `133222` 补板③ B 待用户确认；③ 测点表 K–T 列未回填；④ 报告 1.2 节两处（100 Ω 分压 ±1 V、ESP8266 由示波器单独供电）仍待用户核对。
+
+### 9.10 12-18 16:2x：报告残压口径改为绝对残压（mV），不用残压比
+
+- **用户指正**：“不要用残压比，而是用实际的残压（mV）”。
+- **改动**（`report_build\charts_reset.py`、`build.py`）：`metric_fig(b)` 左图由残压比 % 改为 V_res/mV（纵轴上限 板1 40 / 板2 12 / 板3 30 mV，刻度 10/2/5）；`cmp_fig()` 左图改 100 kHz 残压 mV（0–40 mV），柱标数值；“残压比”列从表 12/23/34 删除（11 列 → 10 列），表 35 对比行改为“复位残压 V_res（100 kHz）/mV”；1.6 定义、各板 x.5 正文/图题、x.6 小结（5）、5.3（1）、5.4（7）、六（8）全部改为 mV 表述（如 待测板1 3.7 Vpp 组 21.1–21.9 mV、1.0 Vpp 组 14.5–17.5 mV、E 33.33 mV；板2 0.02–9.35 / 4.23–5.00 / 5.61 mV；板3 18.5–22.0 / 20.4–25.0 mV，C 24.98 mV 最高）。
+- **产物**：仍 **58 页 / 58 图 / 38 表**；本地 `out_check.docx` 9,636,708 B、`out_check.pdf` 7,992,462 B（PDF 文本“残压比/ratio”=0）；PDF 已覆盖 `D:\Libraries\Documents\峰值检测测试报告_20261217_完善版_预览.pdf`；**D 盘 docx 16:2x 仍被 Word/WPS 占用，覆盖未完成**（新版在 `report_build\out_check.docx`，关闭后复制）。残压比版（58 页，9,627,191 B / 7,996,862 B）备份在 `report_build\backup_1218_58p\`。
+- **未决（软件保存问题）**：用户同日报告“每次保存很久（貌似前后保存两次）、保存期间动示波器会覆盖已保存图片”；诊断见下一节/DEVLOG，修复待定。
