@@ -50,6 +50,15 @@ public sealed class PresetEditorWindow : Window
     private readonly TextBox _timebase = new();
     private readonly ComboBox _trigSrc = new(), _trigEdge = new();
     private readonly TextBox _trigLevel = new();
+    // [12-19 M4] 单次触发源行（SINGLE / 自动捕获复位专用）——方案组「两种触发源」的编辑入口。
+    private readonly ComboBox _singleSrc = new(), _singleEdge = new();
+    private readonly TextBox _singleLevel = new();
+    private readonly CheckBox _singleFollow = new()
+    {
+        Content = "跟随源（电平 = 信号源 Vpp / 4）",
+        VerticalAlignment = VerticalAlignment.Center,
+        Margin = new Thickness(14, 0, 0, 0)
+    };
     private readonly CheckBox[] _chEn = new CheckBox[4];
     private readonly ComboBox[] _chBw = new ComboBox[4];
     private readonly TextBox[] _chScale = new TextBox[4];
@@ -191,6 +200,25 @@ public sealed class PresetEditorWindow : Window
         tr.Children.Add(Lbl("边沿", 14, 4)); tr.Children.Add(_trigEdge);
         tr.Children.Add(Lbl("电平 (V)", 14, 4)); tr.Children.Add(Bx(_trigLevel));
         tbCard.Body.Children.Add(tr);
+        // [12-19 M4] 单次触发源（第二种触发源）：与常规触发源并列保存/应用，自动捕获复位用它布防。
+        _singleSrc.ItemsSource = new List<string> { "CH1", "CH2", "CH3", "CH4" };
+        _singleSrc.Height = 30;
+        _singleEdge.ItemsSource = new List<string> { "POS", "NEG" };
+        _singleEdge.Height = 30;
+        var tr2 = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) };
+        tr2.Children.Add(Lbl("单次源", 0, 4)); tr2.Children.Add(_singleSrc);
+        tr2.Children.Add(Lbl("边沿", 14, 4)); tr2.Children.Add(_singleEdge);
+        tr2.Children.Add(Lbl("电平 (V)", 14, 4)); tr2.Children.Add(Bx(_singleLevel));
+        tr2.Children.Add(_singleFollow);
+        tbCard.Body.Children.Add(tr2);
+        tbCard.Body.Children.Add(new TextBlock
+        {
+            Text = "单次源用于 SINGLE / 自动捕获复位：电平应位于保持线（≈Vpp/4）上，NEG 捕获复位下降沿；勾选跟随源后电平自动 = Vpp/4。",
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = new SolidColorBrush(Color.FromRgb(0x5A, 0x6B, 0x84)),
+            Margin = new Thickness(0, 6, 0, 0),
+            FontSize = 12
+        });
         sp.Children.Add(tbCard.Root);
 
         // ---- 四通道（紫） ----
@@ -330,6 +358,11 @@ public sealed class PresetEditorWindow : Window
         _trigLevel.Text = Num(_p.TrigLevel);
         SelectCombo(_trigSrc, _p.TrigSource);
         SelectCombo(_trigEdge, _p.TrigEdge);
+        // [12-19 M4] 单次触发源回填（旧 presets.json 无这些字段时用默认值 CH4/NEG/0.25/不跟随）。
+        _singleLevel.Text = Num(_p.TrigSingleLevel);
+        SelectCombo(_singleSrc, _p.TrigSingleSource);
+        SelectCombo(_singleEdge, _p.TrigSingleEdge);
+        _singleFollow.IsChecked = _p.TrigSingleFollow;
 
         var chans = _p.NormalizedChannels();
         for (int ch = 0; ch < 4; ch++)
@@ -404,6 +437,11 @@ public sealed class PresetEditorWindow : Window
             TrigSource = ComboStr(_trigSrc, _p.TrigSource),
             TrigEdge = ComboStr(_trigEdge, _p.TrigEdge),
             TrigLevel = D(_trigLevel, _p.TrigLevel),
+            // [12-19 M4] 两种触发源一起带回（单次源空值回退到原方案值）。
+            TrigSingleSource = ComboStr(_singleSrc, _p.TrigSingleSource),
+            TrigSingleEdge = ComboStr(_singleEdge, _p.TrigSingleEdge),
+            TrigSingleLevel = D(_singleLevel, _p.TrigSingleLevel),
+            TrigSingleFollow = _singleFollow.IsChecked == true,
             HasDg = _hasDg.IsChecked == true,
             DgFreq = D(_dgFreq, _p.DgFreq),
             DgPhase = D(_dgPhase, _p.DgPhase),
