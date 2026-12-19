@@ -152,6 +152,8 @@ public partial class MainWindow : Window
     private bool _espHigh;
     // P0-5：桌面保存与远程 save 共用同一把保存锁，避免 STOP/RUN 互相踩踏。
     private readonly SemaphoreSlim _saveGate = new(1, 1);
+    // [12-19 M2] 托盘图标（托盘模式才有实例； normal 模式恒 null）。
+    private Controls.TrayIcon? _trayIcon;
     // 上次成功应用的频率（Hz 基值）按通道记在 _genCh[n].LastAppliedFreq（双通道各自有基线），
     // ESP 跟随源增强用它判断"频率是否变化"。
 
@@ -179,6 +181,30 @@ public partial class MainWindow : Window
     private System.Windows.Controls.TextBox SavePrefixBox => SaveCard.SavePrefixBox;
     // [12-19] RAW/屏幕保存模式开关（SaveCard 内控件，转发到本类供保存链与后门 /save 读取）。
     private System.Windows.Controls.CheckBox SaveRawModeCheck => SaveCard.SaveRawModeCheck;
+
+    /// <summary>
+    /// [12-19 M2] 托盘模式：Loaded 后安装托盘图标并隐藏主窗口（不进任务栏）。
+    /// 托盘安装失败时降级：窗口仍可经后门 /show 调出，功能不受影响。
+    /// </summary>
+    public void EnableTrayHide()
+    {
+        Loaded += (_, _) =>
+        {
+            _trayIcon = new Controls.TrayIcon();
+            bool ok = _trayIcon.Install(this,
+                showMainWindow: null,
+                quitApplication: () =>
+                {
+                    App.TrayQuitRequested = true;
+                    Application.Current.Shutdown();
+                });
+            Hide();
+            if (ok)
+                _trayIcon.ShowBalloon("ScopeWorkbench 已最小化到托盘", "双击托盘图标或调用后门 /show 恢复完整界面。");
+            else
+                Log("托盘图标安装失败（降级）：可用后门 /show 调出主窗口");
+        };
+    }
 
     private System.Windows.Controls.TextBlock GenStatusText => GeneratorCard.GenStatusText;
     private System.Windows.Controls.ComboBox GenWaveCombo => GeneratorCard.GenWaveCombo;
@@ -302,6 +328,15 @@ public partial class MainWindow : Window
 
         Loaded += MainWindow_Loaded;
         Loaded += (_, _) => ApplyUiSettings(_uiSettings);
+
+        // [12-19 M2] 托盘模式：点 X = 隐藏到托盘（不退出、不关设备）；退出只走托盘菜单或后门 /quit。
+        Closing += (_, e) =>
+        {
+            if (!App.TrayMode || App.TrayQuitRequested) return;
+            e.Cancel = true;
+            Hide();
+            _trayIcon?.ShowBalloon("ScopeWorkbench 已最小化到托盘", "双击托盘图标或调用后门 /show 恢复完整界面。");
+        };
         Closing += MainWindow_Closing;
 
         // [诊断插桩]（用户报告：关闭波形预览后主窗变单列，探针未复现掉最大化）：

@@ -33,6 +33,9 @@ public partial class MainWindow
     private readonly object _testLogLock = new();
     private readonly Queue<(long Seq, string Line)> _testLogRing = new();
     private long _testLogSeq;
+    // [12-19 M3] 可选鉴权令牌（StartTestHook 时快照自 settings.TestHookToken；空 = 不鉴权）与 /click 防抖表。
+    private string _testHookToken = "";
+    private readonly Dictionary<string, long> _lastClickTicks = new();
 
     private void TestLogAppend(string line)
     {
@@ -46,6 +49,8 @@ public partial class MainWindow
     private void StartTestHook()
     {
         if (_settings == null || !_settings.TestHookEnabled) return;
+        // [12-19 M3] 令牌快照（settings 变化不影响本次会话）。
+        _testHookToken = _settings.TestHookToken ?? "";
         int port = _settings.TestHookPort;
         if (port < 1024 || port > 65535) port = 18765;
         try
@@ -104,6 +109,30 @@ public partial class MainWindow
             if (first.Length < 2) return;
             string method = first[0].ToUpperInvariant();
             string target = first[1];
+            // [12-19 M3] 可选鉴权：settings.TestHookToken 非空时必须带 X-Hook-Token 头或
+            // Authorization: Bearer …（恒时比较）；GET /health 免鉴权（探测用）。
+            // 失败回 401 JSON（状态行保持 200，AI 按 ok/code 判定，与 busy 409 口径一致）。
+            string? headerToken = null;
+            for (int i = 1; i < lines.Length; i++)
+            {
+                int k = lines[i].IndexOf(':');
+                if (k <= 0) continue;
+                var name = lines[i][..k].Trim();
+                var val = lines[i][(k + 1)..].Trim();
+                if (name.Equals("X-Hook-Token", StringComparison.OrdinalIgnoreCase))
+                    headerToken = val;
+                else if (name.Equals("Authorization", StringComparison.OrdinalIgnoreCase)
+                         && val.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+                    headerToken = val[7..].Trim();
+            }
+            bool isHealthProbe = first[1].StartsWith("/health", StringComparison.Ordinal);
+            if (!string.IsNullOrEmpty(_testHookToken) && !isHealthProbe
+                && !FixedTimeEquals(headerToken ?? "", _testHookToken))
+            {
+                await WriteHookResponseAsync(ns, ct, JsonSerializer.Serialize(new Dictionary<string, object?>
+                { ["ok"] = false, ["code"] = 401, ["error"] = "缺少或错误的 X-Hook-Token（settings.json TestHookToken）" })).ConfigureAwait(false);
+                return;
+            }
             int contentLength = 0;
             for (int i = 1; i < lines.Length; i++)
             {
@@ -123,20 +152,26 @@ public partial class MainWindow
             string bodyText = Encoding.UTF8.GetString(body, 0, got);
 
             string json = await DispatchTestHookAsync(method, target, bodyText).ConfigureAwait(false);
-            var payload = Encoding.UTF8.GetBytes(json);
-            var header = Encoding.ASCII.GetBytes(
-                "HTTP/1.1 200 OK\r\n" +
-                "Content-Type: application/json; charset=utf-8\r\n" +
-                $"Content-Length: {payload.Length}\r\n" +
-                "Connection: close\r\n\r\n");
-            await ns.WriteAsync(header, ct).ConfigureAwait(false);
-            await ns.WriteAsync(payload, ct).ConfigureAwait(false);
-            await ns.FlushAsync(ct).ConfigureAwait(false);
+            await WriteHookResponseAsync(ns, ct, json).ConfigureAwait(false);
         }
         catch
         {
             // 测试后门：任何请求异常都不能影响主程序
         }
+    }
+
+    /// <summary>[12-19 M3] 统一响应写出（200 状态行 + JSON；401/409/403 语义在 JSON 的 ok/code 里表达）。</summary>
+    private static async Task WriteHookResponseAsync(NetworkStream ns, CancellationToken ct, string json)
+    {
+        var payload = Encoding.UTF8.GetBytes(json);
+        var header = Encoding.ASCII.GetBytes(
+            "HTTP/1.1 200 OK\r\n" +
+            "Content-Type: application/json; charset=utf-8\r\n" +
+            $"Content-Length: {payload.Length}\r\n" +
+            "Connection: close\r\n\r\n");
+        await ns.WriteAsync(header, ct).ConfigureAwait(false);
+        await ns.WriteAsync(payload, ct).ConfigureAwait(false);
+        await ns.FlushAsync(ct).ConfigureAwait(false);
     }
 
     private async Task<string> DispatchTestHookAsync(string method, string rawTarget, string bodyText)
@@ -285,6 +320,53 @@ public partial class MainWindow
                 }
             }
 
+            // [12-19 M2] 运行模式与窗口控制：POST /uimode {"mode":"tray"|"normal"}、POST /show（恢复完整界面）、
+            // POST /quit（busy 时拒绝；置 TrayQuitRequested 后 Shutdown，绕过托盘模式的隐藏式 Closing）。
+            if (method == "POST" && path == "/uimode")
+            {
+                using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(bodyText) ? "{}" : bodyText);
+                string mode = doc.RootElement.TryGetProperty("mode", out var mEl) && mEl.ValueKind == JsonValueKind.String
+                    ? mEl.GetString() ?? "" : "";
+                if (mode != "tray" && mode != "normal")
+                    return JsonSerializer.Serialize(new Dictionary<string, object?>
+                    { ["ok"] = false, ["error"] = "mode 必须是 tray 或 normal" });
+                bool tray = mode == "tray";
+                if (App.TrayMode != tray)
+                {
+                    App.SetTrayMode(tray);
+                    await Dispatcher.InvokeAsync(() =>
+                    {
+                        if (tray) { ShowInTaskbar = false; Hide(); }
+                        else { Show(); ShowInTaskbar = true; WindowState = WindowState.Normal; Activate(); }
+                    });
+                }
+                return JsonSerializer.Serialize(new Dictionary<string, object?> { ["ok"] = true, ["uiMode"] = mode });
+            }
+            if (path == "/show")
+            {
+                App.SetTrayMode(false);
+                await Dispatcher.InvokeAsync(() =>
+                {
+                    Show();
+                    ShowInTaskbar = true;
+                    WindowState = WindowState.Normal;
+                    Activate();
+                });
+                return JsonSerializer.Serialize(new Dictionary<string, object?> { ["ok"] = true, ["uiMode"] = "normal" });
+            }
+            if (method == "POST" && path == "/quit")
+            {
+                if (_saveGate.CurrentCount == 0)
+                    return JsonSerializer.Serialize(new Dictionary<string, object?>
+                    { ["ok"] = false, ["code"] = 409, ["error"] = "保存正在进行中，禁止退出；稍后再试" });
+                await Dispatcher.InvokeAsync(() =>
+                {
+                    App.TrayQuitRequested = true;
+                    Application.Current.Shutdown();
+                });
+                return JsonSerializer.Serialize(new Dictionary<string, object?> { ["ok"] = true });
+            }
+
             // [12-16 晚] 只下发单个 CH 行（供把 CH4 的 UO 读数细调挡位/偏置：先 /set CH4.ScaleBox、CH4.OffsetBox，
             // 再 POST /applych {"ch":4}；不走 ChannelApplyButton，避免连带重写 MATH 行与弹数学菜单）。
             if (method == "POST" && path == "/applych")
@@ -371,6 +453,8 @@ public partial class MainWindow
         {
             ["ok"] = true,
             ["ts"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff"),
+            // [12-19 M2] 运行模式（tray = AI 托盘模式；/uimode、/show 可切换）。
+            ["uiMode"] = App.TrayMode ? "tray" : "normal",
             ["devices"] = new Dictionary<string, object?>
             {
                 ["scopeConnected"] = _scope?.IsConnected == true,
@@ -528,6 +612,15 @@ public partial class MainWindow
 
     private string TestClick(string target)
     {
+        // [12-19 M3] 防抖：同一目标 100ms 内重复 /click 忽略（防 AI 重试风暴向 UI 消息队列插队）。
+        long now = Environment.TickCount64;
+        lock (_testLogLock)
+        {
+            if (_lastClickTicks.TryGetValue(target, out var last) && now - last < 100)
+                return JsonSerializer.Serialize(new Dictionary<string, object?>
+                { ["ok"] = false, ["code"] = 429, ["error"] = $"目标 {target} 在 100ms 内已点击过，本次防抖忽略" });
+            _lastClickTicks[target] = now;
+        }
         var el = FindTestElement(target);
         if (el == null)
             return JsonSerializer.Serialize(new Dictionary<string, object?> { ["ok"] = false, ["error"] = $"找不到控件 {target}" });
@@ -660,5 +753,16 @@ public partial class MainWindow
             default:
                 return JsonSerializer.Serialize(new Dictionary<string, object?> { ["ok"] = false, ["error"] = $"控件 {target} 不支持设值（{el.GetType().Name}）" });
         }
+    }
+
+    /// <summary>[12-19 M3] 恒时字符串比较（防时序侧信道；长度不等直接 false 无侧信道风险）。</summary>
+    private static bool FixedTimeEquals(string a, string b)
+    {
+        var ab = Encoding.UTF8.GetBytes(a);
+        var bb = Encoding.UTF8.GetBytes(b);
+        if (ab.Length != bb.Length) return false;
+        int diff = 0;
+        for (int i = 0; i < ab.Length; i++) diff |= ab[i] ^ bb[i];
+        return diff == 0;
     }
 }

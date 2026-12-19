@@ -66,6 +66,18 @@ public sealed class AppSettings
     public int TestHookPort { get; set; } = 18765;
 
     /// <summary>
+    /// [12-19 M2] 界面运行模式：normal = 完整页面（默认）；tray = AI 自动化托盘模式
+    /// （不打开完整页面，仅系统托盘小图标 + 测试后门）。启动参数 --tray/--normal 优先于此配置。
+    /// </summary>
+    public string UiMode { get; set; } = "normal";
+
+    /// <summary>
+    /// [12-19 M3] 测试后门可选鉴权令牌：空 = 不鉴权（保持既有 AI 流程兼容）；
+    /// 非空时所有请求必须带 <c>X-Hook-Token</c> 头或 <c>Authorization: Bearer …</c>（恒时比较），/health 免鉴权。
+    /// </summary>
+    public string TestHookToken { get; set; } = "";
+
+    /// <summary>
     /// 手机控制的监听接口：hotspot = Windows 热点网卡（192.168.137.x），loopback = 仅本机 127.0.0.1。
     /// 远程服务默认关闭，不会在启动时自动监听；该字段只保存用户显式启动时选择的接口。
     /// </summary>

@@ -1,17 +1,77 @@
 ﻿using System.Configuration;
 using System.Data;
 using System.IO;
+using System.Threading;
 using System.Windows;
 using System.Windows.Threading;
+using ScopeWorkbench.Services;
 
 namespace ScopeWorkbench;
 
-/// <summary>
-/// Interaction logic for App.xaml
-/// </summary>
 public partial class App : Application
 {
     private static readonly object CrashLogLock = new();
+
+    /// <summary>[12-19 M2] 供后门 /uimode、/show 切换运行模式（App 类外的写入口）。</summary>
+    public static void SetTrayMode(bool tray) => TrayMode = tray;
+
+    /// <summary>[12-19 M2] 托盘模式：主窗隐藏、仅托盘图标 + 测试后门（AI 自动化）。</summary>
+    public static bool TrayMode { get; private set; }
+
+    /// <summary>[12-19 M2] 托盘菜单「退出」置位后 Closing 不再隐藏（走真实关闭流程）。</summary>
+    public static bool TrayQuitRequested { get; set; }
+
+    private static EventWaitHandle? _showMainEvent;
+
+    protected override void OnStartup(StartupEventArgs e)
+    {
+        base.OnStartup(e);
+
+        // [12-19 M2] 单实例互斥：防双开抢 SCPI 连接（ScopeClient 独占连接）。
+        // 已有实例时唤醒其主窗口（命名事件）并退出本实例。
+        bool createdNew;
+        var mutex = new Mutex(true, @"Local\ScopeWorkbench.SingleInstance", out createdNew);
+        if (!createdNew)
+        {
+            try { EventWaitHandle.OpenExisting(@"Local\ScopeWorkbench.ShowMain").Set(); } catch { }
+            Shutdown();
+            return;
+        }
+        _showMainEvent = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\ScopeWorkbench.ShowMain");
+
+        // 运行模式：启动参数 --tray/--headless（托盘）、--normal 优先；否则读 settings.UiMode。
+        bool paramTray = e.Args is { Length: > 0 } a && Array.Exists(a, s => s is "--tray" or "--headless");
+        bool paramNormal = e.Args is { Length: > 0 } a2 && Array.Exists(a2, s => s == "--normal");
+        var settings = AppSettings.Load();
+        TrayMode = paramTray || (!paramNormal && string.Equals(settings.UiMode, "tray", StringComparison.OrdinalIgnoreCase));
+
+        var win = new MainWindow();
+        if (TrayMode)
+        {
+            // 托盘模式：不进任务栏、渲染完成后隐藏；退出只走托盘菜单或后门 /quit。
+            // ⚠ 不要设 ShowActivated=false：与恢复的 Maximized 窗口状态冲突（WPF 校验直接抛，
+            //   12-19 实测启动即崩成无窗僵尸进程）；防闪帧由 EnableTrayHide 的 ContentRendered→Hide 兜住。
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            win.ShowInTaskbar = false;
+            win.EnableTrayHide();
+            var evt = _showMainEvent;
+            Task.Run(() =>
+            {
+                while (evt.WaitOne())
+                {
+                    Dispatcher.Invoke(() =>
+                    {
+                        win.Show();
+                        win.WindowState = WindowState.Normal;
+                        win.ShowInTaskbar = true;
+                        win.Activate();
+                    });
+                }
+            });
+        }
+        win.Show();
+        if (!TrayMode) win.Activate();
+    }
 
     public App()
     {
